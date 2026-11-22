@@ -52,8 +52,13 @@ function getRgb(pixels: Pixels, row: number, col: number): Rgb {
 }
 
 function getLum(pixels: Pixels, row: number, col: number): number {
-  const [r, g, b] = getRgb(pixels, row, col);
-  return (r + g + b) / 3;
+  const clampedRow = Math.max(0, Math.min(pixels.height - 1, row));
+  const clampedCol = Math.max(0, Math.min(pixels.width - 1, col));
+  const offset = (clampedRow * pixels.width + clampedCol) * 4;
+  return (
+    (pixels.data[offset] + pixels.data[offset + 1] + pixels.data[offset + 2]) /
+    3
+  );
 }
 
 function scanVertical(
@@ -522,14 +527,19 @@ function findAxialBoardRect(
   const { width: w, height: h, data } = pixels;
   const peakRadius = Math.max(2, Math.round(w * 0.004));
   const vx = new Float64Array(w);
+  const colLum = new Float64Array(w);
   const yMin = Math.round(h * 0.28);
   const yMax = Math.round(h * 0.78);
   const yRows = Math.max(1, yMax - yMin);
 
   for (let y = yMin; y < yMax; y++) {
+    const rowBase = y * w;
+    const firstIdx = rowBase * 4;
+    colLum[0] += data[firstIdx] + data[firstIdx + 1] + data[firstIdx + 2];
     for (let x = 1; x < w; x++) {
-      const idx = (y * w + x) * 4;
+      const idx = (rowBase + x) * 4;
       const prev = idx - 4;
+      colLum[x] += data[idx] + data[idx + 1] + data[idx + 2];
       vx[x] +=
         (Math.abs(data[idx] - data[prev]) +
           Math.abs(data[idx + 1] - data[prev + 1]) +
@@ -537,6 +547,15 @@ function findAxialBoardRect(
         (3 * yRows);
     }
   }
+  const colDiv = 3 * yRows;
+  for (let x = 0; x < w; x++) {
+    colLum[x] /= colDiv;
+  }
+
+  const getColLum = (x: number): number =>
+    colLum[Math.max(0, Math.min(w - 1, x))];
+  const getColBandLum = (x: number): number =>
+    (getColLum(x - 1) + getColLum(x) + getColLum(x + 1)) / 3;
 
   const xPeaks = localPeaks(vx, 8);
   let bestX: { score: number; left: number; span: number } | null = null;
@@ -547,7 +566,8 @@ function findAxialBoardRect(
     for (let j = i + 1; j < xPeaks.length; j++) {
       const span = xPeaks[j] - xPeaks[i];
       const step = span / BOARD_COLS;
-      if (step < minStepX || step > maxStepX) continue;
+      if (step < minStepX) continue;
+      if (step > maxStepX) break;
 
       let aligned = 0;
       let gapScore = 0;
@@ -562,27 +582,17 @@ function findAxialBoardRect(
         if (peakMax > 8) aligned += 1;
 
         const gLum = Math.min(
-          colMeanLum(pixels, pi, yMin, yMax),
-          colMeanLum(pixels, pi - 1, yMin, yMax),
-          colMeanLum(pixels, pi + 1, yMin, yMax),
+          getColLum(pi),
+          getColLum(pi - 1),
+          getColLum(pi + 1),
         );
         if (k > 0 && k < BOARD_COLS) {
-          const lLum = meanBandLumVertical(
-            pixels,
-            Math.round(pos - step * 0.35),
-            yMin,
-            yMax,
-          );
-          const rLum = meanBandLumVertical(
-            pixels,
-            Math.round(pos + step * 0.35),
-            yMin,
-            yMax,
-          );
+          const lLum = getColBandLum(Math.round(pos - step * 0.35));
+          const rLum = getColBandLum(Math.round(pos + step * 0.35));
           if (gLum + 10 < Math.min(lLum, rLum)) gapScore += 1;
         } else {
           const innerPos = k === 0 ? pos + step * 0.35 : pos - step * 0.35;
-          if (gLum + 10 < meanBandLumVertical(pixels, Math.round(innerPos), yMin, yMax)) {
+          if (gLum + 10 < getColBandLum(Math.round(innerPos))) {
             borderScore += 1;
           }
         }
@@ -598,45 +608,62 @@ function findAxialBoardRect(
   }
 
   if (!bestX) return null;
-  const left = refineDarkBorder(bestX.left, peakRadius, (x) =>
-    colMeanLum(pixels, x, yMin, yMax),
-  );
+  const left = refineDarkBorder(bestX.left, peakRadius, getColLum);
   const right = Math.min(
     w - 1,
-    refineDarkBorder(bestX.left + bestX.span, peakRadius, (x) =>
-      colMeanLum(pixels, x, yMin, yMax),
-    ),
+    refineDarkBorder(bestX.left + bestX.span, peakRadius, getColLum),
   );
   const bw = right - left;
   if (bw <= 0) return null;
   const stepX = bw / BOARD_COLS;
 
   const hy = new Float64Array(h);
+  const rowLum = new Float64Array(h);
   const xSpan = Math.max(1, right - left);
+  const xInnerStart = Math.min(right - 1, left + 4);
+  const xInnerEnd = Math.max(xInnerStart + 1, right - 4);
+  const xInnerSpan = Math.max(1, xInnerEnd - xInnerStart);
+
+  for (let x = xInnerStart; x < xInnerEnd; x++) {
+    const idx = x * 4;
+    rowLum[0] += data[idx] + data[idx + 1] + data[idx + 2];
+  }
+  rowLum[0] /= 3 * xInnerSpan;
+
   for (let y = 1; y < h; y++) {
+    const rowBase = y * w;
+    let rSum = 0;
     for (let x = left; x < right; x++) {
-      const idx = (y * w + x) * 4;
+      const idx = (rowBase + x) * 4;
       const up = idx - w * 4;
+      if (x >= xInnerStart && x < xInnerEnd) {
+        rSum += data[idx] + data[idx + 1] + data[idx + 2];
+      }
       hy[y] +=
         (Math.abs(data[idx] - data[up]) +
           Math.abs(data[idx + 1] - data[up + 1]) +
           Math.abs(data[idx + 2] - data[up + 2])) /
         (3 * xSpan);
     }
+    rowLum[y] = rSum / (3 * xInnerSpan);
   }
+
+  const getRowLum = (y: number): number =>
+    rowLum[Math.max(0, Math.min(h - 1, y))];
+  const getRowBandLum = (y: number): number =>
+    (getRowLum(y - 1) + getRowLum(y) + getRowLum(y + 1)) / 3;
 
   const yPeaks = localPeaks(hy, 8);
   let bestY: { score: number; top: number; span: number } | null = null;
   const minStepY = stepX * 0.85;
   const maxStepY = stepX * 1.15;
-  const xInnerStart = Math.min(right - 1, left + 4);
-  const xInnerEnd = Math.max(xInnerStart + 1, right - 4);
 
   for (let i = 0; i < yPeaks.length; i++) {
     for (let j = i + 1; j < yPeaks.length; j++) {
       const span = yPeaks[j] - yPeaks[i];
       const step = span / BOARD_ROWS;
-      if (step < minStepY || step > maxStepY) continue;
+      if (step < minStepY) continue;
+      if (step > maxStepY) break;
 
       let aligned = 0;
       let gapScore = 0;
@@ -652,29 +679,13 @@ function findAxialBoardRect(
 
         const gLum =
           k > 0 && k < BOARD_ROWS
-            ? rowMeanLum(pixels, pi, xInnerStart, xInnerEnd)
-            : Math.min(
-              rowMeanLum(pixels, pi, xInnerStart, xInnerEnd),
-              rowMeanLum(pixels, pi - 1, xInnerStart, xInnerEnd),
-              rowMeanLum(pixels, pi + 1, xInnerStart, xInnerEnd),
-            );
+            ? getRowLum(pi)
+            : Math.min(getRowLum(pi), getRowLum(pi - 1), getRowLum(pi + 1));
         const above =
-          k > 0
-            ? meanBandLumHorizontal(
-              pixels,
-              Math.round(pos - step * 0.35),
-              xInnerStart,
-              xInnerEnd,
-            )
-            : gLum + 30;
+          k > 0 ? getRowBandLum(Math.round(pos - step * 0.35)) : gLum + 30;
         const below =
           k < BOARD_ROWS
-            ? meanBandLumHorizontal(
-              pixels,
-              Math.round(pos + step * 0.35),
-              xInnerStart,
-              xInnerEnd,
-            )
+            ? getRowBandLum(Math.round(pos + step * 0.35))
             : gLum + 30;
 
         if (
@@ -687,6 +698,8 @@ function findAxialBoardRect(
       }
 
       if (aligned < BOARD_ROWS) continue;
+      const maxPossibleScore = aligned + 4 * gapScore + 2 * BOARD_ROWS + 6;
+      if (bestY && maxPossibleScore <= bestY.score) continue;
 
       // Require internal column gaps inside each row so header/footer banners aren't mistaken for rows.
       let rowColGaps = 0;
@@ -733,14 +746,10 @@ function findAxialBoardRect(
   }
 
   if (!bestY) return null;
-  const top = refineDarkBorder(bestY.top, peakRadius, (y) =>
-    rowMeanLum(pixels, y, xInnerStart, xInnerEnd),
-  );
+  const top = refineDarkBorder(bestY.top, peakRadius, getRowLum);
   const bottom = Math.min(
     h - 1,
-    refineDarkBorder(bestY.top + bestY.span, peakRadius, (y) =>
-      rowMeanLum(pixels, y, xInnerStart, xInnerEnd),
-    ),
+    refineDarkBorder(bestY.top + bestY.span, peakRadius, getRowLum),
   );
   const bh = bottom - top;
   const aspect = bw / Math.max(1, bh);

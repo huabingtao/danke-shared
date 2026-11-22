@@ -16,6 +16,8 @@
     "./treasure-hunt/detector": "./src/domains/treasure-hunt/detector.ts",
     "./tidemyst": "./src/domains/tidemyst/index.ts",
     "./tidemyst/recognition": "./src/domains/tidemyst/recognition/index.ts",
+    "./cores/catalog": "./src/domains/cores/catalog.ts",
+    "./cores/recognition": "./src/domains/cores/recognition.ts",
     "./reminder": "./src/domains/reminder/index.ts",
     "./rank": "./src/domains/rank/index.ts",
     "./ranch": "./src/domains/ranch/index.ts",
