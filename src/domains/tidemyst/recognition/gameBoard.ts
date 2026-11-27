@@ -196,6 +196,7 @@ export function gameFeatures(image: Pixels): CellFeatures & {
   gold: number;
   covered: number;
   cyanBright: number;
+  dark: number;
   blue: number;
   centered: boolean;
 } {
@@ -205,6 +206,7 @@ export function gameFeatures(image: Pixels): CellFeatures & {
   let gold = 0,
     covered = 0,
     cyanBright = 0,
+    dark = 0,
     innerCount = 0,
     blue = 0,
     white = 0,
@@ -223,6 +225,7 @@ export function gameFeatures(image: Pixels): CellFeatures & {
       if (x > w * 0.18 && x < w * 0.82 && y > h * 0.18 && y < h * 0.82) {
         innerCount++;
         if (r > 160 && g > 200 && b > 220) cyanBright++;
+        if (r < 90 && g < 90 && b < 100) dark++;
       }
       if (b > r * 1.5 && b > g * 1.1 && g > 25 && r < 120) blue++;
       const bit =
@@ -258,6 +261,7 @@ export function gameFeatures(image: Pixels): CellFeatures & {
     gold: gold / count,
     covered: covered / count,
     cyanBright: innerCount ? cyanBright / innerCount : 0,
+    dark: innerCount ? dark / innerCount : 0,
     blue: blue / count,
     centered,
   };
@@ -275,9 +279,17 @@ export function classifyGameCell(
       reason: "金色宝石与蓝色格底特征一致",
     };
   if (f.covered > 0.3 && f.gold < 0.03) {
+    if (f.dark > 0.04) {
+      return {
+        cell: { observed: 0, flagged: false },
+        confidence: 0.96,
+        needsReview: false,
+        reason: "青色格底深色数字 0",
+      };
+    }
     if (f.cyanBright > 0.035) {
       return {
-        cell: { observed: "unknown", flagged: true },
+        cell: { observed: "safe", flagged: false },
         confidence: 0.96,
         needsReview: false,
         reason: "青色格底白色 X 标记",

@@ -110,3 +110,62 @@ export function resolveItemCategoryDisplayIcon(
   return trimmed || null;
 }
 
+export interface ResolveDankeIconOptions {
+  coreApiBase?: string;
+  assetsBaseUrl?: string;
+  resolveMappedPath?: (path: string) => string;
+}
+
+/**
+ * Unified cross-platform icon URL resolver for Core & CDN assets.
+ * Routes `/game-assets/...` to `assetsBaseUrl`, `/uploads/...` to `assetsBaseUrl` or `coreApiBase`,
+ * and preserves valid absolute HTTP(S) URLs.
+ */
+export function resolveDankeIconUrl(
+  value: unknown,
+  options: ResolveDankeIconOptions = {},
+): string | null {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  const trimmed = value.trim();
+  const assetsBase = (options.assetsBaseUrl || '').trim().replace(/\/+$/, '');
+  const coreBase = (options.coreApiBase || '').trim().replace(/\/+$/, '');
+
+  if (/^https?:\/\//i.test(trimmed)) {
+    // Some miniapp runtimes have no WHATWG URL constructor.
+    if (typeof URL !== 'function') {
+      const absolute = /^https?:\/\/[^/\s?#]+(\/[^?#]*)?([?#].*)?$/i.exec(trimmed);
+      if (!absolute) return null;
+      const [, pathname = '/', suffix = ''] = absolute;
+      if (pathname.startsWith('/game-assets/')) {
+        if (options.resolveMappedPath) return options.resolveMappedPath(pathname) + suffix;
+        if (assetsBase) return assetsBase + pathname + suffix;
+      }
+      return trimmed;
+    }
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.pathname.startsWith('/game-assets/')) {
+        if (options.resolveMappedPath) return options.resolveMappedPath(parsed.pathname) + parsed.search + parsed.hash;
+        return assetsBase ? `${assetsBase}${parsed.pathname}${parsed.search}${parsed.hash}` : parsed.href;
+      }
+      return parsed.href;
+    } catch {
+      return null;
+    }
+  }
+
+  if (/^[\w+.-]+:|^\/\//.test(trimmed)) return null;
+
+  const normalized = `/${trimmed.replace(/^\/+/, '')}`;
+  if (normalized.startsWith('/game-assets/')) {
+    if (options.resolveMappedPath) return options.resolveMappedPath(normalized);
+    return `${assetsBase || coreBase}${normalized}`;
+  }
+  if (normalized.startsWith('/uploads/') && assetsBase) {
+    return options.resolveMappedPath
+      ? options.resolveMappedPath(normalized)
+      : `${assetsBase}${normalized}`;
+  }
+  return coreBase ? `${coreBase}${normalized}` : normalized;
+}
+

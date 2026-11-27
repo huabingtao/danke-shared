@@ -233,8 +233,9 @@ export function classifyCell(
   )
     return {
       cell: {
-        observed: match.digit === "safe" ? "safe" : "unknown",
-        flagged: match.digit === "flag",
+        observed:
+          match.digit === "safe" || match.digit === "flag" ? "safe" : "unknown",
+        flagged: false,
       },
       confidence: match.score,
       reason: "符号模板候选，请核对游戏实际标记",

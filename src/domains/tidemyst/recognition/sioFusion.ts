@@ -170,9 +170,9 @@ export function classifyTidemystCellZScore(crop: Pixels): RecognitionCell | null
   }
   if (ratios.light >= 0.15 && ratios.closed >= 0.08) {
     return {
-      cell: { observed: 'unknown', flagged: true },
+      cell: { observed: 'safe', flagged: false },
       confidence: 0.92,
-      reason: '检测到游戏内旗帜标记',
+      reason: '检测到游戏内无宝石 X 标记',
       needsReview: false,
     };
   }

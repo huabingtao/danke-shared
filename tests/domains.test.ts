@@ -3,7 +3,7 @@ import { formatGemValue, gemGroups, parseGemCatalog } from '../src/domains/gem';
 import { acquisitionResources, formatAcquisitionTotal, parseAcquisitionSnapshot } from '../src/domains/acquisition';
 import { CELL_COUNT, START_INDEX, createEmptyBoard, solveTreasurePath } from '../src/domains/treasure-hunt';
 import { DEFAULT_GEMS, recommend, solveBoard, type Board } from '../src/domains/tidemyst';
-import { computeCycleState, getReminderCycleKey } from '../src/domains/reminder';
+import { computeCycleState, getReminderCycleKey, mapGameplayRuleToReminderItem } from '../src/domains/reminder';
 import { recognizeTidemystBoardFromPixels } from '../src/domains/tidemyst/recognition';
 import { detectTreasureBoardFromPixels } from '../src/domains/treasure-hunt/detector';
 import { isOrangeBatchScore, normalizeTimeWithSeconds } from '../src/domains/rank';
@@ -97,6 +97,34 @@ describe('danke-shared domain modules', () => {
     );
     expect(key1).toBe('cycle:0');
     expect(key2).toBe('cycle:1');
+  });
+
+  it('labels weekly deadlines on the target Beijing weekday only', () => {
+    const rule = { id: 'weekly', name: '周常', category: 'DUNGEON', routineType: 'WEEKLY', weeklyDay: 0 };
+    const label = (utc: string) => mapGameplayRuleToReminderItem(rule, {}, new Date(utc)).timeText;
+    expect(label('2026-11-28T15:59:59Z')).toBe('剩 1 天');
+    expect(label('2026-11-28T16:00:00Z')).toBe('今日截止');
+    expect(label('2026-11-29T16:00:00Z')).toBe('剩 6 天');
+  });
+
+  it('keeps cycle countdown metadata while resetting daily for DAILY cycle rules', () => {
+    const now = new Date('2026-11-26T04:00:00Z');
+    const rule = {
+      id: 'gameplay-echo-battle',
+      name: '回响之战',
+      category: 'DAILY',
+      ruleType: 'CYCLE',
+      startDate: '2026-10-22',
+      durationDays: 27,
+      cycleDays: 28,
+      lastDayMode: 'VIEW_ONLY',
+    };
+    const item = mapGameplayRuleToReminderItem(rule, {}, now);
+    expect(item.group).toBe('daily');
+    expect(item.cycleKey).toBe('daily:2026-11-26');
+    expect(item.timeText).toBe('剩 21 天');
+    expect(item.cycleText).toBe('28天周期');
+    expect(item.urgent).toBe(false);
   });
 
   it('exposes pure pixel recognition entrypoints', () => {

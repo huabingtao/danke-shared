@@ -94,3 +94,61 @@ export function buildCoreInventoryView(
     items,
   };
 }
+
+export const ZERO_CORE_COUNTS: CoreRowCounts = { total: 0, available: 0 };
+
+export const isValidCoreCount = (n: unknown): n is number =>
+  typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+
+export function createZeroCoreInventory(): Record<string, CoreRowCounts> {
+  return Object.fromEntries(CORE_CATALOG.map(({ id }) => [id, { ...ZERO_CORE_COUNTS }]));
+}
+
+export function cloneCoreInventory(
+  source: Partial<Record<string, CoreRowCounts>>,
+): Record<string, CoreRowCounts> {
+  return Object.fromEntries(
+    CORE_CATALOG.map(({ id }) => [id, { ...(source[id] || ZERO_CORE_COUNTS) }]),
+  );
+}
+
+export function isValidCoreInventory(raw: unknown): raw is Record<string, CoreRowCounts> {
+  if (!raw || typeof raw !== 'object') return false;
+  const map = raw as Record<string, unknown>;
+  return CORE_CATALOG.every(({ id }) => {
+    const row = map[id] as Partial<CoreRowCounts> | undefined;
+    return (
+      Boolean(row) &&
+      isValidCoreCount(row?.total) &&
+      isValidCoreCount(row?.available) &&
+      (row?.available as number) <= (row?.total as number)
+    );
+  });
+}
+
+export function validateCoreInventoryDraft(
+  draft: Partial<Record<string, CoreRowCounts>>,
+): { ok: true; data: Record<string, CoreRowCounts> } | { ok: false; error: string } {
+  const next: Record<string, CoreRowCounts> = {};
+  for (const { id, name } of CORE_CATALOG) {
+    const row = draft[id] || ZERO_CORE_COUNTS;
+    if (!isValidCoreCount(row.total) || !isValidCoreCount(row.available)) {
+      return { ok: false, error: `${name} 需填写非负整数` };
+    }
+    if (row.available > row.total) {
+      return {
+        ok: false,
+        error: `${name} 的可用数 (${row.available}) 不能大于全部数 (${row.total})`,
+      };
+    }
+    next[id] = { total: row.total, available: row.available };
+  }
+  return { ok: true, data: next };
+}
+
+export function formatCoreDiamondTotal(value: number): string {
+  if (value >= 10000) {
+    return `${(value / 10000).toFixed(1)}万`;
+  }
+  return String(value);
+}

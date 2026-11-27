@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   parseDomainOriginMap,
   resolveAssetsBase,
@@ -9,6 +9,7 @@ import {
   WIKI_CATEGORY_ICON_PATHS,
   resolveItemCategoryDisplayIcon,
   resolveItemIconUrl,
+  resolveDankeIconUrl,
 } from '../src/assets';
 
 describe('@danke/shared config resolution', () => {
@@ -200,3 +201,27 @@ describe('@danke/shared asset icon resolution', () => {
   });
 });
 
+
+
+describe('cross-platform game asset URLs', () => {
+  it('uses the configured assets origin, then the Core origin, for relative game assets', () => {
+    const coreApiBase = 'https://core.example/';
+    const assetsBaseUrl = 'https://assets.example/';
+    for (const input of ['/game-assets/a.png', 'game-assets/a.png']) {
+      expect(resolveDankeIconUrl(input, { coreApiBase, assetsBaseUrl })).toBe('https://assets.example/game-assets/a.png');
+      expect(resolveDankeIconUrl(input, { coreApiBase })).toBe('https://core.example/game-assets/a.png');
+    }
+    expect(resolveDankeIconUrl('https://other.example/p.png', { coreApiBase })).toBe('https://other.example/p.png');
+    expect(resolveDankeIconUrl('/uploads/p.png', { coreApiBase })).toBe('https://core.example/uploads/p.png');
+  });
+  it('preserves external URLs and asset query parameters on runtimes without URL', () => {
+    vi.stubGlobal('URL', undefined);
+    try {
+      expect(resolveDankeIconUrl('https://other.example/p.png')).toBe('https://other.example/p.png');
+      expect(resolveDankeIconUrl('https://old.example/game-assets/a.png?v=3', { assetsBaseUrl: 'https://cdn.example' }))
+        .toBe('https://cdn.example/game-assets/a.png?v=3');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

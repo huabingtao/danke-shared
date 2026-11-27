@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import {
+  buildCalendarMonthLayout,
+  buildCalendarRecords,
+  computeEventRuntimeStatus,
+  getChestNode,
+  parseEventCalendarPayload,
+  shiftYearMonth,
+  type EventScheduleItem,
+} from '../src/domains/event-calendar/index';
+
+describe('event-calendar domain', () => {
+  it('computes runtime status across upcoming, active, redeem day, and past', () => {
+    const ev = {
+      startDate: '2026-11-22',
+      endDate: '2026-11-26',
+      redeemDate: '2026-11-27',
+      hasExtraRedeemDay: true,
+    };
+
+    expect(computeEventRuntimeStatus(ev, '2026-11-20')).toEqual({
+      status: 'upcoming',
+      statusHint: '2天后开启',
+    });
+    expect(computeEventRuntimeStatus(ev, '2026-11-21')).toEqual({
+      status: 'upcoming',
+      statusHint: '明日开启',
+    });
+    expect(computeEventRuntimeStatus(ev, '2026-11-24')).toEqual({
+      status: 'active',
+      statusHint: '剩余2天',
+    });
+    expect(computeEventRuntimeStatus(ev, '2026-11-26')).toEqual({
+      status: 'active',
+      statusHint: '今日截止',
+    });
+    expect(computeEventRuntimeStatus(ev, '2026-11-27')).toEqual({
+      status: 'active',
+      statusHint: '今日兑换截止',
+    });
+    expect(computeEventRuntimeStatus(ev, '2026-11-28')).toEqual({
+      status: 'past',
+      statusHint: '已结束',
+    });
+  });
+
+  it('resolves chest nodes with exact match and floor clamping', () => {
+    const mockEv = {
+      ticket: {
+        name: '树叶',
+        price: 100,
+        initGiven: 3,
+        nonChestTotal: 126,
+        maxTaskTotal: 320,
+        shopReturn: 10,
+        icon: '/icon.webp',
+        chestMax: 600,
+      },
+      chestNodes: [
+        { chests: 0, chestTickets: 0, taskTotal: 123, withInitTotal: 126 },
+        { chests: 20, chestTickets: 6, taskTotal: 129, withInitTotal: 132 },
+        { chests: 100, chestTickets: 25, taskTotal: 148, withInitTotal: 151 },
+        { chests: 600, chestTickets: 197, taskTotal: 320, withInitTotal: 323 },
+      ],
+    } as Pick<EventScheduleItem, 'ticket' | 'chestNodes'>;
+
+    expect(getChestNode(mockEv, 0).withInitTotal).toBe(126);
+    expect(getChestNode(mockEv, 35).chestTickets).toBe(6);
+    expect(getChestNode(mockEv, 100).withInitTotal).toBe(151);
+    expect(getChestNode(mockEv, 999).withInitTotal).toBe(323);
+  });
+
+  it('packs overlapping calendar bars into non-overlapping lanes and marks continuation', () => {
+    const payload = parseEventCalendarPayload({
+      serverDate: '2026-11-26',
+      updatedAt: '2026-11-26T12:00:00Z',
+      events: [
+        {
+          mainId: '20260901',
+          title: '金秋格子铺',
+          startDate: '2026-11-22',
+          endDate: '2026-11-26',
+          category: 'equip',
+          categoryLabel: '装备 · 载具',
+          ticket: { icon: '/uploads/t.webp', chestMax: 600 },
+          subItems: [
+            {
+              id: 'sub-1123-destroyer',
+              title: '红载具「毁灭战甲」',
+              icon: '/uploads/s.webp',
+              desc: 'desc',
+              startDate: '2026-11-23',
+              endDate: null,
+              placement: 'card',
+            },
+          ],
+        },
+        {
+          mainId: '20260904',
+          title: '冰雪世界探险',
+          startDate: '2026-11-28',
+          endDate: '2026-12-02',
+          category: 'collect',
+          categoryLabel: '配件 · 收藏品',
+          ticket: { icon: '/uploads/t2.webp', chestMax: 600 },
+        },
+      ],
+      standaloneItems: [],
+    });
+
+    const records = buildCalendarRecords(payload);
+    const nov = buildCalendarMonthLayout('2026-11', records, '2026-11-26');
+    expect(nov.title).toBe('2026年11月');
+
+    const allSegs = nov.weeks.flatMap((w) => w.lanes.flat());
+    const autumnSegs = allSegs.filter((s) => s.rec.targetId === '20260901' && s.rec.kind === 'event');
+    expect(autumnSegs.length).toBe(2); // Sun Nov 22 + Mon-Thu Nov 23-26
+    expect(autumnSegs[0].isFirstInMonth).toBe(true);
+    expect(autumnSegs[0].continuesRight).toBe(true);
+    expect(autumnSegs[1].isFirstInMonth).toBe(false);
+    expect(autumnSegs[1].continuesLeft).toBe(true);
+
+    // Ensure no lane overlap within any week
+    for (const w of nov.weeks) {
+      for (const lane of w.lanes) {
+        for (let i = 1; i < lane.length; i++) {
+          expect(lane[i].colStart).toBeGreaterThan(lane[i - 1].colEnd);
+        }
+      }
+    }
+
+    // Verify year rollover helper
+    expect(shiftYearMonth('2026-12', 1)).toBe('2027-01');
+    expect(shiftYearMonth('2027-01', -1)).toBe('2026-12');
+  });
+});

@@ -1,4 +1,4 @@
-export interface MountStage { star: number; costs: Record<string, number>; sourceId: string }
+export interface MountStage { star: number; costs: Record<string, number>; syncRate?: number; sourceId: string }
 export interface MountProgression {
   id: string; name: string; quality: string; icon: string;
   materials: { id: string; name: string; icon: string }[];
@@ -23,6 +23,7 @@ export function groupMountProgressions(vehicles: MountProgression[]) {
         .sort((a, b) => a.star - b.star)
         .map(stage => ({
           star: stage.star,
+          syncRate: stage.syncRate ?? null,
           costs: Object.entries(stage.costs)
             .map(([id, count]) => [id === fragmentId ? 'fragment' : id, count] as const)
             .sort(([a], [b]) => a.localeCompare(b)),

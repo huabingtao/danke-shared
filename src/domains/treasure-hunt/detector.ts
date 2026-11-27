@@ -40,6 +40,20 @@ function colorDist(a: Rgb, b: Rgb): number {
   );
 }
 
+// Board margins retain the theme color even in occupied cells. Normalize the RGB
+// samples so dimmed captures use the same palette as bright ones.
+function chromaticity([r, g, b]: Rgb): Rgb {
+  const sum = Math.max(1, r + g + b);
+  return [r / sum, g / sum, b / sum];
+}
+
+function matchesPartyBackground(samples: Rgb[], normal: Rgb, party: Rgb, preferred: boolean): boolean {
+  const background = chromaticity(medianRgb(samples));
+  const normalDistance = colorDist(background, chromaticity(normal));
+  const partyDistance = colorDist(background, chromaticity(party));
+  return partyDistance === normalDistance ? preferred : partyDistance < normalDistance;
+}
+
 function getRgb(pixels: Pixels, row: number, col: number): Rgb {
   const clampedRow = Math.max(0, Math.min(pixels.height - 1, row));
   const clampedCol = Math.max(0, Math.min(pixels.width - 1, col));
@@ -276,14 +290,24 @@ export interface DetectedChest {
   value: ChestValue;
 }
 
+interface DetectedBoard {
+  detected: DetectedChest[];
+  detectedPartyMode: boolean;
+}
+
+interface DetectionOptions {
+  preferredPartyMode?: boolean;
+  classicPaletteOverride?: boolean;
+}
+
 /**
  * Fast path for classic green/party PathTreasure theme using exact outer/inner frame colors.
  * Returns `null` when those theme-specific border colors are absent.
  */
 function detectClassicBoard(
   pixels: Pixels,
-  partyMode: boolean,
-): DetectedChest[] | null {
+  options: DetectionOptions,
+): DetectedBoard | null {
   const { width: cols, height: rows } = pixels;
 
   let top = scanVertical(
@@ -392,7 +416,8 @@ function detectClassicBoard(
   const gap = (right - left - BOARD_COLS * cellW) / (BOARD_COLS - 1);
   const cellH = (bottom - top - (BOARD_ROWS - 1) * gap) / BOARD_ROWS;
 
-  const detected: DetectedChest[] = [];
+  const regions: { index: number; rx: number; ry: number; rw: number; rh: number }[] = [];
+  const backgrounds: Rgb[] = [];
   for (let r = 0; r < BOARD_ROWS; r++) {
     for (let c = 0; c < BOARD_COLS; c++) {
       if (r === START_ROW && c === START_COL) continue;
@@ -403,17 +428,20 @@ function detectClassicBoard(
       const rw = Math.max(1, Math.round(0.6 * cellW));
       const rh = Math.max(1, Math.round(0.5 * cellH));
 
-      const color = classifyClassicCellRoi(pixels, rx, ry, rw, rh, partyMode);
-      if (color !== 'empty') {
-        detected.push({
-          index: r * BOARD_COLS + c,
-          value: CHEST_COLOR_TO_VALUE[color],
-        });
-      }
+      backgrounds.push(getRgb(pixels, ry + Math.floor(rh / 2), rx));
+      regions.push({ index: r * BOARD_COLS + c, rx, ry, rw, rh });
     }
   }
 
-  return detected;
+  const detectedPartyMode = options.classicPaletteOverride ?? matchesPartyBackground(
+    backgrounds, MODE_PALETTE.normal.empty, MODE_PALETTE.party.empty, options.preferredPartyMode ?? false,
+  );
+  const detected: DetectedChest[] = [];
+  for (const { index, rx, ry, rw, rh } of regions) {
+    const color = classifyClassicCellRoi(pixels, rx, ry, rw, rh, detectedPartyMode);
+    if (color !== 'empty') detected.push({ index, value: CHEST_COLOR_TO_VALUE[color] });
+  }
+  return { detected, detectedPartyMode };
 }
 
 function localPeaks(profile: Float64Array, threshold: number): number[] {
@@ -929,7 +957,7 @@ function classifyThemedChestLid(lid: Rgb, emptyRef: Rgb | null): ChestColor {
 /**
  * Universal theme-agnostic 9x7 detector supporting Magic Ladder (normal & party) and mobile/compressed screenshots.
  */
-function detectUniversalAxialBoard(pixels: Pixels): DetectedChest[] | null {
+function detectUniversalAxialBoard(pixels: Pixels, preferredPartyMode: boolean): DetectedBoard | null {
   const rect = findAxialBoardRect(pixels);
   if (!rect) return null;
 
@@ -995,27 +1023,36 @@ function detectUniversalAxialBoard(pixels: Pixels): DetectedChest[] | null {
     }
   }
 
-  return detected;
+  // Lavender tiles in normal play turn deep pink during the Magic Ladder party.
+  const detectedPartyMode = matchesPartyBackground(
+    nonAdj.map((cell) => cell.sideBg), [204, 111, 210], [236, 94, 141], preferredPartyMode,
+  );
+  return { detected, detectedPartyMode };
 }
 
 /**
  * Detects the 9x7 Treasure Hunt board from a game screenshot and classifies each chest cell.
  * Supports both classic green/party PathTreasure boards and Magic Ladder themed boards.
  */
-export function detectTreasureBoardFromPixels(
+export function detectTreasureBoardWithMode(
   pixels: Pixels,
-  partyMode: boolean,
-): DetectedChest[] {
+  options: DetectionOptions = {},
+): DetectedBoard {
   const { width: cols, height: rows } = pixels;
   if (cols < 70 || rows < 90) {
     throw new Error('图片尺寸过小，无法识别寻宝棋盘');
   }
 
-  const classic = detectClassicBoard(pixels, partyMode);
+  const classic = detectClassicBoard(pixels, options);
   if (classic) return classic;
 
-  const axial = detectUniversalAxialBoard(pixels);
+  const axial = detectUniversalAxialBoard(pixels, options.preferredPartyMode ?? false);
   if (axial) return axial;
 
   throw new Error('未检测到寻宝棋盘，请确认截图包含完整的 9×7 寻宝盘面');
+}
+
+/** Legacy entry point for callers choosing an explicit classic palette. */
+export function detectTreasureBoardFromPixels(pixels: Pixels, partyMode: boolean): DetectedChest[] {
+  return detectTreasureBoardWithMode(pixels, { classicPaletteOverride: partyMode }).detected;
 }
