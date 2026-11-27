@@ -3,6 +3,7 @@ import {
   buildCalendarMonthLayout,
   buildCalendarRecords,
   computeEventRuntimeStatus,
+  formatCompactTokenCount,
   getChestNode,
   parseEventCalendarPayload,
   shiftYearMonth,
@@ -132,5 +133,16 @@ describe('event-calendar domain', () => {
     // Verify year rollover helper
     expect(shiftYearMonth('2026-12', 1)).toBe('2027-01');
     expect(shiftYearMonth('2027-01', -1)).toBe('2026-12');
+  });
+
+  it('formats token counts with K unit for values >= 1000', () => {
+    expect(formatCompactTokenCount(0)).toBe('0');
+    expect(formatCompactTokenCount(750)).toBe('750');
+    expect(formatCompactTokenCount(999)).toBe('999');
+    expect(formatCompactTokenCount(1000)).toBe('1K');
+    expect(formatCompactTokenCount(1500)).toBe('1.5K');
+    expect(formatCompactTokenCount(11500)).toBe('11.5K');
+    expect(formatCompactTokenCount(30000)).toBe('30K');
+    expect(formatCompactTokenCount(130000)).toBe('130K');
   });
 });

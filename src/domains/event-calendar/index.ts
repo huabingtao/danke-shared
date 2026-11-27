@@ -61,6 +61,9 @@ export interface EventExchangeItem {
   priority: 'must' | 'high' | 'normal' | string;
   priorityLabel: string;
   icon: string;
+  diamondUnitValue?: number;
+  diamondPerToken?: number;
+  isGoodValue?: boolean;
 }
 
 export interface EventRankTier {
@@ -154,6 +157,9 @@ export interface CalendarRecord {
   endDate: string;
   hasExplicitEnd: boolean;
   category: EventCategory;
+  categoryLabel?: string;
+  gameplayLabel?: string;
+  highlightLabel?: string;
   icon: string;
 }
 
@@ -218,6 +224,15 @@ export function getTodayIsoBjt(now: Date = new Date()): string {
   const m = String(d.getUTCMonth() + 1).padStart(2, '0');
   const day = String(d.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${day}`;
+}
+
+export function formatCompactTokenCount(value: number | null | undefined): string {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return '0';
+  if (num < 1000) return String(Math.round(num));
+  const kVal = num / 1000;
+  const fixed = kVal >= 100 ? Math.round(kVal).toString() : kVal.toFixed(1).replace(/\.0$/, '');
+  return `${fixed}K`;
 }
 
 export function formatShortDotDate(iso: string | null | undefined): string {
@@ -383,6 +398,9 @@ export function buildCalendarRecords(payload: Pick<EventCalendarPayload, 'events
         endDate: ISO_DATE_RE.test(ev.endDate) ? ev.endDate : ev.startDate,
         hasExplicitEnd: Boolean(ev.endDate && ev.endDate !== ev.startDate),
         category: ev.category || 'other',
+        categoryLabel: ev.categoryLabel || '',
+        gameplayLabel: ev.gameplayLabel || '',
+        highlightLabel: ev.highlights?.[0]?.shortName || ev.highlights?.[0]?.name || '',
         icon: ev.ticket?.icon || '',
       });
     }
@@ -648,6 +666,15 @@ export function parseEventCalendarPayload(
           priority: asString(ex.priority, 'normal'),
           priorityLabel: asString(ex.priorityLabel),
           icon: resolveUrl(ex.icon),
+          diamondUnitValue:
+            ex.diamondUnitValue !== undefined && ex.diamondUnitValue !== null
+              ? asNumber(ex.diamondUnitValue, 0)
+              : undefined,
+          diamondPerToken:
+            ex.diamondPerToken !== undefined && ex.diamondPerToken !== null
+              ? asNumber(ex.diamondPerToken, 0)
+              : undefined,
+          isGoodValue: Boolean(ex.isGoodValue),
         }))
       : [];
 
