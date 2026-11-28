@@ -226,6 +226,68 @@ export function getTodayIsoBjt(now: Date = new Date()): string {
   return `${y}-${m}-${day}`;
 }
 
+export function getBjtDayStartMs(isoDate: string): number {
+  if (!ISO_DATE_RE.test(isoDate)) return NaN;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return Date.UTC(y, m - 1, d, 0, 0, 0) - 8 * 60 * 60 * 1000;
+}
+
+export function getBjtDayEndMs(isoDate: string): number {
+  if (!ISO_DATE_RE.test(isoDate)) return NaN;
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return Date.UTC(y, m - 1, d + 1, 0, 0, 0) - 8 * 60 * 60 * 1000;
+}
+
+function formatDurationDaysHoursMins(totalMinutes: number): string {
+  const mins = Math.max(1, Math.floor(totalMinutes));
+  const days = Math.floor(mins / 1440);
+  const hours = Math.floor((mins % 1440) / 60);
+  const remMins = mins % 60;
+  if (days > 0) {
+    return `${days}天${hours}小时${remMins}分`;
+  }
+  if (hours > 0) {
+    return `${hours}小时${remMins}分`;
+  }
+  return `${remMins}分`;
+}
+
+/**
+ * 按东八区（UTC+8）次日 00:00（结束日 24:00）计算活动精确到分钟的倒计时文案。
+ */
+export function formatEventCountdownBjt(
+  ev: { startDate: string; endDate: string; redeemDate?: string | null; hasExtraRedeemDay?: boolean },
+  now: Date = new Date(),
+): string {
+  const effectiveEnd = ev.endDate || ev.startDate;
+  if (!ISO_DATE_RE.test(ev.startDate) || !ISO_DATE_RE.test(effectiveEnd)) {
+    return '';
+  }
+  const nowMs = now.getTime();
+  const startMs = getBjtDayStartMs(ev.startDate);
+  const endMs = getBjtDayEndMs(effectiveEnd);
+
+  if (nowMs < startMs) {
+    const diffMins = Math.max(1, Math.ceil((startMs - nowMs) / 60000));
+    return `距开启 ${formatDurationDaysHoursMins(diffMins)}`;
+  }
+
+  if (nowMs < endMs) {
+    const diffMins = Math.max(1, Math.ceil((endMs - nowMs) / 60000));
+    return `剩余${formatDurationDaysHoursMins(diffMins)}`;
+  }
+
+  if (ev.hasExtraRedeemDay && ev.redeemDate && ISO_DATE_RE.test(ev.redeemDate)) {
+    const redeemEndMs = getBjtDayEndMs(ev.redeemDate);
+    if (nowMs < redeemEndMs) {
+      const diffMins = Math.max(1, Math.ceil((redeemEndMs - nowMs) / 60000));
+      return `兑换剩余${formatDurationDaysHoursMins(diffMins)}`;
+    }
+  }
+
+  return '已结束';
+}
+
 export function formatCompactTokenCount(value: number | null | undefined): string {
   const num = Number(value);
   if (!Number.isFinite(num) || num <= 0) return '0';

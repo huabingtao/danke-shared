@@ -4,6 +4,7 @@ import {
   buildCalendarRecords,
   computeEventRuntimeStatus,
   formatCompactTokenCount,
+  formatEventCountdownBjt,
   getChestNode,
   parseEventCalendarPayload,
   shiftYearMonth,
@@ -144,5 +145,27 @@ describe('event-calendar domain', () => {
     expect(formatCompactTokenCount(11500)).toBe('11.5K');
     expect(formatCompactTokenCount(30000)).toBe('30K');
     expect(formatCompactTokenCount(130000)).toBe('130K');
+  });
+
+  it('formats minute-accurate BJT countdown across upcoming, active, redeem day, and past', () => {
+    const ev = {
+      startDate: '2026-11-28',
+      endDate: '2026-12-02',
+      redeemDate: '2026-12-03',
+      hasExtraRedeemDay: true,
+    };
+
+    // Upcoming: 2026-11-27 10:15:00 +08:00 -> 13h45m before 11-28 00:00
+    expect(formatEventCountdownBjt(ev, new Date('2026-11-27T10:15:00+08:00'))).toBe('距开启 13小时45分');
+    // Active multi-day: 2026-11-28 11:14:00 +08:00 -> 4d 12h 46m before 12-03 00:00
+    expect(formatEventCountdownBjt(ev, new Date('2026-11-28T11:14:00+08:00'))).toBe('剩余4天12小时46分');
+    // Active last day hours: 2026-12-02 18:30:00 +08:00 -> 5h 30m
+    expect(formatEventCountdownBjt(ev, new Date('2026-12-02T18:30:00+08:00'))).toBe('剩余5小时30分');
+    // Active last hour: 2026-12-02 23:25:00 +08:00 -> 35m
+    expect(formatEventCountdownBjt(ev, new Date('2026-12-02T23:25:00+08:00'))).toBe('剩余35分');
+    // Redeem day: 2026-12-03 10:00:00 +08:00 -> 14h 0m
+    expect(formatEventCountdownBjt(ev, new Date('2026-12-03T10:00:00+08:00'))).toBe('兑换剩余14小时0分');
+    // Past: 2026-12-04 00:01:00 +08:00
+    expect(formatEventCountdownBjt(ev, new Date('2026-12-04T00:01:00+08:00'))).toBe('已结束');
   });
 });
