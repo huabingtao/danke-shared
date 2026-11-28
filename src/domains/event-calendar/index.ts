@@ -5,6 +5,7 @@ export interface EventTicketInfo {
   name: string;
   price: number;
   initGiven: number;
+  adTickets?: number;
   nonChestTotal: number;
   maxTaskTotal: number;
   shopReturn: number;
@@ -661,6 +662,7 @@ export function parseEventCalendarPayload(
       name: asString(rawTicket.name, '活动券'),
       price: asNumber(rawTicket.price, 0),
       initGiven: asNumber(rawTicket.initGiven, 0),
+      adTickets: asNumber(rawTicket.adTickets, 1),
       nonChestTotal: asNumber(rawTicket.nonChestTotal, 0),
       maxTaskTotal: asNumber(rawTicket.maxTaskTotal, 0),
       shopReturn: asNumber(rawTicket.shopReturn, 0),
