@@ -2,11 +2,21 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  DAMAGE_CALC_ICONS,
+  DEFAULT_COMBAT_CONTEXT,
+  EE_BOSS_OPTIONS,
   SIO_SLOT_DISPLAY_ORDER,
   SIO_SLOT_ORDER,
+  SLOT_TRANSMUTE_CONDITIONS,
+  TRANSMUTE_EFFECTS,
+  WHITELISTED_GEARS,
+  buildResultStatRows,
   createDefaultLoadout,
+  evaluateLoadout,
   nowMs,
+  resolveDamageCalcGearIconPath,
   runGearCoreOptimizer,
+  type WhitelistedGearId,
 } from '../src/domains/damage-calc';
 
 function collectTsFiles(dir: string): string[] {
@@ -60,6 +70,38 @@ describe('damage-calc runtime portability', () => {
 
   it('shares a single canonical slot display order reference across exports', () => {
     expect(SIO_SLOT_DISPLAY_ORDER).toBe(SIO_SLOT_ORDER);
+  });
+
+  it('uses canonical /game-assets/ paths for all damage-calc icons', () => {
+    const collected: string[] = [
+      ...Object.values(DAMAGE_CALC_ICONS),
+      ...Object.values(WHITELISTED_GEARS).map((g) => g.iconUrl),
+      ...EE_BOSS_OPTIONS.flatMap((b) => (b.icon ? [b.icon] : [])),
+      ...TRANSMUTE_EFFECTS.map((e) => e.icon),
+      ...Object.values(SLOT_TRANSMUTE_CONDITIONS).flatMap((list) =>
+        (list ?? []).map((c) => c.icon)
+      ),
+    ];
+
+    for (const gearId of Object.keys(WHITELISTED_GEARS) as WhitelistedGearId[]) {
+      collected.push(resolveDamageCalcGearIconPath(gearId, 0));
+    }
+    for (const stars of [0, 9, 18, 27, 36, 45, 54]) {
+      collected.push(resolveDamageCalcGearIconPath('Twin Lance', stars));
+    }
+
+    const loadout = createDefaultLoadout();
+    const breakdown = evaluateLoadout(loadout, DEFAULT_COMBAT_CONTEXT);
+    for (const row of buildResultStatRows(breakdown.finalStats, loadout)) {
+      collected.push(row.icon);
+    }
+
+    expect(collected.length).toBeGreaterThan(40);
+    for (const iconPath of collected) {
+      expect(iconPath).toMatch(/^\/game-assets\/.+\.webp$/);
+      expect(iconPath).not.toContain('/sio-icons/');
+      expect(iconPath).not.toContain('/wiki-assets/');
+    }
   });
 
   it('contains no browser, Next.js, or Taro runtime dependencies in shared source', () => {

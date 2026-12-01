@@ -53,100 +53,100 @@
   "statRowsDefault": [
     {
       "key": "atkPercent",
-      "icon": "/sio-icons/pets/skills/atk_percent.webp",
+      "icon": "/game-assets/pets/skills/xeno-passive-atk-pct.webp",
       "label": "攻击加成",
       "valueText": "150.00%"
     },
     {
       "key": "critRate",
-      "icon": "/sio-icons/pets/skills/motivation.webp",
+      "icon": "/game-assets/pets/skills/pet-skills-0.webp",
       "label": "暴击率",
       "valueText": "115.00%"
     },
     {
       "key": "critDamage",
-      "icon": "/sio-icons/pets/skills/inspiration.webp",
+      "icon": "/game-assets/pets/skills/pet-skills-1.webp",
       "label": "暴击伤害",
       "valueText": "356.00%"
     },
     {
       "key": "skillDamage",
-      "icon": "/sio-icons/pets/skills/encouragement.webp",
+      "icon": "/game-assets/pets/skills/pet-skills-2.webp",
       "label": "技能伤害",
       "valueText": "370.00%"
     },
     {
       "key": "vulnerability",
-      "icon": "/sio-icons/stats/vulnerability.webp",
+      "icon": "/game-assets/skills/debuffs/vulnerability.webp",
       "label": "易伤",
       "valueText": "85.00%"
     },
     {
       "key": "shieldDamage",
-      "icon": "/sio-icons/pets/skills/shield_damage.webp",
+      "icon": "/game-assets/pets/skills/xeno-passive-shield-dmg.webp",
       "label": "护盾增伤",
       "valueText": "220.00%"
     },
     {
       "key": "poisoned",
-      "icon": "/sio-icons/pets/skills/poisoned.webp",
+      "icon": "/game-assets/pets/skills/xeno-passive-poison-dmg.webp",
       "label": "中毒增伤",
       "uptime": 0,
       "valueText": "0.00%"
     },
     {
       "key": "weakened",
-      "icon": "/sio-icons/pets/skills/weakened.webp",
+      "icon": "/game-assets/pets/skills/xeno-passive-weak-dmg.webp",
       "label": "虚弱增伤",
       "uptime": 100,
       "valueText": "25.00%"
     },
     {
       "key": "chilled",
-      "icon": "/sio-icons/pets/skills/chilled.webp",
+      "icon": "/game-assets/pets/skills/xeno-passive-chill.webp",
       "label": "冰缓增伤",
       "uptime": 100,
       "valueText": "35.00%"
     },
     {
       "key": "clarity",
-      "icon": "/sio-icons/items/evervoid_armor.webp",
+      "icon": "/game-assets/equipments/ss/ss-armor-evervoid.webp",
       "label": "无念",
       "valueText": "20.00%"
     },
     {
       "key": "eternalMultiplier",
-      "icon": "/sio-icons/items/stardust_sash.webp",
+      "icon": "/game-assets/equipments/ss/ss-belt-stardust-sash.webp",
       "label": "星辰束腰",
       "valueText": "55.00%"
     },
     {
       "key": "glacialBloodline",
-      "icon": "/sio-icons/items/glacial_warboots.webp",
+      "icon": "/game-assets/equipments/ss/ss-boots-glacial-warboots.webp",
       "label": "冰霜战靴",
       "valueText": "60.00%"
     },
     {
       "key": "ssGlovesLaser",
-      "icon": "/sio-icons/items/moonscar_bracer.webp",
+      "icon": "/game-assets/equipments/ss/ss-gloves-moonscar.webp",
       "label": "激光效率",
       "valueText": "100.00%"
     },
     {
       "key": "ssMiscPath",
-      "icon": "/sio-icons/items/twin_lance.webp",
+      "icon": "/game-assets/equipments/ss/ss-weapon-twin-lance.webp",
       "label": "SS武器伤害",
       "valueText": "80.00%"
     },
     {
       "key": "damageTransmute",
-      "icon": "/sio-icons/damage_dealt.webp",
+      "icon": "/game-assets/ui-common/stat-damage-dealt.webp",
       "label": "神炼",
       "valueText": "3.00%"
     },
     {
       "key": "damageBoss",
-      "icon": "/sio-icons/damage_boss.webp",
+      "icon": "/game-assets/ui-common/stat-damage-boss.webp",
       "label": "对 Boss 的伤害增加",
       "valueText": "0.00%"
     }

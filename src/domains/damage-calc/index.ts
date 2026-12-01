@@ -4,6 +4,7 @@ export * from './engine/stat-vector';
 export * from './engine/multiplier';
 export * from './optimizer/candidate-builder';
 export * from './optimizer/gear-core-optimizer';
+export * from './presentation/icons';
 export * from './presentation/stat-rows';
 export * from './presentation/transmute-data';
 export * from './presentation/optimizer-config';

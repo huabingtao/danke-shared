@@ -164,7 +164,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
     shortNameZh: '双绝枪',
     slot: 'Weapon',
     rarity: 'SS',
-    iconUrl: '/wiki-assets/装备/SS级装备/ss武器-双绝枪-原始形态.png',
+    iconUrl: '/game-assets/equipments/ss/ss-weapon-twin-lance.webp',
     baseAtk: 952,
     atkGrowth: 60,
     baseStats: {
@@ -234,7 +234,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
     shortNameZh: '神罚项链',
     slot: 'Necklace',
     rarity: 'SS',
-    iconUrl: '/wiki-assets/装备/SS级装备/ss项链-神罚项链.png',
+    iconUrl: '/game-assets/equipments/ss/ss-necklace-judgment.webp',
     baseAtk: 793,
     atkGrowth: 50,
     baseStats: {
@@ -287,7 +287,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
     shortNameZh: '破坏项链',
     slot: 'Necklace',
     rarity: 'S',
-    iconUrl: '/wiki-assets/装备/S级装备/破坏者徽记.png',
+    iconUrl: '/game-assets/equipments/s-grade/voidwaker-emblem.webp',
     baseAtk: 508,
     atkGrowth: 32,
     coreType: 'v',
@@ -310,7 +310,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
     shortNameZh: '月殇护手',
     slot: 'Gloves',
     rarity: 'SS',
-    iconUrl: '/wiki-assets/装备/SS级装备/ss手套-月殇护手.png',
+    iconUrl: '/game-assets/equipments/ss/ss-gloves-moonscar.webp',
     baseAtk: 793,
     atkGrowth: 50,
     baseStats: {
@@ -364,7 +364,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
     shortNameZh: '破坏手套',
     slot: 'Gloves',
     rarity: 'S',
-    iconUrl: '/wiki-assets/装备/S级装备/破坏手套.png',
+    iconUrl: '/game-assets/equipments/s-grade/voidwaker-handguards.webp',
     baseAtk: 445,
     atkGrowth: 28,
     coreType: 'v',
@@ -387,7 +387,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
     shortNameZh: '天启战衣',
     slot: 'Armor',
     rarity: 'SS',
-    iconUrl: '/wiki-assets/装备/SS级装备/ss衣服-天启战衣.png',
+    iconUrl: '/game-assets/equipments/ss/ss-armor-evervoid.webp',
     baseStats: {
       clarity: 20,
     },
@@ -428,7 +428,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
     shortNameZh: '星辰束腰',
     slot: 'Belt',
     rarity: 'SS',
-    iconUrl: '/wiki-assets/装备/SS级装备/ss腰带-星辰束腰.png',
+    iconUrl: '/game-assets/equipments/ss/ss-belt-stardust-sash.webp',
     baseStats: {
       skillDamage: 30,
       eternalMultiplier: 25,
@@ -470,7 +470,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
     shortNameZh: '混乱腰带',
     slot: 'Belt',
     rarity: 'S',
-    iconUrl: '/wiki-assets/装备/S级装备/混沌腰带-扭曲腰带.png',
+    iconUrl: '/game-assets/equipments/s-grade/chaos-twisting-belt.webp',
     coreType: 'c',
     baseStats: {
       minEnergyFlux: 90,
@@ -491,7 +491,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
     shortNameZh: '冰霜战靴',
     slot: 'Boots',
     rarity: 'SS',
-    iconUrl: '/wiki-assets/装备/SS级装备/ss鞋子-冰霜战靴.png',
+    iconUrl: '/game-assets/equipments/ss/ss-boots-glacial-warboots.webp',
     baseStats: {
       chilled: 15,
       glacialBloodline: 60,

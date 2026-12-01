@@ -1,5 +1,6 @@
 import type { GearSlotType } from '../constants/gear-whitelist';
 import { createDefaultLoadout, type LoadoutMap } from '../engine/multiplier';
+import { DAMAGE_CALC_ICONS } from './icons';
 
 export const PLAN_KEYS = ['A', 'B', 'C', 'D', 'E'] as const;
 export type PlanKey = (typeof PLAN_KEYS)[number];
@@ -21,10 +22,10 @@ export type EeBossType = 'normal' | 'boar' | 'shark' | 'mechascout' | 'soldier';
 
 export const EE_BOSS_OPTIONS: { value: EeBossType; label: string; icon?: string }[] = [
   { value: 'normal', label: '普通 Boss' },
-  { value: 'boar', label: 'Raging Steel Fang', icon: '/sio-icons/boss/boar.webp' },
-  { value: 'shark', label: 'Ancient Megalodon', icon: '/sio-icons/boss/shark.webp' },
-  { value: 'mechascout', label: 'Mech Tyrant', icon: '/sio-icons/boss/mechascout.webp' },
-  { value: 'soldier', label: 'Killer Shaun', icon: '/sio-icons/boss/soldier.webp' },
+  { value: 'boar', label: 'Raging Steel Fang', icon: DAMAGE_CALC_ICONS.bossBoar },
+  { value: 'shark', label: 'Ancient Megalodon', icon: DAMAGE_CALC_ICONS.bossShark },
+  { value: 'mechascout', label: 'Mech Tyrant', icon: DAMAGE_CALC_ICONS.bossMechascout },
+  { value: 'soldier', label: 'Killer Shaun', icon: DAMAGE_CALC_ICONS.bossSoldier },
 ];
 
 export function cloneLoadout(src: LoadoutMap): LoadoutMap {

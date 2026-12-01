@@ -1,13 +1,14 @@
 import type { GearSlotType } from '../constants/gear-whitelist';
 import type { GearSlotState } from '../engine/multiplier';
+import { DAMAGE_CALC_ICONS } from './icons';
 
 /**
  * 1:1 复刻 sio-tools.exp0.dev 模块 41065 异星神炼效果与部位触发条件表 ($t & pv)
  */
 export const TRANSMUTE_EFFECTS = [
-  { index: 0, id: 'chilled', icon: '/sio-icons/status/chilled.webp', label: '冰缓增伤' },
-  { index: 1, id: 'poisoned', icon: '/sio-icons/status/poisoned.webp', label: '中毒增伤' },
-  { index: 2, id: 'weakened', icon: '/sio-icons/status/weakened.webp', label: '虚弱增伤' },
+  { index: 0, id: 'chilled', icon: DAMAGE_CALC_ICONS.statusChilled, label: '冰缓增伤' },
+  { index: 1, id: 'poisoned', icon: DAMAGE_CALC_ICONS.statusPoisoned, label: '中毒增伤' },
+  { index: 2, id: 'weakened', icon: DAMAGE_CALC_ICONS.statusWeakened, label: '虚弱增伤' },
 ] as const;
 
 export interface TransmuteConditionDef {
@@ -19,30 +20,30 @@ export interface TransmuteConditionDef {
 
 export const SLOT_TRANSMUTE_CONDITIONS: Partial<Record<GearSlotType, TransmuteConditionDef[]>> = {
   Weapon: [
-    { key: 0, level: 1, icon: '/sio-icons/items/twin_lance_v.webp', text: '破坏能量命中50次, 冷却时间15秒' },
-    { key: 1, level: 6, icon: '/sio-icons/skill/drone_mode_e.webp', text: '无人机命中100次, 冷却时间10秒' },
-    { key: 2, level: 10, icon: '/sio-icons/items/twin_lance_e.webp', text: '能量过载20次, 冷却时间10秒' },
+    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.skillTwinLanceV, text: '破坏能量命中50次, 冷却时间15秒' },
+    { key: 1, level: 6, icon: DAMAGE_CALC_ICONS.skillDroneE, text: '无人机命中100次, 冷却时间10秒' },
+    { key: 2, level: 10, icon: DAMAGE_CALC_ICONS.skillTwinLanceE, text: '能量过载20次, 冷却时间10秒' },
   ],
   Armor: [
-    { key: 0, level: 1, icon: '/sio-icons/stats/shield_up.webp', text: '护盾值高于血量值30%，冷却15秒' },
-    { key: 1, level: 6, icon: '/sio-icons/skill/lightning_mode_e.webp', text: '雷电命中10次，冷却10秒' },
-    { key: 2, level: 10, icon: '/sio-icons/stats/shield_percent.webp', text: '累计获得60%护盾，冷却10秒' },
+    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.statShieldUp, text: '护盾值高于血量值30%，冷却15秒' },
+    { key: 1, level: 6, icon: DAMAGE_CALC_ICONS.skillLightningE, text: '雷电命中10次，冷却10秒' },
+    { key: 2, level: 10, icon: DAMAGE_CALC_ICONS.statShieldPercent, text: '累计获得60%护盾，冷却10秒' },
   ],
   Necklace: [
-    { key: 0, level: 1, icon: '/sio-icons/items/judgment_necklace.webp', text: '狂暴生效时命中 500 次，冷却 15 秒' },
-    { key: 1, level: 6, icon: '/sio-icons/skill/durian_mode_e.webp', text: '榴莲命中 10 次，冷却 10 秒' },
-    { key: 2, level: 10, icon: '/sio-icons/star_2.webp', text: '等级 20 以上，命中 300 次，冷却 10 秒' },
+    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.gearJudgmentNecklace, text: '狂暴生效时命中 500 次，冷却 15 秒' },
+    { key: 1, level: 6, icon: DAMAGE_CALC_ICONS.skillDurianE, text: '榴莲命中 10 次，冷却 10 秒' },
+    { key: 2, level: 10, icon: DAMAGE_CALC_ICONS.redStar, text: '等级 20 以上，命中 300 次，冷却 10 秒' },
   ],
   Belt: [
-    { key: 0, level: 1, icon: '/sio-icons/items/stardust_sash.webp', text: '拾取 3 颗能量球，冷却 15 秒' },
-    { key: 1, level: 6, icon: '/sio-icons/skill/drill_shot_mode_e.webp', text: '钻头命中 10 次，冷却 10 秒' },
-    { key: 2, level: 10, icon: '/sio-icons/pets/skills/atk.webp', text: '命中 500 次，冷却 10 秒' },
+    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.gearStardustSash, text: '拾取 3 颗能量球，冷却 15 秒' },
+    { key: 1, level: 6, icon: DAMAGE_CALC_ICONS.skillDrillShotE, text: '钻头命中 10 次，冷却 10 秒' },
+    { key: 2, level: 10, icon: DAMAGE_CALC_ICONS.statAtk, text: '命中 500 次，冷却 10 秒' },
   ],
   Gloves: [
-    { key: 0, level: 1, icon: '/sio-icons/skill/guardian_mode_e.webp', text: '守卫者命中 30 次，冷却 15 秒' },
-    { key: 1, level: 2, icon: '/sio-icons/pets/skills/motivation.webp', text: '暴击率 +30%，冷却 15 秒' },
-    { key: 2, level: 6, icon: '/sio-icons/skill/laser_mode_e.webp', text: '激光命中 10 次，冷却 10 秒' },
-    { key: 3, level: 10, icon: '/sio-icons/pets/skills/motivation.webp', text: '暴击 300 次，冷却 10 秒' },
+    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.skillGuardianE, text: '守卫者命中 30 次，冷却 15 秒' },
+    { key: 1, level: 2, icon: DAMAGE_CALC_ICONS.statCritRate, text: '暴击率 +30%，冷却 15 秒' },
+    { key: 2, level: 6, icon: DAMAGE_CALC_ICONS.skillLaserE, text: '激光命中 10 次，冷却 10 秒' },
+    { key: 3, level: 10, icon: DAMAGE_CALC_ICONS.statCritRate, text: '暴击 300 次，冷却 10 秒' },
   ],
 };
 
