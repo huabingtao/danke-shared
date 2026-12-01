@@ -23,6 +23,7 @@
     "./ranch": "./src/domains/ranch/index.ts",
     "./upgrades": "./src/domains/upgrades/index.ts",
     "./event-calendar": "./src/domains/event-calendar/index.ts",
+    "./damage-calc": "./src/domains/damage-calc/index.ts",
     "./tokens/danke-theme.css": "./src/tokens/danke-theme.css",
     "./tokens/danke-quality.css": "./src/tokens/danke-quality.css"
   },

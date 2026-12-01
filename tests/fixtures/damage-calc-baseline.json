@@ -1,0 +1,4895 @@
+{
+  "evaluateDefault": {
+    "multiplier": 4096.309455369999,
+    "totalChaosStars": 4,
+    "totalCores": {
+      "cores": 35,
+      "eCores": 120,
+      "vCores": 180,
+      "cCores": 80,
+      "transmuteCores": 0
+    },
+    "multipliers": {
+      "atk": 1.7257916666666666,
+      "crit": 3.56,
+      "skill": 4.7,
+      "shield": 3.2,
+      "vulnerability": 1.85,
+      "debuff": 1.6,
+      "clarity": 1.2,
+      "belt": 1.55,
+      "boots": 1.6,
+      "boss": 1,
+      "specialS": 1,
+      "transmute": 1.03,
+      "ssWeaponPath": 1.2857142857142856
+    },
+    "finalStats": {
+      "atkPercent": 150,
+      "critRate": 115,
+      "critDamage": 356,
+      "skillDamage": 370,
+      "shieldDamage": 220,
+      "vulnerability": 85,
+      "weakened": 25,
+      "chilled": 35,
+      "poisoned": 0,
+      "laceration": 0,
+      "damageBoss": 0,
+      "clarity": 20,
+      "eternalMultiplier": 55,
+      "glacialBloodline": 60,
+      "ssGlovesLaser": 100,
+      "voidNeckBoost": 0,
+      "voidGlovesInstakill": 0,
+      "minEnergyFlux": 0,
+      "maxEnergyFlux": 0,
+      "ssMiscPath": 80,
+      "damageTransmute": 3,
+      "atkFinal": 0,
+      "atkEquip": 34838
+    }
+  },
+  "statRowsDefault": [
+    {
+      "key": "atkPercent",
+      "icon": "/sio-icons/pets/skills/atk_percent.webp",
+      "label": "攻击加成",
+      "valueText": "150.00%"
+    },
+    {
+      "key": "critRate",
+      "icon": "/sio-icons/pets/skills/motivation.webp",
+      "label": "暴击率",
+      "valueText": "115.00%"
+    },
+    {
+      "key": "critDamage",
+      "icon": "/sio-icons/pets/skills/inspiration.webp",
+      "label": "暴击伤害",
+      "valueText": "356.00%"
+    },
+    {
+      "key": "skillDamage",
+      "icon": "/sio-icons/pets/skills/encouragement.webp",
+      "label": "技能伤害",
+      "valueText": "370.00%"
+    },
+    {
+      "key": "vulnerability",
+      "icon": "/sio-icons/stats/vulnerability.webp",
+      "label": "易伤",
+      "valueText": "85.00%"
+    },
+    {
+      "key": "shieldDamage",
+      "icon": "/sio-icons/pets/skills/shield_damage.webp",
+      "label": "护盾增伤",
+      "valueText": "220.00%"
+    },
+    {
+      "key": "poisoned",
+      "icon": "/sio-icons/pets/skills/poisoned.webp",
+      "label": "中毒增伤",
+      "uptime": 0,
+      "valueText": "0.00%"
+    },
+    {
+      "key": "weakened",
+      "icon": "/sio-icons/pets/skills/weakened.webp",
+      "label": "虚弱增伤",
+      "uptime": 100,
+      "valueText": "25.00%"
+    },
+    {
+      "key": "chilled",
+      "icon": "/sio-icons/pets/skills/chilled.webp",
+      "label": "冰缓增伤",
+      "uptime": 100,
+      "valueText": "35.00%"
+    },
+    {
+      "key": "clarity",
+      "icon": "/sio-icons/items/evervoid_armor.webp",
+      "label": "无念",
+      "valueText": "20.00%"
+    },
+    {
+      "key": "eternalMultiplier",
+      "icon": "/sio-icons/items/stardust_sash.webp",
+      "label": "星辰束腰",
+      "valueText": "55.00%"
+    },
+    {
+      "key": "glacialBloodline",
+      "icon": "/sio-icons/items/glacial_warboots.webp",
+      "label": "冰霜战靴",
+      "valueText": "60.00%"
+    },
+    {
+      "key": "ssGlovesLaser",
+      "icon": "/sio-icons/items/moonscar_bracer.webp",
+      "label": "激光效率",
+      "valueText": "100.00%"
+    },
+    {
+      "key": "ssMiscPath",
+      "icon": "/sio-icons/items/twin_lance.webp",
+      "label": "SS武器伤害",
+      "valueText": "80.00%"
+    },
+    {
+      "key": "damageTransmute",
+      "icon": "/sio-icons/damage_dealt.webp",
+      "label": "神炼",
+      "valueText": "3.00%"
+    },
+    {
+      "key": "damageBoss",
+      "icon": "/sio-icons/damage_boss.webp",
+      "label": "对 Boss 的伤害增加",
+      "valueText": "0.00%"
+    }
+  ],
+  "optimizeCases": [
+    {
+      "name": "relic35-curve40",
+      "response": {
+        "baseline": {
+          "multiplier": 4096.309455369999,
+          "totalChaosStars": 4,
+          "totalCores": {
+            "cores": 35,
+            "eCores": 120,
+            "vCores": 180,
+            "cCores": 80,
+            "transmuteCores": 0
+          },
+          "multipliers": {
+            "atk": 1.7257916666666666,
+            "crit": 3.56,
+            "skill": 4.7,
+            "shield": 3.2,
+            "vulnerability": 1.85,
+            "debuff": 1.6,
+            "clarity": 1.2,
+            "belt": 1.55,
+            "boots": 1.6,
+            "boss": 1,
+            "specialS": 1,
+            "transmute": 1.03,
+            "ssWeaponPath": 1.2857142857142856
+          },
+          "finalStats": {
+            "atkPercent": 150,
+            "critRate": 115,
+            "critDamage": 356,
+            "skillDamage": 370,
+            "shieldDamage": 220,
+            "vulnerability": 85,
+            "weakened": 25,
+            "chilled": 35,
+            "poisoned": 0,
+            "laceration": 0,
+            "damageBoss": 0,
+            "clarity": 20,
+            "eternalMultiplier": 55,
+            "glacialBloodline": 60,
+            "ssGlovesLaser": 100,
+            "voidNeckBoost": 0,
+            "voidGlovesInstakill": 0,
+            "minEnergyFlux": 0,
+            "maxEnergyFlux": 0,
+            "ssMiscPath": 80,
+            "damageTransmute": 3,
+            "atkFinal": 0,
+            "atkEquip": 34838
+          }
+        },
+        "topBuilds": [
+          {
+            "rank": 1,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 3,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Moonscar Bracer",
+                "e": 3,
+                "v": 0,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 7753.841453640649,
+            "gainPercent": 89.28846900167319,
+            "totalChaosStars": 9,
+            "usedCores": {
+              "relicCores": 35,
+              "transmuteCores": 0,
+              "eCores": 120,
+              "vCores": 90,
+              "cCores": 210
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 3,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "双绝枪 E1V2 C2 ➔ 双绝枪 E1V2 C3"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E1V2 C2"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Moonscar Bracer",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 3,
+                  "v": 0,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 5,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 月殇护手 E3V0 C2"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -11,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E1V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V0"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C2"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 7753.841453640649,
+              "totalChaosStars": 9,
+              "totalCores": {
+                "cores": 35,
+                "eCores": 120,
+                "vCores": 90,
+                "cCores": 210,
+                "transmuteCores": 0
+              },
+              "multipliers": {
+                "atk": 1.7424583333333334,
+                "crit": 3.81,
+                "skill": 5.7,
+                "shield": 3.1,
+                "vulnerability": 2.05,
+                "debuff": 1.6,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 1,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.3928571428571428
+              },
+              "finalStats": {
+                "atkPercent": 150,
+                "critRate": 115,
+                "critDamage": 381,
+                "skillDamage": 470,
+                "shieldDamage": 210,
+                "vulnerability": 105,
+                "weakened": 25,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 0,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 100,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 0,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 110,
+                "damageTransmute": 3,
+                "atkFinal": 0,
+                "atkEquip": 35638
+              }
+            }
+          },
+          {
+            "rank": 2,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 1,
+                "v": 2,
+                "c": 3,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Moonscar Bracer",
+                "e": 3,
+                "v": 0,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 7751.412883546546,
+            "gainPercent": 89.22918221876378,
+            "totalChaosStars": 9,
+            "usedCores": {
+              "relicCores": 35,
+              "transmuteCores": 0,
+              "eCores": 120,
+              "vCores": 90,
+              "cCores": 210
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 0,
+                "deltaTransmuteCores": 0,
+                "changed": false,
+                "summaryZh": "双绝枪 E1V2 C2 (保持不变)"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 3,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 6,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E1V2 C3"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Moonscar Bracer",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 3,
+                  "v": 0,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 5,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 月殇护手 E3V0 C2"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -11,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E1V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V0"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C2"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 7751.412883546546,
+              "totalChaosStars": 9,
+              "totalCores": {
+                "cores": 35,
+                "eCores": 120,
+                "vCores": 90,
+                "cCores": 210,
+                "transmuteCores": 0
+              },
+              "multipliers": {
+                "atk": 1.7414166666666666,
+                "crit": 3.81,
+                "skill": 5.7,
+                "shield": 3.1,
+                "vulnerability": 2.05,
+                "debuff": 1.6,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 1,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.3928571428571428
+              },
+              "finalStats": {
+                "atkPercent": 150,
+                "critRate": 115,
+                "critDamage": 381,
+                "skillDamage": 470,
+                "shieldDamage": 210,
+                "vulnerability": 105,
+                "weakened": 25,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 0,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 100,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 0,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 110,
+                "damageTransmute": 3,
+                "atkFinal": 0,
+                "atkEquip": 35588
+              }
+            }
+          },
+          {
+            "rank": 3,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Moonscar Bracer",
+                "e": 3,
+                "v": 0,
+                "c": 3,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 7751.412883546546,
+            "gainPercent": 89.22918221876378,
+            "totalChaosStars": 9,
+            "usedCores": {
+              "relicCores": 35,
+              "transmuteCores": 0,
+              "eCores": 120,
+              "vCores": 90,
+              "cCores": 210
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 0,
+                "deltaTransmuteCores": 0,
+                "changed": false,
+                "summaryZh": "双绝枪 E1V2 C2 (保持不变)"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E1V2 C2"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Moonscar Bracer",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 3,
+                  "v": 0,
+                  "c": 3,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 8,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 月殇护手 E3V0 C3"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -11,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E1V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V0"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C2"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 7751.412883546546,
+              "totalChaosStars": 9,
+              "totalCores": {
+                "cores": 35,
+                "eCores": 120,
+                "vCores": 90,
+                "cCores": 210,
+                "transmuteCores": 0
+              },
+              "multipliers": {
+                "atk": 1.7414166666666666,
+                "crit": 3.81,
+                "skill": 5.7,
+                "shield": 3.1,
+                "vulnerability": 2.05,
+                "debuff": 1.6,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 1,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.3928571428571428
+              },
+              "finalStats": {
+                "atkPercent": 150,
+                "critRate": 115,
+                "critDamage": 381,
+                "skillDamage": 470,
+                "shieldDamage": 210,
+                "vulnerability": 105,
+                "weakened": 25,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 0,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 100,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 0,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 110,
+                "damageTransmute": 3,
+                "atkFinal": 0,
+                "atkEquip": 35588
+              }
+            }
+          },
+          {
+            "rank": 4,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Moonscar Bracer",
+                "e": 3,
+                "v": 0,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 2,
+                "c": 1,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 7739.270033076042,
+            "gainPercent": 88.93274830421697,
+            "totalChaosStars": 9,
+            "usedCores": {
+              "relicCores": 35,
+              "transmuteCores": 0,
+              "eCores": 110,
+              "vCores": 120,
+              "cCores": 180
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 0,
+                "deltaTransmuteCores": 0,
+                "changed": false,
+                "summaryZh": "双绝枪 E1V2 C2 (保持不变)"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E1V2 C2"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Moonscar Bracer",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 3,
+                  "v": 0,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 5,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 月殇护手 E3V0 C2"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -12,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E0V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 1,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 1,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V2 C1"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C2"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 7739.270033076042,
+              "totalChaosStars": 9,
+              "totalCores": {
+                "cores": 35,
+                "eCores": 110,
+                "vCores": 120,
+                "cCores": 180,
+                "transmuteCores": 0
+              },
+              "multipliers": {
+                "atk": 1.7362083333333334,
+                "crit": 3.81,
+                "skill": 5.7,
+                "shield": 3.1,
+                "vulnerability": 2.05,
+                "debuff": 1.6,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 1,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.3928571428571428
+              },
+              "finalStats": {
+                "atkPercent": 150,
+                "critRate": 115,
+                "critDamage": 381,
+                "skillDamage": 470,
+                "shieldDamage": 210,
+                "vulnerability": 105,
+                "weakened": 25,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 0,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 100,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 0,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 110,
+                "damageTransmute": 3,
+                "atkFinal": 0,
+                "atkEquip": 35338
+              }
+            }
+          },
+          {
+            "rank": 5,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Moonscar Bracer",
+                "e": 3,
+                "v": 0,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 3,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 7739.270033076042,
+            "gainPercent": 88.93274830421697,
+            "totalChaosStars": 9,
+            "usedCores": {
+              "relicCores": 35,
+              "transmuteCores": 0,
+              "eCores": 120,
+              "vCores": 90,
+              "cCores": 210
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 0,
+                "deltaTransmuteCores": 0,
+                "changed": false,
+                "summaryZh": "双绝枪 E1V2 C2 (保持不变)"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E1V2 C2"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Moonscar Bracer",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 3,
+                  "v": 0,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 5,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 月殇护手 E3V0 C2"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -11,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E1V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V0"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 3,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 6,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C3"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 7739.270033076042,
+              "totalChaosStars": 9,
+              "totalCores": {
+                "cores": 35,
+                "eCores": 120,
+                "vCores": 90,
+                "cCores": 210,
+                "transmuteCores": 0
+              },
+              "multipliers": {
+                "atk": 1.7362083333333334,
+                "crit": 3.81,
+                "skill": 5.7,
+                "shield": 3.1,
+                "vulnerability": 2.05,
+                "debuff": 1.6,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 1,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.3928571428571428
+              },
+              "finalStats": {
+                "atkPercent": 150,
+                "critRate": 115,
+                "critDamage": 381,
+                "skillDamage": 470,
+                "shieldDamage": 210,
+                "vulnerability": 105,
+                "weakened": 25,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 0,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 100,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 0,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 110,
+                "damageTransmute": 3,
+                "atkFinal": 0,
+                "atkEquip": 35338
+              }
+            }
+          }
+        ],
+        "curve": [
+          {
+            "relicCores": 0,
+            "multiplier": 489.35024748308285,
+            "gainFromBasePercent": 0,
+            "stepGainPercent": 0,
+            "totalChaosStars": 0,
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E0V0",
+              "Necklace": "神罚项链 E0V0",
+              "Gloves": "月殇护手 E0V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E0V0",
+              "Boots": "冰霜战靴 E0V0"
+            }
+          },
+          {
+            "relicCores": 1,
+            "multiplier": 715.2042078598903,
+            "gainFromBasePercent": 46.153846153846146,
+            "stepGainPercent": 46.153846153846146,
+            "totalChaosStars": 0,
+            "highlightNoteZh": "手套 ➔ 月殇护手 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E0V0",
+              "Necklace": "神罚项链 E0V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E0V0",
+              "Boots": "冰霜战靴 E0V0"
+            }
+          },
+          {
+            "relicCores": 2,
+            "multiplier": 923.8054351523583,
+            "gainFromBasePercent": 88.78205128205127,
+            "stepGainPercent": 29.166666666666668,
+            "totalChaosStars": 0,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E0V0",
+              "Necklace": "神罚项链 E0V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E0V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 3,
+            "multiplier": 1101.4603265278117,
+            "gainFromBasePercent": 125.08629191321496,
+            "stepGainPercent": 19.23076923076922,
+            "totalChaosStars": 0,
+            "highlightNoteZh": "腰带 ➔ 星辰束腰 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E0V0",
+              "Necklace": "神罚项链 E0V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 4,
+            "multiplier": 1229.5371086822086,
+            "gainFromBasePercent": 151.2591165542865,
+            "stepGainPercent": 11.627906976744196,
+            "totalChaosStars": 0,
+            "highlightNoteZh": "项链 ➔ 神罚项链 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E0V0",
+              "Necklace": "神罚项链 E1V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 5,
+            "multiplier": 1269.1995960590539,
+            "gainFromBasePercent": 159.36424934636022,
+            "stepGainPercent": 3.2258064516128933,
+            "totalChaosStars": 0,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E0V0",
+              "Necklace": "神罚项链 E1V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 6,
+            "multiplier": 1269.1995960590539,
+            "gainFromBasePercent": 159.36424934636022,
+            "stepGainPercent": 0,
+            "totalChaosStars": 0,
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E0V0",
+              "Necklace": "神罚项链 E1V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 7,
+            "multiplier": 1405.4541201309744,
+            "gainFromBasePercent": 187.20821688754984,
+            "stepGainPercent": 10.735468597295457,
+            "totalChaosStars": 0,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E0V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E0V0",
+              "Necklace": "神罚项链 E1V2",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 8,
+            "multiplier": 1450.7913498126186,
+            "gainFromBasePercent": 196.47299807747075,
+            "stepGainPercent": 3.225806451612894,
+            "totalChaosStars": 0,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E0V0",
+              "Necklace": "神罚项链 E1V2",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 9,
+            "multiplier": 1814.995521688121,
+            "gainFromBasePercent": 270.8990709667245,
+            "stepGainPercent": 25.10382846730802,
+            "totalChaosStars": 2,
+            "highlightNoteZh": "腰带 ➔ 星辰束腰 E0V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E0V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E0V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 10,
+            "multiplier": 2164.0331220127596,
+            "gainFromBasePercent": 342.2258153834021,
+            "stepGainPercent": 19.230769230769226,
+            "totalChaosStars": 2,
+            "highlightNoteZh": "腰带 ➔ 星辰束腰 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E0V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 11,
+            "multiplier": 2415.6648803863363,
+            "gainFromBasePercent": 393.64742182333265,
+            "stepGainPercent": 11.627906976744189,
+            "totalChaosStars": 2,
+            "highlightNoteZh": "项链 ➔ 神罚项链 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 12,
+            "multiplier": 2493.5895539471862,
+            "gainFromBasePercent": 409.57153220473054,
+            "stepGainPercent": 3.2258064516129172,
+            "totalChaosStars": 2,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 13,
+            "multiplier": 2493.5895539471862,
+            "gainFromBasePercent": 409.57153220473054,
+            "stepGainPercent": 0,
+            "totalChaosStars": 2,
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V0",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 14,
+            "multiplier": 2756.355947638272,
+            "gainFromBasePercent": 463.2685304268822,
+            "stepGainPercent": 10.537676229640283,
+            "totalChaosStars": 2,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E0V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 15,
+            "multiplier": 2895.357504340795,
+            "gainFromBasePercent": 491.6738612543338,
+            "stepGainPercent": 5.042946533143647,
+            "totalChaosStars": 3,
+            "highlightNoteZh": "项链 ➔ 神罚项链 E1V2 C1",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C1",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 16,
+            "multiplier": 2988.7561335130786,
+            "gainFromBasePercent": 510.76011484318326,
+            "stepGainPercent": 3.225806451612898,
+            "totalChaosStars": 3,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C1",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 17,
+            "multiplier": 3080.633117948658,
+            "gainFromBasePercent": 529.5354163594568,
+            "stepGainPercent": 3.0740876917108717,
+            "totalChaosStars": 2,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V2",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 18,
+            "multiplier": 3235.9877989691227,
+            "gainFromBasePercent": 561.282550813667,
+            "stepGainPercent": 5.04294653314358,
+            "totalChaosStars": 3,
+            "highlightNoteZh": "项链 ➔ 神罚项链 E1V2 C1",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C1",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 19,
+            "multiplier": 3340.374502161676,
+            "gainFromBasePercent": 582.6142460012048,
+            "stepGainPercent": 3.2258064516129346,
+            "totalChaosStars": 3,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C1",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 20,
+            "multiplier": 3439.353575428124,
+            "gainFromBasePercent": 602.8408779024934,
+            "stepGainPercent": 2.963113064190704,
+            "totalChaosStars": 4,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V2 C2",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C2"
+            }
+          },
+          {
+            "relicCores": 21,
+            "multiplier": 3584.5376236841926,
+            "gainFromBasePercent": 632.5096170117115,
+            "stepGainPercent": 4.221259753382481,
+            "totalChaosStars": 3,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V2",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2",
+              "Gloves": "月殇护手 E1V2 C1",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 22,
+            "multiplier": 3693.159975917047,
+            "gainFromBasePercent": 654.7068781332786,
+            "stepGainPercent": 3.0303030303030383,
+            "totalChaosStars": 3,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2",
+              "Gloves": "月殇护手 E1V2 C1",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 23,
+            "multiplier": 4286.622922623795,
+            "gainFromBasePercent": 775.982579894779,
+            "stepGainPercent": 16.069245593927594,
+            "totalChaosStars": 6,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V2 C2",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C2"
+            }
+          },
+          {
+            "relicCores": 24,
+            "multiplier": 4416.520586945726,
+            "gainFromBasePercent": 802.5275065582566,
+            "stepGainPercent": 3.030303030302984,
+            "totalChaosStars": 6,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E1V0",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C2"
+            }
+          },
+          {
+            "relicCores": 25,
+            "multiplier": 4496.960636747019,
+            "gainFromBasePercent": 818.9656406380957,
+            "stepGainPercent": 1.821344386779406,
+            "totalChaosStars": 6,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V0 C2",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V0"
+            }
+          },
+          {
+            "relicCores": 26,
+            "multiplier": 4738.330478806524,
+            "gainFromBasePercent": 868.2901977014594,
+            "stepGainPercent": 5.36739948504655,
+            "totalChaosStars": 6,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V2",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E1V2 C2",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 27,
+            "multiplier": 4873.711349629567,
+            "gainFromBasePercent": 895.9556319215009,
+            "stepGainPercent": 2.857142857142838,
+            "totalChaosStars": 6,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E1V2 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 28,
+            "multiplier": 5026.014829305491,
+            "gainFromBasePercent": 927.0792454190479,
+            "stepGainPercent": 3.1249999999999982,
+            "totalChaosStars": 6,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E0V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V0 C2",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 29,
+            "multiplier": 5178.318308981416,
+            "gainFromBasePercent": 958.2028589165949,
+            "stepGainPercent": 3.0303030303030467,
+            "totalChaosStars": 6,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V0 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 30,
+            "multiplier": 5178.318308981416,
+            "gainFromBasePercent": 958.2028589165949,
+            "stepGainPercent": 0,
+            "totalChaosStars": 6,
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V0 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2"
+            }
+          },
+          {
+            "relicCores": 31,
+            "multiplier": 6045.871286479487,
+            "gainFromBasePercent": 1135.4895736899564,
+            "stepGainPercent": 16.753566036938363,
+            "totalChaosStars": 9,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V2 C3",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E1V2 C2",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E0V0",
+              "Boots": "冰霜战靴 E1V2 C3"
+            }
+          },
+          {
+            "relicCores": 32,
+            "multiplier": 7208.538841571696,
+            "gainFromBasePercent": 1373.0837224764866,
+            "stepGainPercent": 19.230769230769234,
+            "totalChaosStars": 9,
+            "highlightNoteZh": "腰带 ➔ 星辰束腰 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E1V2 C2",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C3"
+            }
+          },
+          {
+            "relicCores": 33,
+            "multiplier": 7417.303196104158,
+            "gainFromBasePercent": 1415.7452630818539,
+            "stepGainPercent": 2.8960703288233147,
+            "totalChaosStars": 9,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V2 C2",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C3",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E1V2 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C2"
+            }
+          },
+          {
+            "relicCores": 34,
+            "multiplier": 7598.189589764761,
+            "gainFromBasePercent": 1452.7098696373778,
+            "stepGainPercent": 2.4387083671544034,
+            "totalChaosStars": 9,
+            "highlightNoteZh": "腰带 ➔ 星辰束腰 E1V2 C1",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E1V2 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V2 C1",
+              "Boots": "冰霜战靴 E1V2 C2"
+            }
+          },
+          {
+            "relicCores": 35,
+            "multiplier": 7753.841453640649,
+            "gainFromBasePercent": 1484.5177341835727,
+            "stepGainPercent": 2.048538826743161,
+            "totalChaosStars": 9,
+            "highlightNoteZh": "腰带 ➔ 星辰束腰 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C3",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V0 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C2"
+            }
+          },
+          {
+            "relicCores": 36,
+            "multiplier": 7753.841453640649,
+            "gainFromBasePercent": 1484.5177341835727,
+            "stepGainPercent": 0,
+            "totalChaosStars": 9,
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C3",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V0 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C2"
+            }
+          },
+          {
+            "relicCores": 37,
+            "multiplier": 8264.43244926735,
+            "gainFromBasePercent": 1588.8583364930364,
+            "stepGainPercent": 6.585006911470488,
+            "totalChaosStars": 9,
+            "highlightNoteZh": "战靴 ➔ 冰霜战靴 E1V2 C3",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V2 C2",
+              "Armor": "天启战衣 E0V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C3"
+            }
+          },
+          {
+            "relicCores": 38,
+            "multiplier": 8487.795488436735,
+            "gainFromBasePercent": 1634.503156398253,
+            "stepGainPercent": 2.70270270270268,
+            "totalChaosStars": 9,
+            "highlightNoteZh": "战衣 ➔ 天启战衣 E1V0",
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V2 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C3"
+            }
+          },
+          {
+            "relicCores": 39,
+            "multiplier": 8487.795488436735,
+            "gainFromBasePercent": 1634.503156398253,
+            "stepGainPercent": 0,
+            "totalChaosStars": 9,
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V2 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C3"
+            }
+          },
+          {
+            "relicCores": 40,
+            "multiplier": 8487.795488436735,
+            "gainFromBasePercent": 1634.503156398253,
+            "stepGainPercent": 0,
+            "totalChaosStars": 9,
+            "loadoutSummary": {
+              "Weapon": "双绝枪 E1V2 C2",
+              "Necklace": "神罚项链 E1V2 C2",
+              "Gloves": "月殇护手 E3V2 C2",
+              "Armor": "天启战衣 E1V0",
+              "Belt": "星辰束腰 E1V0",
+              "Boots": "冰霜战靴 E1V2 C3"
+            }
+          }
+        ],
+        "stats": {
+          "evaluatedStates": 20598,
+          "mode": "local"
+        }
+      }
+    },
+    {
+      "name": "relic15-autoS",
+      "response": {
+        "baseline": {
+          "multiplier": 4096.309455369999,
+          "totalChaosStars": 4,
+          "totalCores": {
+            "cores": 35,
+            "eCores": 120,
+            "vCores": 180,
+            "cCores": 80,
+            "transmuteCores": 0
+          },
+          "multipliers": {
+            "atk": 1.7257916666666666,
+            "crit": 3.56,
+            "skill": 4.7,
+            "shield": 3.2,
+            "vulnerability": 1.85,
+            "debuff": 1.6,
+            "clarity": 1.2,
+            "belt": 1.55,
+            "boots": 1.6,
+            "boss": 1,
+            "specialS": 1,
+            "transmute": 1.03,
+            "ssWeaponPath": 1.2857142857142856
+          },
+          "finalStats": {
+            "atkPercent": 150,
+            "critRate": 115,
+            "critDamage": 356,
+            "skillDamage": 370,
+            "shieldDamage": 220,
+            "vulnerability": 85,
+            "weakened": 25,
+            "chilled": 35,
+            "poisoned": 0,
+            "laceration": 0,
+            "damageBoss": 0,
+            "clarity": 20,
+            "eternalMultiplier": 55,
+            "glacialBloodline": 60,
+            "ssGlovesLaser": 100,
+            "voidNeckBoost": 0,
+            "voidGlovesInstakill": 0,
+            "minEnergyFlux": 0,
+            "maxEnergyFlux": 0,
+            "ssMiscPath": 80,
+            "damageTransmute": 3,
+            "atkFinal": 0,
+            "atkEquip": 34838
+          }
+        },
+        "topBuilds": [
+          {
+            "rank": 1,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Voidwaker Emblem",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Voidwaker Handguards",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 4268.552247086221,
+            "gainPercent": 4.204828604694941,
+            "totalChaosStars": 4,
+            "usedCores": {
+              "relicCores": 15,
+              "transmuteCores": 0,
+              "eCores": 30,
+              "vCores": 130,
+              "cCores": 80
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 0,
+                "deltaTransmuteCores": 0,
+                "changed": false,
+                "summaryZh": "双绝枪 E1V2 C2 (保持不变)"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Voidwaker Emblem",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Voidwaker Emblem",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 破坏项链 AF3"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Voidwaker Handguards",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Voidwaker Handguards",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 破坏手套 AF3"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -12,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E0V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V0"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C2"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 4268.552247086221,
+              "totalChaosStars": 4,
+              "totalCores": {
+                "cores": 15,
+                "eCores": 30,
+                "vCores": 130,
+                "cCores": 80,
+                "transmuteCores": 0
+              },
+              "multipliers": {
+                "atk": 1.5356125,
+                "crit": 2.6,
+                "skill": 4.1,
+                "shield": 2.7,
+                "vulnerability": 1.85,
+                "debuff": 1.35,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 2,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.2857142857142856
+              },
+              "finalStats": {
+                "atkPercent": 170,
+                "critRate": 155,
+                "critDamage": 260,
+                "skillDamage": 310,
+                "shieldDamage": 170,
+                "vulnerability": 85,
+                "weakened": 0,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 100,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 0,
+                "voidNeckBoost": 70,
+                "voidGlovesInstakill": 1.06951871657754,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 80,
+                "damageTransmute": 3,
+                "atkFinal": 0,
+                "atkEquip": 23805
+              }
+            }
+          },
+          {
+            "rank": 2,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Voidwaker Emblem",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Voidwaker Handguards",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 1,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 4138.688885071693,
+            "gainPercent": 1.034575882594445,
+            "totalChaosStars": 3,
+            "usedCores": {
+              "relicCores": 14,
+              "transmuteCores": 0,
+              "eCores": 40,
+              "vCores": 130,
+              "cCores": 60
+            },
+            "remainingCores": {
+              "relicCores": 1,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 0,
+                "deltaTransmuteCores": 0,
+                "changed": false,
+                "summaryZh": "双绝枪 E1V2 C2 (保持不变)"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Voidwaker Emblem",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Voidwaker Emblem",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 破坏项链 AF3"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Voidwaker Handguards",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Voidwaker Handguards",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 破坏手套 AF3"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -11,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E1V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V0"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 1,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 1,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C1"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 4138.688885071693,
+              "totalChaosStars": 3,
+              "totalCores": {
+                "cores": 14,
+                "eCores": 40,
+                "vCores": 130,
+                "cCores": 60,
+                "transmuteCores": 0
+              },
+              "multipliers": {
+                "atk": 1.5356125,
+                "crit": 2.6,
+                "skill": 4.1,
+                "shield": 2.6,
+                "vulnerability": 1.85,
+                "debuff": 1.35,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 2,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.2857142857142856
+              },
+              "finalStats": {
+                "atkPercent": 170,
+                "critRate": 155,
+                "critDamage": 260,
+                "skillDamage": 310,
+                "shieldDamage": 160,
+                "vulnerability": 85,
+                "weakened": 0,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 100,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 0,
+                "voidNeckBoost": 70,
+                "voidGlovesInstakill": 1.06951871657754,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 80,
+                "damageTransmute": 3,
+                "atkFinal": 0,
+                "atkEquip": 23805
+              }
+            }
+          },
+          {
+            "rank": 3,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 1,
+                "v": 2,
+                "c": 1,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Voidwaker Handguards",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 4132.724964307368,
+            "gainPercent": 0.888983347916514,
+            "totalChaosStars": 3,
+            "usedCores": {
+              "relicCores": 15,
+              "transmuteCores": 0,
+              "eCores": 50,
+              "vCores": 95,
+              "cCores": 60
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 0,
+                "deltaTransmuteCores": 0,
+                "changed": false,
+                "summaryZh": "双绝枪 E1V2 C2 (保持不变)"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 1,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 1,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E1V2 C1"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Voidwaker Handguards",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Voidwaker Handguards",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 破坏手套 AF3"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -11,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E1V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V0"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V0"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 4132.724964307368,
+              "totalChaosStars": 3,
+              "totalCores": {
+                "cores": 15,
+                "eCores": 50,
+                "vCores": 95,
+                "cCores": 60,
+                "transmuteCores": 0
+              },
+              "multipliers": {
+                "atk": 1.6331,
+                "crit": 2.666,
+                "skill": 4.6,
+                "shield": 2.6,
+                "vulnerability": 1.85,
+                "debuff": 1.4,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 2,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.2857142857142856
+              },
+              "finalStats": {
+                "atkPercent": 160,
+                "critRate": 85,
+                "critDamage": 296,
+                "skillDamage": 360,
+                "shieldDamage": 160,
+                "vulnerability": 85,
+                "weakened": 25,
+                "chilled": 15,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 100,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 0,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 1.06951871657754,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 80,
+                "damageTransmute": 3,
+                "atkFinal": 0,
+                "atkEquip": 29220
+              }
+            }
+          }
+        ],
+        "curve": [],
+        "stats": {
+          "evaluatedStates": 3960,
+          "mode": "local"
+        }
+      }
+    },
+    {
+      "name": "relic60-transmute30-items",
+      "response": {
+        "baseline": {
+          "multiplier": 4096.309455369999,
+          "totalChaosStars": 4,
+          "totalCores": {
+            "cores": 35,
+            "eCores": 120,
+            "vCores": 180,
+            "cCores": 80,
+            "transmuteCores": 0
+          },
+          "multipliers": {
+            "atk": 1.7257916666666666,
+            "crit": 3.56,
+            "skill": 4.7,
+            "shield": 3.2,
+            "vulnerability": 1.85,
+            "debuff": 1.6,
+            "clarity": 1.2,
+            "belt": 1.55,
+            "boots": 1.6,
+            "boss": 1,
+            "specialS": 1,
+            "transmute": 1.03,
+            "ssWeaponPath": 1.2857142857142856
+          },
+          "finalStats": {
+            "atkPercent": 150,
+            "critRate": 115,
+            "critDamage": 356,
+            "skillDamage": 370,
+            "shieldDamage": 220,
+            "vulnerability": 85,
+            "weakened": 25,
+            "chilled": 35,
+            "poisoned": 0,
+            "laceration": 0,
+            "damageBoss": 0,
+            "clarity": 20,
+            "eternalMultiplier": 55,
+            "glacialBloodline": 60,
+            "ssGlovesLaser": 100,
+            "voidNeckBoost": 0,
+            "voidGlovesInstakill": 0,
+            "minEnergyFlux": 0,
+            "maxEnergyFlux": 0,
+            "ssMiscPath": 80,
+            "damageTransmute": 3,
+            "atkFinal": 0,
+            "atkEquip": 34838
+          }
+        },
+        "topBuilds": [
+          {
+            "rank": 1,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 2,
+                "v": 2,
+                "c": 4,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 4,
+                "v": 4,
+                "c": 4,
+                "x": 9,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Voidwaker Handguards",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 49822.889026816934,
+            "gainPercent": 1116.287235367492,
+            "totalChaosStars": 12,
+            "usedCores": {
+              "relicCores": 60,
+              "transmuteCores": 30,
+              "eCores": 590,
+              "vCores": 685,
+              "cCores": 360
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 2,
+                  "v": 2,
+                  "c": 4,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 8,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "双绝枪 E1V2 C2 ➔ 双绝枪 E2V2 C4"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 4,
+                  "v": 4,
+                  "c": 4,
+                  "x": 9,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 27,
+                "deltaTransmuteCores": 30,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E4V4 C4 XT9"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Voidwaker Handguards",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Voidwaker Handguards",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 破坏手套 AF3"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -12,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E0V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V2 C2"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C2"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 49822.889026816934,
+              "totalChaosStars": 12,
+              "totalCores": {
+                "cores": 60,
+                "eCores": 590,
+                "vCores": 685,
+                "cCores": 360,
+                "transmuteCores": 30
+              },
+              "multipliers": {
+                "atk": 1.9899875,
+                "crit": 4.4085,
+                "skill": 5.6,
+                "shield": 2.9,
+                "vulnerability": 2.05,
+                "debuff": 3.5,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 2,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.7857142857142856
+              },
+              "finalStats": {
+                "atkPercent": 205,
+                "critRate": 85,
+                "critDamage": 501,
+                "skillDamage": 460,
+                "shieldDamage": 190,
+                "vulnerability": 105,
+                "weakened": 215,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 100,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 0,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 1.06951871657754,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 220,
+                "damageTransmute": 3,
+                "atkFinal": 8000,
+                "atkEquip": 29770
+              }
+            }
+          },
+          {
+            "rank": 2,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 4,
+                "v": 4,
+                "c": 4,
+                "x": 9,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Voidwaker Handguards",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 49273.78525826148,
+            "gainPercent": 1102.8823943871405,
+            "totalChaosStars": 12,
+            "usedCores": {
+              "relicCores": 59,
+              "transmuteCores": 30,
+              "eCores": 580,
+              "vCores": 715,
+              "cCores": 300
+            },
+            "remainingCores": {
+              "relicCores": 1,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 0,
+                "deltaTransmuteCores": 0,
+                "changed": false,
+                "summaryZh": "双绝枪 E1V2 C2 (保持不变)"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 4,
+                  "v": 4,
+                  "c": 4,
+                  "x": 9,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 27,
+                "deltaTransmuteCores": 30,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E4V4 C4 XT9"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Voidwaker Handguards",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Voidwaker Handguards",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 破坏手套 AF3"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -5,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E1V2 C2"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V2 C2"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C2"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 49273.78525826148,
+              "totalChaosStars": 12,
+              "totalCores": {
+                "cores": 59,
+                "eCores": 580,
+                "vCores": 715,
+                "cCores": 300,
+                "transmuteCores": 30
+              },
+              "multipliers": {
+                "atk": 1.9578041666666666,
+                "crit": 4.4085,
+                "skill": 5.7,
+                "shield": 3.1,
+                "vulnerability": 2.05,
+                "debuff": 3.3,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 2,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.7857142857142856
+              },
+              "finalStats": {
+                "atkPercent": 195,
+                "critRate": 85,
+                "critDamage": 501,
+                "skillDamage": 470,
+                "shieldDamage": 210,
+                "vulnerability": 105,
+                "weakened": 195,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 100,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 0,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 1.06951871657754,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 220,
+                "damageTransmute": 3,
+                "atkFinal": 8000,
+                "atkEquip": 29470
+              }
+            }
+          },
+          {
+            "rank": 3,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 4,
+                "v": 4,
+                "c": 6,
+                "x": 9,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Voidwaker Handguards",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 48796.03253087523,
+            "gainPercent": 1091.219390588442,
+            "totalChaosStars": 12,
+            "usedCores": {
+              "relicCores": 60,
+              "transmuteCores": 30,
+              "eCores": 570,
+              "vCores": 685,
+              "cCores": 460
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 0,
+                "deltaTransmuteCores": 0,
+                "changed": false,
+                "summaryZh": "双绝枪 E1V2 C2 (保持不变)"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 4,
+                  "v": 4,
+                  "c": 6,
+                  "x": 9,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 35,
+                "deltaTransmuteCores": 30,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E4V4 C6 XT9"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Voidwaker Handguards",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Voidwaker Handguards",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 破坏手套 AF3"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -12,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E0V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V2 C2"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C2"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 48796.03253087523,
+              "totalChaosStars": 12,
+              "totalCores": {
+                "cores": 60,
+                "eCores": 570,
+                "vCores": 685,
+                "cCores": 460,
+                "transmuteCores": 30
+              },
+              "multipliers": {
+                "atk": 1.96395,
+                "crit": 4.4085,
+                "skill": 6,
+                "shield": 2.9,
+                "vulnerability": 2.05,
+                "debuff": 3.3,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 2,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.7857142857142856
+              },
+              "finalStats": {
+                "atkPercent": 195,
+                "critRate": 85,
+                "critDamage": 501,
+                "skillDamage": 500,
+                "shieldDamage": 190,
+                "vulnerability": 105,
+                "weakened": 195,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 100,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 0,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 1.06951871657754,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 220,
+                "damageTransmute": 3,
+                "atkFinal": 8000,
+                "atkEquip": 29720
+              }
+            }
+          },
+          {
+            "rank": 4,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 2,
+                "v": 2,
+                "c": 4,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 4,
+                "v": 4,
+                "c": 3,
+                "x": 9,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Voidwaker Handguards",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 3,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 48241.21001009259,
+            "gainPercent": 1077.6749421812224,
+            "totalChaosStars": 12,
+            "usedCores": {
+              "relicCores": 60,
+              "transmuteCores": 30,
+              "eCores": 590,
+              "vCores": 685,
+              "cCores": 360
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 2,
+                  "v": 2,
+                  "c": 4,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 8,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "双绝枪 E1V2 C2 ➔ 双绝枪 E2V2 C4"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 4,
+                  "v": 4,
+                  "c": 3,
+                  "x": 9,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 24,
+                "deltaTransmuteCores": 30,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E4V4 C3 XT9"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Voidwaker Handguards",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Voidwaker Handguards",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 破坏手套 AF3"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -12,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E0V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V2 C2"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 3,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 6,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C3"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 48241.21001009259,
+              "totalChaosStars": 12,
+              "totalCores": {
+                "cores": 60,
+                "eCores": 590,
+                "vCores": 685,
+                "cCores": 360,
+                "transmuteCores": 30
+              },
+              "multipliers": {
+                "atk": 1.9899875,
+                "crit": 4.4085,
+                "skill": 5.4,
+                "shield": 2.9,
+                "vulnerability": 2.05,
+                "debuff": 3.5,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 2,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.7857142857142856
+              },
+              "finalStats": {
+                "atkPercent": 205,
+                "critRate": 85,
+                "critDamage": 501,
+                "skillDamage": 440,
+                "shieldDamage": 190,
+                "vulnerability": 105,
+                "weakened": 215,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 100,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 0,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 1.06951871657754,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 220,
+                "damageTransmute": 3,
+                "atkFinal": 8000,
+                "atkEquip": 29770
+              }
+            }
+          },
+          {
+            "rank": 5,
+            "loadout": {
+              "Weapon": {
+                "slot": "Weapon",
+                "gearId": "Twin Lance",
+                "e": 2,
+                "v": 2,
+                "c": 4,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Necklace": {
+                "slot": "Necklace",
+                "gearId": "Judgment Necklace",
+                "e": 4,
+                "v": 4,
+                "c": 3,
+                "x": 9,
+                "baseAf": 0
+              },
+              "Gloves": {
+                "slot": "Gloves",
+                "gearId": "Voidwaker Handguards",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 3
+              },
+              "Armor": {
+                "slot": "Armor",
+                "gearId": "Evervoid Armor",
+                "e": 0,
+                "v": 0,
+                "c": 0,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Belt": {
+                "slot": "Belt",
+                "gearId": "Stardust Sash",
+                "e": 1,
+                "v": 2,
+                "c": 3,
+                "x": 0,
+                "baseAf": 0
+              },
+              "Boots": {
+                "slot": "Boots",
+                "gearId": "Glacial Warboots",
+                "e": 1,
+                "v": 2,
+                "c": 2,
+                "x": 0,
+                "baseAf": 0
+              }
+            },
+            "multiplier": 48241.21001009259,
+            "gainPercent": 1077.6749421812224,
+            "totalChaosStars": 12,
+            "usedCores": {
+              "relicCores": 60,
+              "transmuteCores": 30,
+              "eCores": 590,
+              "vCores": 685,
+              "cCores": 360
+            },
+            "remainingCores": {
+              "relicCores": 0,
+              "transmuteCores": 0
+            },
+            "diffs": [
+              {
+                "slot": "Weapon",
+                "slotLabelZh": "武器",
+                "fromGearId": "Twin Lance",
+                "toGearId": "Twin Lance",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Weapon",
+                  "gearId": "Twin Lance",
+                  "e": 2,
+                  "v": 2,
+                  "c": 4,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 8,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "双绝枪 E1V2 C2 ➔ 双绝枪 E2V2 C4"
+              },
+              {
+                "slot": "Necklace",
+                "slotLabelZh": "项链",
+                "fromGearId": "Judgment Necklace",
+                "toGearId": "Judgment Necklace",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Necklace",
+                  "gearId": "Judgment Necklace",
+                  "e": 4,
+                  "v": 4,
+                  "c": 3,
+                  "x": 9,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 24,
+                "deltaTransmuteCores": 30,
+                "changed": true,
+                "summaryZh": "神罚项链 E1V2 ➔ 神罚项链 E4V4 C3 XT9"
+              },
+              {
+                "slot": "Gloves",
+                "slotLabelZh": "手套",
+                "fromGearId": "Moonscar Bracer",
+                "toGearId": "Voidwaker Handguards",
+                "gearChanged": true,
+                "fromState": {
+                  "slot": "Gloves",
+                  "gearId": "Moonscar Bracer",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Gloves",
+                  "gearId": "Voidwaker Handguards",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "deltaRelicCores": -4,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "月殇护手 E1V2 ➔ 破坏手套 AF3"
+              },
+              {
+                "slot": "Armor",
+                "slotLabelZh": "战衣",
+                "fromGearId": "Evervoid Armor",
+                "toGearId": "Evervoid Armor",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 3,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Armor",
+                  "gearId": "Evervoid Armor",
+                  "e": 0,
+                  "v": 0,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": -12,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "天启战衣 E3V2 C2 ➔ 天启战衣 E0V0"
+              },
+              {
+                "slot": "Belt",
+                "slotLabelZh": "腰带",
+                "fromGearId": "Stardust Sash",
+                "toGearId": "Stardust Sash",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 3
+                },
+                "toState": {
+                  "slot": "Belt",
+                  "gearId": "Stardust Sash",
+                  "e": 1,
+                  "v": 2,
+                  "c": 3,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 6,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "星辰束腰 E1V2 ➔ 星辰束腰 E1V2 C3"
+              },
+              {
+                "slot": "Boots",
+                "slotLabelZh": "战靴",
+                "fromGearId": "Glacial Warboots",
+                "toGearId": "Glacial Warboots",
+                "gearChanged": false,
+                "fromState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 0,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "toState": {
+                  "slot": "Boots",
+                  "gearId": "Glacial Warboots",
+                  "e": 1,
+                  "v": 2,
+                  "c": 2,
+                  "x": 0,
+                  "baseAf": 0
+                },
+                "deltaRelicCores": 3,
+                "deltaTransmuteCores": 0,
+                "changed": true,
+                "summaryZh": "冰霜战靴 E1V2 ➔ 冰霜战靴 E1V2 C2"
+              }
+            ],
+            "breakdown": {
+              "multiplier": 48241.21001009259,
+              "totalChaosStars": 12,
+              "totalCores": {
+                "cores": 60,
+                "eCores": 590,
+                "vCores": 685,
+                "cCores": 360,
+                "transmuteCores": 30
+              },
+              "multipliers": {
+                "atk": 1.9899875,
+                "crit": 4.4085,
+                "skill": 5.4,
+                "shield": 2.9,
+                "vulnerability": 2.05,
+                "debuff": 3.5,
+                "clarity": 1.2,
+                "belt": 1.55,
+                "boots": 1.6,
+                "boss": 2,
+                "specialS": 1,
+                "transmute": 1.03,
+                "ssWeaponPath": 1.7857142857142856
+              },
+              "finalStats": {
+                "atkPercent": 205,
+                "critRate": 85,
+                "critDamage": 501,
+                "skillDamage": 440,
+                "shieldDamage": 190,
+                "vulnerability": 105,
+                "weakened": 215,
+                "chilled": 35,
+                "poisoned": 0,
+                "laceration": 0,
+                "damageBoss": 100,
+                "clarity": 20,
+                "eternalMultiplier": 55,
+                "glacialBloodline": 60,
+                "ssGlovesLaser": 0,
+                "voidNeckBoost": 0,
+                "voidGlovesInstakill": 1.06951871657754,
+                "minEnergyFlux": 0,
+                "maxEnergyFlux": 0,
+                "ssMiscPath": 220,
+                "damageTransmute": 3,
+                "atkFinal": 8000,
+                "atkEquip": 29770
+              }
+            }
+          }
+        ],
+        "curve": [],
+        "stats": {
+          "evaluatedStates": 105001,
+          "mode": "local"
+        }
+      }
+    }
+  ]
+}
