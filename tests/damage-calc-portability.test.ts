@@ -98,7 +98,8 @@ describe('damage-calc runtime portability', () => {
 
     expect(collected.length).toBeGreaterThan(40);
     for (const iconPath of collected) {
-      expect(iconPath).toMatch(/^\/game-assets\/.+\.webp$/);
+      expect(iconPath).toMatch(/^\/game-assets\/.+\.png$/);
+      expect(iconPath).not.toContain('.webp');
       expect(iconPath).not.toContain('/sio-icons/');
       expect(iconPath).not.toContain('/wiki-assets/');
     }
