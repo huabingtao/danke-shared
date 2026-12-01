@@ -1,5 +1,6 @@
-import { WHITELISTED_GEARS, type GearSlotType, type WhitelistedGearId } from '../constants/gear-whitelist';
+import { WHITELISTED_GEARS, type WhitelistedGearId } from '../constants/gear-whitelist';
 import type { ItemOptimizeMap } from '../optimizer/candidate-builder';
+import { SIO_SLOT_ORDER } from './plans';
 
 /**
  * 1:1 复刻 sio-tools.exp0.dev 模块 rS 计算耗时格式化函数
@@ -24,14 +25,7 @@ export const SIO_MODAL_GEAR_ORDER: WhitelistedGearId[] = [
   'Glacial Warboots',
 ];
 
-export const SIO_SLOT_DISPLAY_ORDER: GearSlotType[] = [
-  'Weapon',
-  'Armor',
-  'Necklace',
-  'Belt',
-  'Gloves',
-  'Boots',
-];
+export const SIO_SLOT_DISPLAY_ORDER = SIO_SLOT_ORDER;
 
 export function createDefaultItemOptimizeMap(): ItemOptimizeMap {
   const map: ItemOptimizeMap = {};
