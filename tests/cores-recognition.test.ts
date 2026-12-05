@@ -1,124 +1,96 @@
+import { readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import { CORE_DIGIT_TEMPLATES } from "../src/domains/cores/coreDigitTemplates";
 import {
   CORE_IDS,
   recognizeCoreInventoryFromPixels,
 } from "../src/domains/cores/recognition";
 
-function paintSyntheticCoreScreenshot(
-  rows: Array<{ total: string; available: string }>,
-) {
-  const width = 473;
-  const height = 1024;
+// Ten 26×40 cells in digit order, cropped from two game screenshots before thresholding.
+// The green 0 uses its green channel. Other glyphs use the white counts' red channel.
+const capturedDigits = gunzipSync(readFileSync("tests/fixtures/core-stock-digits-260x40.gray.gz"));
+
+function paintCoreScreenshot(rows: Array<{ total: string; available: string }>, height: number) {
+  const scale = height / 2532;
+  const px = (value: number) => Math.round(value * scale);
+  const width = px(1170);
   const data = new Uint8ClampedArray(width * height * 4);
 
-  const fillRect = (
-    x0: number,
-    y0: number,
-    x1: number,
-    y1: number,
-    r: number,
-    g: number,
-    b: number,
-  ) => {
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        const idx = (y * width + x) * 4;
-        data[idx] = r;
-        data[idx + 1] = g;
-        data[idx + 2] = b;
-        data[idx + 3] = 255;
+  function fillRect(left: number, top: number, right: number, bottom: number, rgb: number[]) {
+    for (let y = px(top); y < px(bottom); y++) {
+      for (let x = px(left); x < px(right); x++) {
+        data.set(rgb, (y * width + x) * 4);
       }
     }
-  };
+  }
 
-  // Dark backdrop
-  fillRect(0, 0, width - 1, height - 1, 20, 24, 34);
-  // Yellow header bar
-  fillRect(26, 210, 446, 254, 245, 200, 20);
-  // Gray modal body
-  fillRect(26, 255, 446, 780, 145, 152, 168);
-
-  const drawDigit = (
-    digit: number,
-    x0: number,
-    y0: number,
-    r: number,
-    g: number,
-    b: number,
-  ) => {
-    const tmpl = CORE_DIGIT_TEMPLATES.find((t) => t.digit === digit);
-    if (!tmpl) throw new Error(`Missing template for ${digit}`);
-    // Downsample 20x28 template to 10x14
-    for (let dy = 0; dy < 14; dy++) {
-      for (let dx = 0; dx < 10; dx++) {
-        const sx = Math.min(19, Math.floor((dx / 10) * 20));
-        const sy = Math.min(27, Math.floor((dy / 14) * 28));
-        if (tmpl.mask[sy * 20 + sx]) {
-          const idx = ((y0 + dy) * width + (x0 + dx)) * 4;
-          data[idx] = r;
-          data[idx + 1] = g;
-          data[idx + 2] = b;
-          data[idx + 3] = 255;
+  function drawCount(text: string, left: number, top: number, green: boolean) {
+    for (const ch of text) {
+      const glyphX = Number(ch) * 26;
+      for (let y = px(top); y < px(top + 40); y++) {
+        for (let x = px(left); x < px(left + 26); x++) {
+          const sx = Math.floor((x - px(left)) * 26 / (px(left + 26) - px(left)));
+          const sy = Math.floor((y - px(top)) * 40 / (px(top + 40) - px(top)));
+          const v = capturedDigits[sy * 260 + glyphX + sx];
+          data.set(green ? [0, v, 0, 255] : [v, v, v, 255], (y * width + x) * 4);
         }
       }
+      left += 26;
     }
-  };
+  }
 
-  const drawSlash = (x0: number, y0: number) => {
-    for (let dy = 0; dy < 14; dy++) {
-      const dx = Math.round(((13 - dy) / 13) * 5);
-      const idx = ((y0 + dy) * width + (x0 + dx)) * 4;
-      data[idx] = 210;
-      data[idx + 1] = 210;
-      data[idx + 2] = 210;
-      data[idx + 3] = 255;
+  fillRect(63, 512, 1107, 632, [245, 200, 20, 255]);
+  fillRect(63, 632, 1107, 2030, [145, 152, 168, 255]);
+  rows.forEach(({ total, available }, i) => {
+    const top = 871 + 130 * i;
+    fillRect(110, top, 1060, top + 108, [67, 75, 96, 255]);
+    const greenLeft = 1052 - available.length * 26;
+    const slashLeft = greenLeft - 30;
+    drawCount(total, slashLeft - 12 - total.length * 26, top + 29, false);
+    for (let dy = 0; dy < 32; dy++) {
+      const x = slashLeft + Math.round((31 - dy) * 0.33);
+      fillRect(x, top + 33 + dy, x + 5, top + 34 + dy, [230, 230, 230, 255]);
     }
-  };
-
-  rows.forEach((row, i) => {
-    const ry = 352 + i * 52;
-    fillRect(42, ry, 430, ry + 43, 67, 75, 96);
-
-    const gy = ry + 15;
-    let cx = 360 - row.total.length * 12;
-    for (const ch of row.total) {
-      drawDigit(Number(ch), cx, gy, 245, 245, 245);
-      cx += 12;
-    }
-    drawSlash(365, gy);
-    cx = 378;
-    for (const ch of row.available) {
-      drawDigit(Number(ch), cx, gy, 40, 230, 80);
-      cx += 12;
-    }
+    drawCount(available, greenLeft, top + 29, true);
   });
-
   return { width, height, data };
 }
 
 describe("recognizeCoreInventoryFromPixels", () => {
-  it("recognizes all 6 core rows including digits 0-9", () => {
-    const pixels = paintSyntheticCoreScreenshot([
-      { total: "47", available: "4" },
-      { total: "169", available: "0" },
-      { total: "258", available: "15" },
-      { total: "30", available: "7" },
-      { total: "142", available: "12" },
-      { total: "986", available: "3" },
-    ]);
-
-    const res = recognizeCoreInventoryFromPixels(pixels);
-    expect(res.inventory).toEqual({
-      refine_core: { total: 47, available: 4 },
-      pet_core: { total: 169, available: 0 },
-      mount_core: { total: 258, available: 15 },
-      relic_core: { total: 30, available: 7 },
-      resonance_chip: { total: 142, available: 12 },
-      agent_core: { total: 986, available: 3 },
+  it("distinguishes 7 from 2 in a captured core inventory modal", () => {
+    const data = gunzipSync(readFileSync("tests/fixtures/core-stock-464x507.rgba.gz"));
+    const result = recognizeCoreInventoryFromPixels({
+      width: 464,
+      height: 507,
+      data: new Uint8ClampedArray(data),
     });
-    expect(res.minConfidence).toBeGreaterThan(0.7);
+    expect(result.inventory).toEqual({
+      refine_core: { total: 44, available: 0 },
+      pet_core: { total: 171, available: 2 },
+      mount_core: { total: 17, available: 16 },
+      relic_core: { total: 233, available: 1 },
+      resonance_chip: { total: 166, available: 0 },
+      agent_core: { total: 192, available: 0 },
+    });
+  });
+
+  it.each([1024, 1280, 1600, 2532])("reads digits 0–9 in both columns at height %i", (height) => {
+    const rows = [
+      { total: "30210", available: "10203" },
+      { total: "87654", available: "45678" },
+      { total: "9099", available: "909" },
+      { total: "717", available: "27" },
+      { total: "888", available: "88" },
+      { total: "0", available: "0" },
+    ];
+    const res = recognizeCoreInventoryFromPixels(paintCoreScreenshot(rows, height));
     expect(Object.keys(res.inventory)).toEqual([...CORE_IDS]);
+    CORE_IDS.forEach((id, i) => {
+      expect(res.inventory[id]).toEqual({
+        total: Number(rows[i].total),
+        available: Number(rows[i].available),
+      });
+    });
   });
 
   it("throws a clear error on non-core screenshots", () => {
