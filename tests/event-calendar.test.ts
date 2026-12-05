@@ -3,11 +3,18 @@ import {
   buildCalendarMonthLayout,
   buildCalendarRecords,
   computeEventRuntimeStatus,
+  estimateMilestoneCost,
   formatCompactTokenCount,
   formatEventCountdownBjt,
+  getCarryoverStandaloneSubItems,
   getChestNode,
+  isOverflowExchangeItem,
   parseEventCalendarPayload,
+  parseStandaloneDetailBlocks,
+  resolveScorePerTicket,
   shiftYearMonth,
+  sortExchangesByValue,
+  summarizeStandalonePack,
   type EventScheduleItem,
 } from '../src/domains/event-calendar/index';
 
@@ -167,5 +174,134 @@ describe('event-calendar domain', () => {
     expect(formatEventCountdownBjt(ev, new Date('2026-12-03T10:00:00+08:00'))).toBe('兑换剩余14小时0分');
     // Past: 2026-12-04 00:01:00 +08:00
     expect(formatEventCountdownBjt(ev, new Date('2026-12-04T00:01:00+08:00'))).toBe('已结束');
+  });
+
+  it('merges ongoing carryover standalone items into active event attached strip', () => {
+    const activeEvent = {
+      startDate: '2026-11-28',
+      subItems: [
+        {
+          id: 'sub-1128-col-7294',
+          title: '限定收藏品：微型黑洞琥珀',
+          icon: '/col.png',
+          desc: 'desc',
+          startDate: '2026-11-28',
+          endDate: null,
+          placement: 'card',
+        },
+      ],
+    };
+
+    const standaloneItems = [
+      {
+        id: 'st-20261127-pushgift-50074',
+        title: '黑五特惠礼包',
+        icon: '/bf.png',
+        startDate: '2026-11-27',
+        endDate: '2026-12-01',
+        dateRangeDot: '11.27 - 12.01',
+        categoryLabel: '其他',
+        highlights: [],
+        detailBullets: ['多档超值礼包限购', '含钻石与核心补给'],
+      },
+      {
+        id: 'st-expired',
+        title: '已过期旧活动',
+        icon: '',
+        startDate: '2026-11-20',
+        endDate: '2026-11-25',
+        dateRangeDot: '11.20 - 11.25',
+        categoryLabel: '其他',
+        highlights: [],
+        detailBullets: [],
+      },
+      {
+        id: 'st-future',
+        title: '12月钻石狂欢',
+        icon: '',
+        startDate: '2026-12-10',
+        endDate: '2026-12-21',
+        dateRangeDot: '12.10 - 12.21',
+        categoryLabel: '其他',
+        highlights: [],
+        detailBullets: [],
+      },
+    ];
+
+    const merged = getCarryoverStandaloneSubItems(activeEvent, standaloneItems, '2026-11-28');
+    expect(merged).toHaveLength(1);
+    expect(merged[0]).toMatchObject({
+      id: 'st-20261127-pushgift-50074',
+      title: '黑五特惠礼包',
+      startDate: '2026-11-27',
+      endDate: '2026-12-01',
+      desc: '多档超值礼包限购；含钻石与核心补给',
+      placement: 'card',
+    });
+  });
+
+  it('parses daily multi-tier packs and markdown blocks cleanly', () => {
+    const bullets = [
+      '### 活动亮点',
+      '- **每日4档**限时特惠，单包上架 `24小时`',
+      '---',
+      '2026-11-27',
+      '¥128 ($19.99): 钻石×7500、核心自选宝箱精华×8、零件宝箱钥匙×50',
+      '¥798 ($119.99): 核心自选宝箱×1、传奇载具碎片自选宝箱×30、史诗零件自选宝箱×38',
+      '2026-11-28',
+      '¥128 ($19.99): 钻石×7500、核心自选宝箱精华×8、S级杰出装备自选礼包×1',
+    ];
+    const parsed = parseStandaloneDetailBlocks(bullets);
+    expect(parsed.packDays).toHaveLength(2);
+    expect(parsed.packDays[0].shortDate).toBe('11.27');
+    expect(parsed.packDays[0].tiers).toHaveLength(2);
+    expect(parsed.packDays[0].tiers[0].items[0]).toMatchObject({
+      name: '钻石',
+      count: 7500,
+      countText: '×7500',
+    });
+    expect(parsed.markdownBlocks.map((b) => b.kind)).toEqual(['heading', 'bullet', 'divider']);
+    expect(summarizeStandalonePack(bullets)).toBe('每日 2 档（¥128 ~ ¥798） · 共 2 天');
+  });
+
+  it('resolves minigame progress rates and estimates milestone gem costs', () => {
+    expect(resolveScorePerTicket({ gameplayLabel: '海底探险', title: '秋日海底探险' }).rate).toBe(3);
+    expect(resolveScorePerTicket({ gameplayLabel: '五卡组合探险', title: '冰雪世界探险' }).rate).toBe(1);
+    expect(resolveScorePerTicket({ gameplayLabel: '垂钓狂欢', title: '凛冬垂钓' }).rate).toBeNull();
+    expect(
+      resolveScorePerTicket({ scorePerTicket: 1.5, gameplayLabel: '海底探险', title: '秋日海底探险' }).rate,
+    ).toBe(1.5);
+
+    expect(estimateMilestoneCost(1200, 350, 3, 100)).toEqual({
+      freeScore: 1050,
+      isFreeReachable: false,
+      needTickets: 50,
+      needGems: 5000,
+    });
+    expect(estimateMilestoneCost(900, 350, 3, 100)).toEqual({
+      freeScore: 1050,
+      isFreeReachable: true,
+      needTickets: 0,
+      needGems: 0,
+    });
+  });
+
+  it('demotes overflow items below normal priced items when sorting exchanges by value', () => {
+    expect(isOverflowExchangeItem('能量精华')).toBe(true);
+    expect(isOverflowExchangeItem('宠物饼干')).toBe(true);
+    expect(isOverflowExchangeItem('高级收藏之心')).toBe(false);
+
+    const sorted = sortExchangesByValue([
+      { idx: 1, name: '能量精华', count: 500, cost: 160, tokenName: '雪花', tokenIcon: '', limitText: '', totalCost: 8000, priority: 'normal', priorityLabel: '', icon: '', diamondPerToken: 0.375 },
+      { idx: 2, name: '特别行动券', count: 5, cost: 65, tokenName: '雪花', tokenIcon: '', limitText: '', totalCost: 650, priority: 'normal', priorityLabel: '', icon: '' },
+      { idx: 3, name: '史诗配件自选礼包', count: 1, cost: 13000, tokenName: '雪花', tokenIcon: '', limitText: '', totalCost: 130000, priority: 'normal', priorityLabel: '', icon: '', diamondPerToken: 0.1923 },
+      { idx: 4, name: '高级收藏之心', count: 1, cost: 750, tokenName: '雪花', tokenIcon: '', limitText: '', totalCost: 26250, priority: 'normal', priorityLabel: '', icon: '', diamondPerToken: 0.6667 },
+    ]);
+    expect(sorted.map((x) => x.name)).toEqual([
+      '高级收藏之心',
+      '史诗配件自选礼包',
+      '能量精华',
+      '特别行动券',
+    ]);
   });
 });

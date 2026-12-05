@@ -80,21 +80,29 @@ describe('damage-calc baseline parity', () => {
         ),
       },
       {
-        name: 'relic60-transmute30-items',
+        name: 'relic30-transmute10-items',
         response: normalizeOptimizeResponse(
-          runGearCoreOptimizer({
-            currentLoadout: createDefaultLoadout(),
-            budget: {
-              relicCores: 60,
-              transmuteCores: 30,
-              eCores: 0,
-              vCores: 0,
-              cCores: 0,
-            },
-            itemEntries: createDefaultItemOptimizeMap(),
-            topN: 5,
-            generateCurve: false,
-          })
+          (() => {
+            const entries = createDefaultItemOptimizeMap();
+            entries['Judgment Necklace']!.state = 'stash';
+            entries['Voidwaker Emblem']!.state = 'enabled';
+            entries['Stardust Sash']!.state = 'stash';
+            entries['Twisting Belt']!.state = 'enabled';
+            entries['Glacial Warboots']!.max.x = 0;
+            return runGearCoreOptimizer({
+              currentLoadout: createDefaultLoadout(),
+              budget: {
+                relicCores: 30,
+                transmuteCores: 10,
+                eCores: 0,
+                vCores: 0,
+                cCores: 0,
+              },
+              itemEntries: entries,
+              topN: 5,
+              generateCurve: false,
+            });
+          })()
         ),
       },
     ];

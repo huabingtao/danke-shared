@@ -2,9 +2,12 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  ACTIVE_SKILLS,
   DAMAGE_CALC_ICONS,
+  DAMAGE_CALC_TIER_ICONS,
   DEFAULT_COMBAT_CONTEXT,
   EE_BOSS_OPTIONS,
+  PASSIVE_SKILLS,
   SIO_SLOT_DISPLAY_ORDER,
   SIO_SLOT_ORDER,
   SLOT_TRANSMUTE_CONDITIONS,
@@ -13,6 +16,9 @@ import {
   buildResultStatRows,
   createDefaultLoadout,
   evaluateLoadout,
+  getActiveSkillIconPath,
+  getPassiveSkillIconPath,
+  getTechModeIconPath,
   nowMs,
   resolveDamageCalcGearIconPath,
   runGearCoreOptimizer,
@@ -75,6 +81,7 @@ describe('damage-calc runtime portability', () => {
   it('uses canonical /game-assets/ paths for all damage-calc icons', () => {
     const collected: string[] = [
       ...Object.values(DAMAGE_CALC_ICONS),
+      ...Object.values(DAMAGE_CALC_TIER_ICONS),
       ...Object.values(WHITELISTED_GEARS).map((g) => g.iconUrl),
       ...EE_BOSS_OPTIONS.flatMap((b) => (b.icon ? [b.icon] : [])),
       ...TRANSMUTE_EFFECTS.map((e) => e.icon),
@@ -102,6 +109,24 @@ describe('damage-calc runtime portability', () => {
       expect(iconPath).not.toContain('.webp');
       expect(iconPath).not.toContain('/sio-icons/');
       expect(iconPath).not.toContain('/wiki-assets/');
+    }
+  });
+
+  it('resolves all 16 tech modes, 16 active skills, 5 passive skills and resonanceChip to real PNGs on disk', () => {
+    const assetsPublicRoot = resolve(__dirname, '../../danke-assets/public');
+    const paths = new Set<string>([DAMAGE_CALC_ICONS.resonanceChip]);
+    for (const mode of ACTIVE_SKILLS) {
+      paths.add(getTechModeIconPath(mode));
+      paths.add(getActiveSkillIconPath(mode));
+    }
+    for (const passive of PASSIVE_SKILLS) {
+      paths.add(getPassiveSkillIconPath(passive));
+    }
+    for (const iconPath of paths) {
+      expect(iconPath).toMatch(/^\/game-assets\/.+\.png$/);
+      const diskPath = join(assetsPublicRoot, iconPath);
+      const buf = readFileSync(diskPath);
+      expect(buf.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
     }
   });
 

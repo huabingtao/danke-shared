@@ -1,9 +1,9 @@
-import type { GearSlotType } from '../constants/gear-whitelist';
+import { WHITELISTED_GEARS, type GearSlotType } from '../constants/gear-whitelist';
 import type { GearSlotState } from '../engine/multiplier';
 import { DAMAGE_CALC_ICONS } from './icons';
 
 /**
- * 1:1 复刻 sio-tools.exp0.dev 模块 41065 异星神炼效果与部位触发条件表 ($t & pv)
+ * 1:1 复刻 sio-tools.exp0.dev 异星神炼效果与全部 6 部位触发条件表（含 Boots 冰霜战靴）
  */
 export const TRANSMUTE_EFFECTS = [
   { index: 0, id: 'chilled', icon: DAMAGE_CALC_ICONS.statusChilled, label: '冰缓增伤' },
@@ -14,36 +14,42 @@ export const TRANSMUTE_EFFECTS = [
 export interface TransmuteConditionDef {
   key: number;
   level: number;
+  cd: 10 | 15;
   icon: string;
   text: string;
 }
 
-export const SLOT_TRANSMUTE_CONDITIONS: Partial<Record<GearSlotType, TransmuteConditionDef[]>> = {
+export const SLOT_TRANSMUTE_CONDITIONS: Record<GearSlotType, TransmuteConditionDef[]> = {
   Weapon: [
-    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.skillTwinLanceV, text: '破坏能量命中50次, 冷却时间15秒' },
-    { key: 1, level: 6, icon: DAMAGE_CALC_ICONS.skillDroneE, text: '无人机命中100次, 冷却时间10秒' },
-    { key: 2, level: 10, icon: DAMAGE_CALC_ICONS.skillTwinLanceE, text: '能量过载20次, 冷却时间10秒' },
+    { key: 0, level: 1, cd: 15, icon: DAMAGE_CALC_ICONS.skillTwinLanceV, text: '破坏能量命中50次，冷却15秒' },
+    { key: 1, level: 6, cd: 10, icon: DAMAGE_CALC_ICONS.skillDroneE, text: '无人机命中100次，冷却10秒' },
+    { key: 2, level: 10, cd: 10, icon: DAMAGE_CALC_ICONS.skillTwinLanceE, text: '能量过载20次，冷却10秒' },
   ],
   Armor: [
-    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.statShieldUp, text: '护盾值高于血量值30%，冷却15秒' },
-    { key: 1, level: 6, icon: DAMAGE_CALC_ICONS.skillLightningE, text: '雷电命中10次，冷却10秒' },
-    { key: 2, level: 10, icon: DAMAGE_CALC_ICONS.statShieldPercent, text: '累计获得60%护盾，冷却10秒' },
+    { key: 0, level: 1, cd: 15, icon: DAMAGE_CALC_ICONS.statShieldUp, text: '护盾值高于血量30%，冷却15秒' },
+    { key: 1, level: 6, cd: 10, icon: DAMAGE_CALC_ICONS.skillLightningE, text: '雷电命中10次，冷却10秒' },
+    { key: 2, level: 10, cd: 10, icon: DAMAGE_CALC_ICONS.statShieldPercent, text: '累计获得60%护盾，冷却10秒' },
   ],
   Necklace: [
-    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.gearJudgmentNecklace, text: '狂暴生效时命中 500 次，冷却 15 秒' },
-    { key: 1, level: 6, icon: DAMAGE_CALC_ICONS.skillDurianE, text: '榴莲命中 10 次，冷却 10 秒' },
-    { key: 2, level: 10, icon: DAMAGE_CALC_ICONS.redStar, text: '等级 20 以上，命中 300 次，冷却 10 秒' },
+    { key: 0, level: 1, cd: 15, icon: DAMAGE_CALC_ICONS.gearJudgmentNecklace, text: '狂暴生效时命中500次，冷却15秒' },
+    { key: 1, level: 6, cd: 10, icon: DAMAGE_CALC_ICONS.skillDurianE, text: '榴莲命中10次，冷却10秒' },
+    { key: 2, level: 10, cd: 10, icon: DAMAGE_CALC_ICONS.redStar, text: '等级20以上命中300次，冷却10秒' },
   ],
   Belt: [
-    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.gearStardustSash, text: '拾取 3 颗能量球，冷却 15 秒' },
-    { key: 1, level: 6, icon: DAMAGE_CALC_ICONS.skillDrillShotE, text: '钻头命中 10 次，冷却 10 秒' },
-    { key: 2, level: 10, icon: DAMAGE_CALC_ICONS.statAtk, text: '命中 500 次，冷却 10 秒' },
+    { key: 0, level: 1, cd: 15, icon: DAMAGE_CALC_ICONS.gearStardustSash, text: '拾取3颗能量球，冷却15秒' },
+    { key: 1, level: 6, cd: 10, icon: DAMAGE_CALC_ICONS.skillDrillShotE, text: '钻头命中10次，冷却10秒' },
+    { key: 2, level: 10, cd: 10, icon: DAMAGE_CALC_ICONS.statAtk, text: '命中500次，冷却10秒' },
   ],
   Gloves: [
-    { key: 0, level: 1, icon: DAMAGE_CALC_ICONS.skillGuardianE, text: '守卫者命中 30 次，冷却 15 秒' },
-    { key: 1, level: 2, icon: DAMAGE_CALC_ICONS.statCritRate, text: '暴击率 +30%，冷却 15 秒' },
-    { key: 2, level: 6, icon: DAMAGE_CALC_ICONS.skillLaserE, text: '激光命中 10 次，冷却 10 秒' },
-    { key: 3, level: 10, icon: DAMAGE_CALC_ICONS.statCritRate, text: '暴击 300 次，冷却 10 秒' },
+    { key: 0, level: 1, cd: 15, icon: DAMAGE_CALC_ICONS.skillGuardianE, text: '守卫者命中30次，冷却15秒' },
+    { key: 1, level: 2, cd: 15, icon: DAMAGE_CALC_ICONS.statCritRate, text: '暴击率+30%，冷却15秒' },
+    { key: 2, level: 6, cd: 10, icon: DAMAGE_CALC_ICONS.skillLaserE, text: '激光命中10次，冷却10秒' },
+    { key: 3, level: 10, cd: 10, icon: DAMAGE_CALC_ICONS.statCritRate, text: '暴击300次，冷却10秒' },
+  ],
+  Boots: [
+    { key: 0, level: 1, cd: 15, icon: DAMAGE_CALC_ICONS.gearGlacialWarboots, text: '冰霜战靴触发，冷却15秒' },
+    { key: 1, level: 6, cd: 10, icon: DAMAGE_CALC_ICONS.skillMolotovE, text: '燃烧瓶命中触发，冷却10秒' },
+    { key: 2, level: 10, cd: 10, icon: DAMAGE_CALC_ICONS.mineCrystal, text: '高阶条件触发，冷却10秒' },
   ],
 };
 
@@ -83,6 +89,17 @@ export function applyLinkedStarChange(
 
   if (field === 'c') {
     const e = Math.max(0, Math.min(10, nextVal));
+    // 非 SS（S级）装备的 c 表示同部位背包 SS 装备的混沌融合等级，不触发 E/V 联动
+    if (WHITELISTED_GEARS[state.gearId]?.rarity === 'S') {
+      return {
+        ...state,
+        e: 0,
+        v: 0,
+        c: e,
+        x: 0,
+        stashChaos: e > 0,
+      };
+    }
     const l = state.e ?? 0;
     const s = state.v ?? 0;
     const n = Math.max(0, Math.max(e, 3) - (l + s));
@@ -108,17 +125,16 @@ export function applyLinkedStarChange(
   const e = x > 0 ? Math.max(4, state.e) : state.e;
   const v = x > 0 ? Math.max(4, state.v) : state.v;
   const maxEffects = x >= 7 ? 3 : x >= 3 ? 2 : 1;
-  const clampedEffect = Math.min(state.transmuteEffect ?? 0, maxEffects - 1);
+  const clampedEffect = Math.min(Math.max(0, state.transmuteEffect ?? 0), maxEffects - 1);
   const conditions = SLOT_TRANSMUTE_CONDITIONS[state.slot] ?? [];
   const unlockedConds = conditions.filter((cond) => x >= cond.level);
-  const nextCond = unlockedConds.length > 0 ? unlockedConds.length : 1;
+  const nextCond = unlockedConds.length > 0 ? unlockedConds[unlockedConds.length - 1].key : -1;
   return {
     ...state,
     e,
     v,
     x,
-    transmuteEffect: clampedEffect,
-    transmuteCondition: nextCond,
+    transmuteEffect: x > 0 ? clampedEffect : -1,
+    transmuteCondition: x > 0 ? nextCond : -1,
   };
 }
-

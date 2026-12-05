@@ -1,0 +1,143 @@
+{
+  "modelVersion": "sio-mounts-v5-2026-04",
+  "dataVersion": "5.4.1",
+  "snapshotHash": "5.4.1-tables-aligned-v1",
+  "tolerance": 1e-6,
+  "vectors": [
+    {
+      "id": "sio-doomsteed-8star-lme-damage",
+      "description": "末世战马 8★ 出战 + 幽焰逐影 8★(2.00x) + 毁灭战甲 4★(1.12x) 远征伤害模式",
+      "gameMode": "lme",
+      "calcMode": "damage",
+      "sioConfig": {
+        "mounts": {
+          "active": "Doomsteed",
+          "data": {
+            "Doomsteed": {
+              "enabled": true,
+              "stars": 8,
+              "lines": 8,
+              "stats": {
+                "poisoned": 200,
+                "damageBoss": 20,
+                "skillDamage": 100
+              }
+            },
+            "Netherflame Stalker": {
+              "enabled": true,
+              "stars": 8,
+              "lines": 8,
+              "stats": {
+                "damageBoss": 10,
+                "critDamage": 50
+              }
+            },
+            "Ruinous Warskitter": {
+              "enabled": true,
+              "stars": 4,
+              "lines": 6,
+              "stats": {
+                "shieldDamage": 100
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "activeMountId": "Doomsteed",
+        "activeEffectiveLines": 8,
+        "stats": {
+          "poisoned": 400,
+          "damageBoss": 70,
+          "skillDamage": 300,
+          "laceration": 30,
+          "critDamage": 100,
+          "shieldDamage": 112
+        },
+        "mountDamage": 0.14
+      }
+    },
+    {
+      "id": "sio-warskitter-0star-ee-multiplier",
+      "description": "毁灭战甲 0★ 出战（仅4线）+ 科技滑板 0★(0.45x) + 电动平衡车 0★(0.30x) 回响倍率模式",
+      "gameMode": "ee",
+      "calcMode": "multiplier",
+      "sioConfig": {
+        "mounts": {
+          "active": "Ruinous Warskitter",
+          "data": {
+            "Ruinous Warskitter": {
+              "enabled": true,
+              "stars": 0,
+              "lines": 8,
+              "stats": {
+                "shieldDamage": 100
+              }
+            },
+            "Tech Hoverboard": {
+              "enabled": true,
+              "stars": 0,
+              "stats": {
+                "skillDamage": 100
+              }
+            },
+            "Electric Scooter": {
+              "enabled": true,
+              "stars": 0,
+              "stats": {
+                "weakened": 100
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "activeMountId": "Ruinous Warskitter",
+        "activeEffectiveLines": 4,
+        "stats": {
+          "shieldDamage": 125,
+          "chilled": 40,
+          "damageBoss": 15,
+          "vulnerability": 110.5,
+          "skillDamage": 45,
+          "weakened": 30
+        },
+        "mountDamage": 0.1
+      }
+    },
+    {
+      "id": "sio-netherflame-8star-lme2-damage",
+      "description": "幽焰逐影 8★ 出战 远征二期伤害模式",
+      "gameMode": "lme2",
+      "calcMode": "damage",
+      "sioConfig": {
+        "mounts": {
+          "active": "Netherflame Stalker",
+          "data": {
+            "Netherflame Stalker": {
+              "enabled": true,
+              "stars": 8,
+              "lines": 8,
+              "stats": {
+                "chilled": 80,
+                "damageBoss": 15
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "activeMountId": "Netherflame Stalker",
+        "activeEffectiveLines": 8,
+        "stats": {
+          "chilled": 280,
+          "skillDamage": 200,
+          "damageBoss": 55,
+          "shieldDamage": 120,
+          "chilledUptime": 0.2
+        },
+        "mountDamage": 0.24
+      }
+    }
+  ]
+}

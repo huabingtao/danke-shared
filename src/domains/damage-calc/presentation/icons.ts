@@ -1,4 +1,10 @@
+import {
+  COLLECTIBLE_DATABASE,
+  type CollectibleId,
+} from '../constants/collectible-database';
 import type { WhitelistedGearId } from '../constants/gear-whitelist';
+import type { SurvivorHeroId } from '../constants/hero-database';
+import type { ActiveSkillId, PassiveSkillId, TechModeId } from '../constants/tech-database';
 
 /**
  * 伤害计算器全量资产真源路径字典（统一指向 danke-assets `/game-assets/...`）。
@@ -15,6 +21,7 @@ export const DAMAGE_CALC_ICONS = {
   gearTwinLanceChaos4: '/game-assets/equipments/ss/ss-weapon-twin-lance-dual-blades.png',
   gearTwinLanceChaos5: '/game-assets/equipments/ss/ss-weapon-twin-lance-fire-sword.png',
   gearTwinLanceChaos6: '/game-assets/equipments/ss/ss-weapon-twin-lance-chaos-s5.png',
+  gearArmorOfQuietus: '/game-assets/equipments/s-grade/chaos-armor-of-quietus.png',
   gearEvervoidArmor: '/game-assets/equipments/ss/ss-armor-evervoid.png',
   gearJudgmentNecklace: '/game-assets/equipments/ss/ss-necklace-judgment.png',
   gearStardustSash: '/game-assets/equipments/ss/ss-belt-stardust-sash.png',
@@ -30,6 +37,8 @@ export const DAMAGE_CALC_ICONS = {
   afVoid: '/game-assets/ui-common/af-void.png',
   afChaos: '/game-assets/ui-common/af-chaos.png',
   afTransmute: '/game-assets/ui-common/af-transmute.png',
+  tierEternalLightchaser: '/game-assets/equipments/s-grade/eternal-lightchaser.png',
+  tierVoidPower: '/game-assets/equipments/s-grade/void-power.png',
   cfp: '/game-assets/ui-common/chaos-fusion-power.png',
   redStar: '/game-assets/ui-common/red-star.png',
 
@@ -77,6 +86,123 @@ export const DAMAGE_CALC_ICONS = {
   skillDrillShotE: '/game-assets/accessories/parts/twin-drill.png',
   skillGuardianE: '/game-assets/accessories/parts/twinborn-guardian.png',
   skillLaserE: '/game-assets/accessories/parts/twin-laser.png',
+  skillMolotovE: '/game-assets/accessories/parts/twinborn-molotov.png',
+  mineCrystal: '/game-assets/items/consumables/lunar-mine-crystal.png',
+
+  // 科技配件与谐振芯片图标（全量 PNG 真源）
+  resonanceChip: '/game-assets/accessories/chips/resonance-chip.png',
+  techLegendPart: '/game-assets/items/chests/legend-part-choice-pack.png',
+  // 载具核心、传奇载具碎片与传奇零件图标
+  mountCore: '/game-assets/items/cores/mount-core.png',
+  mountLegendShard: '/game-assets/items/shards/legend-vehicle-shard.png',
+  mountLegendShardChoiceChest: '/game-assets/items/chests/legend-mount-shard-choice-chest.png',
+  mountLegendPart: '/game-assets/items/chests/legend-component-choice-pack.png',
+  techTwinbornDrone: '/game-assets/accessories/parts/twinborn-drone.png',
+  techTwinbornForcefield: '/game-assets/accessories/parts/twin-forcefield.png',
+  techTwinbornRocket: '/game-assets/accessories/parts/twin-missile.png',
+  techTwinbornDrill: '/game-assets/accessories/parts/twin-drill.png',
+  techTwinbornSoccer: '/game-assets/accessories/parts/quantum-bot-soccer.png',
+  techTwinbornDurian: '/game-assets/accessories/parts/quantum-bot-durian.png',
+  techTwinbornLightning: '/game-assets/accessories/parts/twin-lightning.png',
+  techTwinbornBoomerang: '/game-assets/accessories/parts/twinborn-boomerang.png',
+  techTwinbornLaser: '/game-assets/accessories/parts/twin-laser.png',
+  techTwinbornGuardian: '/game-assets/accessories/parts/twinborn-guardian.png',
+  techTwinbornMolotov: '/game-assets/accessories/parts/twinborn-molotov.png',
+  techTwinbornBrick: '/game-assets/accessories/parts/twinborn-brick.png',
+  techEnergyDiffuser: '/game-assets/accessories/parts/energy-diffuser.png',
+  techHiMaintainer: '/game-assets/accessories/parts/hi-maintainer.png',
+  techPrecisionDevice: '/game-assets/accessories/parts/precision-device.png',
+  techAntimatterGenerator: '/game-assets/accessories/parts/antimatter-generator.png',
+
+  // 局内主动技能与形态角标图标（双生形态统一使用双生超武图标，普通技能使用原版超武图标）
+  activeSkillDrone: '/game-assets/skills/active/twinborn-destroyer.png',
+  activeSkillForcefield: '/game-assets/skills/active/twinborn-force-barrier.png',
+  activeSkillRocket: '/game-assets/skills/active/twinborn-blaster-sharkmaw-gun.png',
+  activeSkillDrill: '/game-assets/skills/active/twinborn-frostfire-dualist.png',
+  activeSkillSoccer: '/game-assets/skills/active/twinborn-quantum-ball.png',
+  activeSkillDurian: '/game-assets/skills/active/twinborn-caltrops.png',
+  activeSkillLightning: '/game-assets/skills/active/twinborn-maelstrom.png',
+  activeSkillBoomerang: '/game-assets/skills/active/twinborn-magvolt-fang.png',
+  activeSkillLaser: '/game-assets/skills/active/twinborn-death-ray.png',
+  activeSkillGuardian: '/game-assets/skills/active/twinborn-defender.png',
+  activeSkillMolotov: '/game-assets/skills/active/twinborn-fuel-spray.png',
+  activeSkillBrick: '/game-assets/skills/active/twinborn-1-ton-iron.png',
+  activeSkillBaseDrone: '/game-assets/skills/active/destroyer.png',
+  activeSkillBaseRocket: '/game-assets/skills/active/sharkmaw-gun.png',
+  activeSkillBaseDrill: '/game-assets/skills/active/whistling-arrow.png',
+  activeSkillBaseMolotov: '/game-assets/skills/active/fuel-barrel.png',
+
+  // 局内 5 项被动技能官方图标
+  passiveEnergyCube: '/game-assets/skills/passive/energy-cube.png',
+  passiveHpBullet: '/game-assets/skills/passive/hi-power-bullet.png',
+  passiveExoBracer: '/game-assets/skills/passive/exo-bracer.png',
+  passiveAmmoThruster: '/game-assets/skills/passive/ammo-thruster.png',
+  passiveHeFuel: '/game-assets/skills/passive/he-fuel.png',
+
+  // 特工核心、碎片与矩阵图标（全量 PNG 真源）
+  survivorAwakeningCore: '/game-assets/items/cores/survivor-awakening-core.png',
+  sSurvivorShard: '/game-assets/items/shards/s-survivor-shard.png',
+  spSurvivorOmniShard: '/game-assets/items/shards/sp-survivor-omni-shard.png',
+  matrixEnergy: '/game-assets/items/consumables/matrix-energy.png',
+
+  // 收藏品消耗品与宝箱图标（全量 PNG 真源）
+  collectibleBasicHeart: '/game-assets/collectibles/epic/collector-s-heart.png',
+  collectibleHeart: '/game-assets/items/consumables/advanced-collector-s-heart.png',
+  collectibleDeconstructor: '/game-assets/items/consumables/legend-collectible-deconstructor.png',
+  collectibleLegendShard: '/game-assets/items/shards/random-legend-collectible-shard.png',
+  collectibleEpicShard: '/game-assets/items/shards/random-epic-collectible-shard.png',
+  collectibleLegendChest: '/game-assets/items/chests/legend-collectible-chest.png',
+  collectibleEpicChest: '/game-assets/items/chests/epic-collectible-chest.png',
+  collectibleSupremeChoiceChest: '/game-assets/items/chests/supreme-collectible-choice-chest.png',
+  collectibleSupremeSource: '/game-assets/collectibles/supreme/ultimate-infinite-source.png',
+  collectibleSupremeGravity: '/game-assets/collectibles/supreme/zero-gravity-singularity.png',
+
+  // 异世宠物核心、觉醒水晶、头像与技能图标（全量 PNG 真源）
+  xenoPetCore: '/game-assets/items/cores/xeno-pet-core.png',
+  xenoAwakeningCrystal: '/game-assets/items/consumables/awakening-crystal.png',
+  petCapy: '/game-assets/pets/avatars/capybara.png',
+  petCrucker: '/game-assets/pets/avatars/clucker.png',
+  petPuffo: '/game-assets/pets/avatars/puffo.png',
+  petKingBlizzblast: '/game-assets/pets/avatars/snow-king.png',
+  petNutjob: '/game-assets/pets/avatars/nutjob.png',
+  petGourmeow: '/game-assets/pets/avatars/gourmeow.png',
+  petUmbralSoul: '/game-assets/pets/avatars/umbral-soul.png',
+  xenoSkillResChance: '/game-assets/pets/skills/xeno-passive-trigger-rate.png',
+  xenoSkillResDamage: '/game-assets/pets/skills/xeno-passive-dmg-up.png',
+  xenoSkillShieldDamage: '/game-assets/pets/skills/xeno-passive-shield-dmg.png',
+  xenoSkillPoisoned: '/game-assets/pets/skills/xeno-passive-poison-dmg.png',
+  xenoSkillWeakened: '/game-assets/pets/skills/xeno-passive-weak-dmg.png',
+  xenoSkillChilled: '/game-assets/pets/skills/xeno-passive-chill.png',
+  xenoSkillAtkPercent: '/game-assets/pets/skills/xeno-passive-atk-pct.png',
+  xenoSkillSyncRate: '/game-assets/pets/skills/xeno-passive-skill-power.png',
+
+  // 特工头像图标
+  heroVenato: '/game-assets/agents/avatars/venato.png',
+  heroTaloxa: '/game-assets/agents/avatars/taloxa.png',
+  heroElaine: '/game-assets/agents/avatars/elaine.png',
+  heroMasterYang: '/game-assets/agents/avatars/master-yang.png',
+  heroMetalia: '/game-assets/agents/avatars/metallia.png',
+  heroJoey: '/game-assets/agents/avatars/joey.png',
+  heroRaphael: '/game-assets/agents/avatars/raphael.png',
+  heroLeonardo: '/game-assets/agents/avatars/leonardo.png',
+  heroLoki: '/game-assets/agents/avatars/loki.png',
+  heroNezha: '/game-assets/agents/avatars/nezha.png',
+  heroVulcan: '/game-assets/agents/avatars/vulcan.png',
+  heroDonatello: '/game-assets/agents/avatars/donatello.png',
+  heroMichelangelo: '/game-assets/agents/avatars/michelangelo.png',
+  heroSplinter: '/game-assets/agents/avatars/splinter.png',
+  heroApril: '/game-assets/agents/avatars/april.png',
+  heroCommon: '/game-assets/agents/avatars/common.png',
+  heroKing: '/game-assets/agents/avatars/king.png',
+  heroTsukuyomi: '/game-assets/agents/avatars/tsukuyomi.png',
+  heroCatnips: '/game-assets/agents/avatars/catnips.png',
+  heroWorm: '/game-assets/agents/avatars/worm.png',
+  heroWesson: '/game-assets/agents/avatars/wesson.png',
+  heroYelena: '/game-assets/agents/avatars/yelena.png',
+  heroSpongebob: '/game-assets/agents/avatars/sponge-bob-square-pants.png',
+  heroPatrick: '/game-assets/agents/avatars/patrick.png',
+  heroSandy: '/game-assets/agents/avatars/sandy.png',
+  heroSquidward: '/game-assets/agents/avatars/squidward-tentacles.png',
 } as const;
 
 const TWIN_LANCE_TIER_ICONS = [
@@ -91,6 +217,7 @@ const TWIN_LANCE_TIER_ICONS = [
 
 const GEAR_BASE_ICON_MAP: Record<WhitelistedGearId, string> = {
   'Twin Lance': DAMAGE_CALC_ICONS.gearTwinLance,
+  'Armor of Quietus': DAMAGE_CALC_ICONS.gearArmorOfQuietus,
   'Evervoid Armor': DAMAGE_CALC_ICONS.gearEvervoidArmor,
   'Judgment Necklace': DAMAGE_CALC_ICONS.gearJudgmentNecklace,
   'Voidwaker Emblem': DAMAGE_CALC_ICONS.gearVoidwakerEmblem,
@@ -99,6 +226,19 @@ const GEAR_BASE_ICON_MAP: Record<WhitelistedGearId, string> = {
   'Moonscar Bracer': DAMAGE_CALC_ICONS.gearMoonscarBracer,
   'Voidwaker Handguards': DAMAGE_CALC_ICONS.gearVoidwakerHandguards,
   'Glacial Warboots': DAMAGE_CALC_ICONS.gearGlacialWarboots,
+};
+
+export type DamageCalcTierKey = 'e' | 'v' | 'c' | 'x' | 'baseAf';
+
+/**
+ * 装备星级轨道图标映射（供小程序端星级条消费，保持单源 .png）
+ */
+export const DAMAGE_CALC_TIER_ICONS: Record<DamageCalcTierKey, string> = {
+  e: DAMAGE_CALC_ICONS.tierEternalLightchaser,
+  v: DAMAGE_CALC_ICONS.tierVoidPower,
+  c: DAMAGE_CALC_ICONS.cfp,
+  x: DAMAGE_CALC_ICONS.afTransmute,
+  baseAf: DAMAGE_CALC_ICONS.afBase,
 };
 
 /**
@@ -113,4 +253,99 @@ export function resolveDamageCalcGearIconPath(
     return TWIN_LANCE_TIER_ICONS[tier];
   }
   return GEAR_BASE_ICON_MAP[gearId] ?? DAMAGE_CALC_ICONS.gearTwinLance;
+}
+
+const TECH_MODE_ICON_MAP: Record<TechModeId, string> = {
+  'Drone Mode': DAMAGE_CALC_ICONS.techTwinbornDrone,
+  'Forcefield Mode': DAMAGE_CALC_ICONS.techTwinbornForcefield,
+  'Drill Shot Mode': DAMAGE_CALC_ICONS.techTwinbornDrill,
+  'Rocket Mode': DAMAGE_CALC_ICONS.techTwinbornRocket,
+  'Soccer Mode': DAMAGE_CALC_ICONS.techTwinbornSoccer,
+  'Durian Mode': DAMAGE_CALC_ICONS.techTwinbornDurian,
+  'Lightning Mode': DAMAGE_CALC_ICONS.techTwinbornLightning,
+  'Boomerang Mode': DAMAGE_CALC_ICONS.techTwinbornBoomerang,
+  'Guardian Mode': DAMAGE_CALC_ICONS.techTwinbornGuardian,
+  'Laser Mode': DAMAGE_CALC_ICONS.techTwinbornLaser,
+  'Brick Mode': DAMAGE_CALC_ICONS.techTwinbornBrick,
+  'Molotov Mode': DAMAGE_CALC_ICONS.techTwinbornMolotov,
+  Molotov: DAMAGE_CALC_ICONS.techEnergyDiffuser,
+  Rocket: DAMAGE_CALC_ICONS.techHiMaintainer,
+  Drone: DAMAGE_CALC_ICONS.techPrecisionDevice,
+  Drill: DAMAGE_CALC_ICONS.techAntimatterGenerator,
+};
+
+const ACTIVE_SKILL_ICON_MAP: Record<ActiveSkillId, string> = {
+  'Drone Mode': DAMAGE_CALC_ICONS.activeSkillDrone,
+  'Forcefield Mode': DAMAGE_CALC_ICONS.activeSkillForcefield,
+  'Drill Shot Mode': DAMAGE_CALC_ICONS.activeSkillDrill,
+  'Rocket Mode': DAMAGE_CALC_ICONS.activeSkillRocket,
+  'Soccer Mode': DAMAGE_CALC_ICONS.activeSkillSoccer,
+  'Durian Mode': DAMAGE_CALC_ICONS.activeSkillDurian,
+  'Lightning Mode': DAMAGE_CALC_ICONS.activeSkillLightning,
+  'Boomerang Mode': DAMAGE_CALC_ICONS.activeSkillBoomerang,
+  'Guardian Mode': DAMAGE_CALC_ICONS.activeSkillGuardian,
+  'Laser Mode': DAMAGE_CALC_ICONS.activeSkillLaser,
+  'Brick Mode': DAMAGE_CALC_ICONS.activeSkillBrick,
+  'Molotov Mode': DAMAGE_CALC_ICONS.activeSkillMolotov,
+  Molotov: DAMAGE_CALC_ICONS.activeSkillBaseMolotov,
+  Rocket: DAMAGE_CALC_ICONS.activeSkillBaseRocket,
+  Drone: DAMAGE_CALC_ICONS.activeSkillBaseDrone,
+  Drill: DAMAGE_CALC_ICONS.activeSkillBaseDrill,
+};
+
+const PASSIVE_SKILL_ICON_MAP: Record<PassiveSkillId, string> = {
+  'Energy Cube': DAMAGE_CALC_ICONS.passiveEnergyCube,
+  'HP Bullet': DAMAGE_CALC_ICONS.passiveHpBullet,
+  'Exo Bracer': DAMAGE_CALC_ICONS.passiveExoBracer,
+  'Ammo Thruster': DAMAGE_CALC_ICONS.passiveAmmoThruster,
+  'HE Fuel': DAMAGE_CALC_ICONS.passiveHeFuel,
+};
+
+export function getTechModeIconPath(mode: TechModeId): string {
+  return TECH_MODE_ICON_MAP[mode] ?? DAMAGE_CALC_ICONS.techTwinbornDrone;
+}
+
+export function getActiveSkillIconPath(skill: ActiveSkillId): string {
+  return ACTIVE_SKILL_ICON_MAP[skill] ?? DAMAGE_CALC_ICONS.activeSkillDrone;
+}
+
+export function getPassiveSkillIconPath(skill: PassiveSkillId): string {
+  return PASSIVE_SKILL_ICON_MAP[skill] ?? DAMAGE_CALC_ICONS.passiveEnergyCube;
+}
+
+const SURVIVOR_AVATAR_MAP: Record<SurvivorHeroId, string> = {
+  Venato: DAMAGE_CALC_ICONS.heroVenato,
+  Taloxa: DAMAGE_CALC_ICONS.heroTaloxa,
+  Elaine: DAMAGE_CALC_ICONS.heroElaine,
+  'Master Yang': DAMAGE_CALC_ICONS.heroMasterYang,
+  Metalia: DAMAGE_CALC_ICONS.heroMetalia,
+  Joey: DAMAGE_CALC_ICONS.heroJoey,
+  Raphael: DAMAGE_CALC_ICONS.heroRaphael,
+  Leonardo: DAMAGE_CALC_ICONS.heroLeonardo,
+  Loki: DAMAGE_CALC_ICONS.heroLoki,
+  Nezha: DAMAGE_CALC_ICONS.heroNezha,
+  Vulcan: DAMAGE_CALC_ICONS.heroVulcan,
+  Donatello: DAMAGE_CALC_ICONS.heroDonatello,
+  Michelangelo: DAMAGE_CALC_ICONS.heroMichelangelo,
+  Splinter: DAMAGE_CALC_ICONS.heroSplinter,
+  April: DAMAGE_CALC_ICONS.heroApril,
+  Common: DAMAGE_CALC_ICONS.heroCommon,
+  King: DAMAGE_CALC_ICONS.heroKing,
+  Tsukuyomi: DAMAGE_CALC_ICONS.heroTsukuyomi,
+  Catnips: DAMAGE_CALC_ICONS.heroCatnips,
+  Worm: DAMAGE_CALC_ICONS.heroWorm,
+  Wesson: DAMAGE_CALC_ICONS.heroWesson,
+  Yelena: DAMAGE_CALC_ICONS.heroYelena,
+  Spongebob: DAMAGE_CALC_ICONS.heroSpongebob,
+  Patrick: DAMAGE_CALC_ICONS.heroPatrick,
+  Sandy: DAMAGE_CALC_ICONS.heroSandy,
+  Squidward: DAMAGE_CALC_ICONS.heroSquidward,
+};
+
+export function getSurvivorAvatarPath(heroId: SurvivorHeroId): string {
+  return SURVIVOR_AVATAR_MAP[heroId] ?? DAMAGE_CALC_ICONS.heroCommon;
+}
+
+export function getCollectibleIconPath(id: CollectibleId): string {
+  return COLLECTIBLE_DATABASE[id]?.icon ?? DAMAGE_CALC_ICONS.collectibleLegendChest;
 }

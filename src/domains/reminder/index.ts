@@ -184,6 +184,8 @@ export const URGENT_DAYS_THRESHOLD = 3;
 
 export type ReminderGroupKey = 'daily' | 'exchange' | 'dungeon';
 
+import { getGameplayCountdown } from './countdown';
+
 export interface CoreGameplayRule {
   id: string;
   name: string;
@@ -310,6 +312,24 @@ export function mapGameplayRuleToReminderItem(
     sortDays = 999;
   }
 
+  if (group !== 'daily' || rule.ruleType === 'CYCLE') {
+    const countdown = getGameplayCountdown(
+      { ...rule, ruleType: rule.ruleType ?? 'ROUTINE' },
+      now.getTime(),
+    );
+    if (countdown) {
+      if (countdown.phase === 'REDEEM_ONLY') {
+        timeText = `仅兑换 · ${countdown.formatted}`;
+      } else if (countdown.phase === 'VIEW_ONLY') {
+        timeText = `结算 · ${countdown.formatted}`;
+      } else if (countdown.phase === 'COOLDOWN') {
+        timeText = `未开启 · ${countdown.formatted}`;
+      } else {
+        timeText = countdown.formatted;
+      }
+    }
+  }
+
   const done = Boolean(doneMap[`${rule.id}:${cycleKey}`]);
 
   return {
@@ -381,3 +401,5 @@ export function buildReminderViewModel(
     meDailyRemainingCount,
   };
 }
+
+export * from './countdown';

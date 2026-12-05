@@ -11,9 +11,10 @@ import {
 } from '../src/domains/damage-calc';
 
 describe('Phase 1: 9件装备白名单与伤害倍率计算内核 (Agent-Engine)', () => {
-  it('严格仅包含指定的9件装备，彻底剔除永恒衣服 (Eternal Suit) 与破坏鞋 (Voidwaker Treads)', () => {
+  it('严格仅包含白名单装备（含亡者之甲共10件），彻底剔除永恒衣服 (Eternal Suit) 与破坏鞋 (Voidwaker Treads)', () => {
     const allGearIds = Object.keys(WHITELISTED_GEARS);
-    expect(allGearIds).toHaveLength(9);
+    expect(allGearIds).toHaveLength(10);
+    expect(allGearIds).toContain('Armor of Quietus');
 
     for (const excluded of EXCLUDED_GEAR_IDS) {
       expect(allGearIds).not.toContain(excluded);
@@ -96,6 +97,33 @@ describe('Phase 1: 9件装备白名单与伤害倍率计算内核 (Agent-Engine)
     });
     expect(sEval.multiplier).toBeGreaterThan(1);
     expect(GEAR_SLOT_ORDER).toHaveLength(6);
+  });
+
+  it('直接调用引擎传入越界星级时，动态段与静态段统一按合法上限封顶', () => {
+    const base = createDefaultLoadout();
+
+    // x=20 应与 x=13 完全一致（不因神炼查表越界丢失加成）
+    const x13 = evaluateLoadout({
+      ...base,
+      Armor: { ...base.Armor, e: 4, v: 4, x: 13 },
+    });
+    const x20 = evaluateLoadout({
+      ...base,
+      Armor: { ...base.Armor, e: 4, v: 4, x: 20 },
+    });
+    expect(x20.multiplier).toBeCloseTo(x13.multiplier, 10);
+
+    // e=9, v=0, x=5 封顶后 e=5, e+v=5<8，不应误触发神炼
+    const e5v0x5 = evaluateLoadout({
+      ...base,
+      Armor: { ...base.Armor, e: 5, v: 0, x: 5 },
+    });
+    const e9v0x5 = evaluateLoadout({
+      ...base,
+      Armor: { ...base.Armor, e: 9, v: 0, x: 5 },
+    });
+    expect(e9v0x5.multiplier).toBeCloseTo(e5v0x5.multiplier, 10);
+    expect(e9v0x5.transmuteAssignments.Armor).toBeUndefined();
   });
 });
 

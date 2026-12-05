@@ -1,0 +1,1407 @@
+import { useCallback, useMemo, useState } from 'react';
+import type { DankePlatformAdapter } from '../../../platform';
+import {
+  COLLECTIBLE_DATABASE,
+  CUSTOM_SET_ELIGIBLE_SET,
+  MAX_COLLECTIBLE_STAR,
+  type CollectibleId,
+} from '../constants/collectible-database';
+import { CUSTOM_SET_DEFINITIONS } from '../constants/collectible-sets';
+import {
+  WHITELISTED_GEARS,
+  type GearSlotType,
+} from '../constants/gear-whitelist';
+import {
+  HERO_DATABASE,
+  type SurvivorHeroId,
+} from '../constants/hero-database';
+import {
+  MAX_XENO_PET_STARS,
+  XENO_PET_DATABASE,
+  type XenoPetId,
+  type XenoSkillId,
+} from '../constants/pet-database';
+import {
+  calcActiveStarSync,
+  calcXenoPetResourceSummary,
+  calcXenoPetSkillPanelSummary,
+  createEmptySkillTuple,
+  type XenoPetSlotConfig,
+  type XenoSkillTuple,
+} from '../engine/pet-eval';
+import {
+  ALL_TECH_PARTS,
+  PASSIVE_SKILLS,
+  type PassiveSkillId,
+  type TechPartId,
+} from '../constants/tech-database';
+import {
+  COLLECTIBLE_NONE,
+  calcCollectibleResourceSummary,
+  resolveUpgradedCollectibles,
+  summarizeAllCollectibleSets,
+} from '../engine/collectible-eval';
+import {
+  aggregateSurvivors,
+  calcHarmonyLevels,
+  calcSurvivorResourceSummary,
+  resolveMatrixSquadState,
+} from '../engine/hero-eval';
+import { evaluateSkillMarginalDeltas, type LoadoutMap } from '../engine/multiplier';
+import {
+  calcTechChipAndLegendCost,
+  getActiveSkillLimit,
+  getLockedPassives,
+  resolveAvailableActiveSkills,
+} from '../engine/tech-eval';
+import type { runCollectibleStarsOptimizerAsync } from '../optimizer/collectible-stars-optimizer';
+import type {
+  CustomSetSlotState,
+  runCustomSetsOptimizerAsync,
+} from '../optimizer/custom-sets-optimizer';
+import type { runGearCoreOptimizerAsync } from '../optimizer/gear-core-optimizer';
+import type { runSurvivorOptimizerAsync } from '../optimizer/survivor-optimizer';
+import type { runTechResonanceOptimizerAsync } from '../optimizer/tech-resonance-optimizer';
+import type { DamageCalcTierKey } from '../presentation/icons';
+import { buildResultStatRows } from '../presentation/stat-rows';
+import {
+  applyTechPartUpdate,
+  createDefaultTechPreset,
+  type DamageCalcCollapsedState,
+  type TechPresetKey,
+} from '../presentation/tech-presets';
+import { applyLinkedStarChange } from '../presentation/transmute-data';
+import {
+  DAMAGE_SLOT_OPTIONS,
+  MAX_ATTACK_INPUT,
+  buildCombatContextWithTechs,
+  buildCostSummaryItems,
+  evaluateDamageSnapshot,
+  loadDamageCalcState,
+  parseNonNegInt,
+  saveDamageCalcState,
+  type DamageSnapshot,
+  type OptimizeBudgetInput,
+  type PersistedDamageCalcState,
+} from '../state/schema';
+import type { SioCalcMode, TechEntryConfig } from '../types/account-profile';
+import { useCollectibleOptimizeController } from './useCollectibleOptimizeController';
+import { useGearOptimizeController } from './useGearOptimizeController';
+import { usePetOptimizeController } from './usePetOptimizeController';
+import { useMountOptimizeController } from './useMountOptimizeController';
+import {
+  createEmptyMountsState,
+  replaceMountBoardSnapshot,
+  type MountBoardPlacement,
+  type MountPartInstance,
+  type MountsConfigState,
+} from '../engine/mount-eval';
+import type { MountId } from '../constants/mount-database';
+import { useSurvivorOptimizeController } from './useSurvivorOptimizeController';
+import { useTechOptimizeController } from './useTechOptimizeController';
+
+export type SurvivorSlotKey = 'main' | 'left' | 'right';
+export type PetSlotKey = 'active' | 0 | 1 | 2 | 3 | 4 | 5;
+
+export type DamageSheetKind =
+  | 'closed'
+  | 'cost'
+  | 'settings'
+  | 'opt-config'
+  | 'opt-running'
+  | 'opt-result'
+  | 'opt-empty'
+  | 'opt-error'
+  | 'tech-edit'
+  | 'tech-opt'
+  | 'survivor-slot'
+  | 'survivor-tw'
+  | 'survivor-cost'
+  | 'survivor-opt'
+  | 'collectible-edit'
+  | 'collectible-picker'
+  | 'collectible-cost'
+  | 'collectible-opt'
+  | 'collectible-scan'
+  | 'custom-set-scan'
+  | 'pet-slot'
+  | 'pet-opt'
+  | 'mount-scan'
+  | 'mount-opt'
+  | 'sio-import'
+  | 'sync-conflict';
+
+export type OptimizeEditSide = 'max' | 'min';
+
+export type DamageCalcPersistSource = 'edit' | 'sio-import' | 'cloud-pull' | 'replace';
+
+export interface DamageCalcPersistMeta {
+  source: DamageCalcPersistSource;
+  skipCloudPush?: boolean;
+  immediateSync?: boolean;
+}
+
+export interface OptimizeResultPreview {
+  loadout: LoadoutMap;
+  snapshot: DamageSnapshot;
+  budget: OptimizeBudgetInput;
+}
+
+export interface DamageCalcControllerOptions {
+  platform: DankePlatformAdapter;
+  storageKey: string;
+  legacyWebStorageKey?: string;
+  runGearOptimizer?: typeof runGearCoreOptimizerAsync;
+  runTechOptimizer?: typeof runTechResonanceOptimizerAsync;
+  runSurvivorOptimizer?: typeof runSurvivorOptimizerAsync;
+  runCollectibleStarsOptimizer?: typeof runCollectibleStarsOptimizerAsync;
+  runCustomSetsOptimizer?: typeof runCustomSetsOptimizerAsync;
+  onStatePersisted?: (next: PersistedDamageCalcState, meta: DamageCalcPersistMeta) => void;
+}
+
+export function useDamageCalcController({
+  platform,
+  storageKey,
+  legacyWebStorageKey,
+  runGearOptimizer,
+  runTechOptimizer,
+  runSurvivorOptimizer,
+  runCollectibleStarsOptimizer,
+  runCustomSetsOptimizer,
+  onStatePersisted,
+}: DamageCalcControllerOptions) {
+  const [state, setState] = useState<PersistedDamageCalcState>(() =>
+    loadDamageCalcState(platform.storage, storageKey, legacyWebStorageKey),
+  );
+  const [statsExpanded, setStatsExpanded] = useState(false);
+  const [activeSheet, setActiveSheet] = useState<DamageSheetKind>('closed');
+  const [baseAtkInput, setBaseAtkInput] = useState('');
+  const [finalAtkInput, setFinalAtkInput] = useState('');
+  const [calcModeDraft, setCalcModeDraft] = useState<SioCalcMode>('damage');
+  const [editingTechId, setEditingTechId] = useState<TechPartId>('Energy Guidance System');
+  const [editingSurvivorSlot, setEditingSurvivorSlot] = useState<SurvivorSlotKey>('main');
+  const [editingTeamworkIdx, setEditingTeamworkIdx] = useState<0 | 1 | 2 | 3>(0);
+  const [editingCollectibleId, setEditingCollectibleId] = useState<CollectibleId>(
+    'Ultimate Infinite Source',
+  );
+  const [editingCollectibleList, setEditingCollectibleList] = useState<readonly CollectibleId[]>([
+    'Ultimate Infinite Source',
+  ]);
+  const [editingCustomSetSlot, setEditingCustomSetSlot] = useState<{
+    setIndex: 0 | 1 | 2 | 3;
+    slotIndex: number;
+  }>({ setIndex: 0, slotIndex: 0 });
+  const [editingPetSlot, setEditingPetSlot] = useState<PetSlotKey>('active');
+
+  const replaceState = useCallback(
+    (
+      next: PersistedDamageCalcState,
+      meta: DamageCalcPersistMeta = { source: 'replace' },
+    ) => {
+      setState(next);
+      saveDamageCalcState(platform.storage, storageKey, next);
+      onStatePersisted?.(next, meta);
+    },
+    [platform.storage, storageKey, onStatePersisted],
+  );
+
+  const persistState = useCallback(
+    (next: PersistedDamageCalcState) => {
+      replaceState(next, { source: 'edit' });
+    },
+    [replaceState],
+  );
+
+  const currentTechs = useMemo(
+    () => state.techPresets[state.techPreset] ?? state.techPresets.A,
+    [state.techPresets, state.techPreset],
+  );
+
+  const lockedPassives = useMemo(
+    () => getLockedPassives(currentTechs, state.skills),
+    [currentTechs, state.skills],
+  );
+
+  const effectiveSkills = useMemo(() => {
+    const next: Record<string, boolean> = { ...state.skills };
+    for (const p of lockedPassives) next[p] = true;
+    return next;
+  }, [state.skills, lockedPassives]);
+
+  const evalContext = useMemo(
+    () =>
+      buildCombatContextWithTechs({
+        context: state.context,
+        techPreset: state.techPreset,
+        techPresets: state.techPresets,
+        skills: effectiveSkills,
+        survivors: state.survivors,
+        collectibles: state.collectibles,
+        pets: state.pets,
+        mounts: state.mounts,
+      }),
+    [
+      state.context,
+      state.techPreset,
+      state.techPresets,
+      effectiveSkills,
+      state.survivors,
+      state.collectibles,
+      state.pets,
+      state.mounts,
+    ],
+  );
+
+  const petResourceSummary = useMemo(
+    () => calcXenoPetResourceSummary(state.pets.stars),
+    [state.pets.stars],
+  );
+
+  const petSkillPanelSummary = useMemo(() => {
+    const colMap = evalContext.accountProfile?.collectibles;
+    const dreamsMembers = [
+      'Memory Editor',
+      'Temporal Rewinder',
+      'Spatial Rewinder',
+      'Holodream Fluid',
+    ] as const;
+    const dreamsGold3 = colMap
+      ? dreamsMembers.every((id) => (colMap[id]?.stars ?? 0) >= 3)
+      : false;
+    const svSyncRate =
+      aggregateSurvivors(evalContext.accountProfile, effectiveSkills, 'lme').stats.xenoSyncRate ?? 0;
+    return calcXenoPetSkillPanelSummary(state.pets, (dreamsGold3 ? 10 : 0) + svSyncRate);
+  }, [state.pets, evalContext.accountProfile, effectiveSkills]);
+
+  const collectibleRecordMap = useMemo(
+    () => evalContext.accountProfile?.collectibles ?? {},
+    [evalContext.accountProfile],
+  );
+
+  const upgradedCollectibleSet = useMemo(
+    () => resolveUpgradedCollectibles(state.collectibles.customSets),
+    [state.collectibles.customSets],
+  );
+
+  const collectibleCostSummary = useMemo(
+    () => calcCollectibleResourceSummary(collectibleRecordMap, state.collectibles.customSets),
+    [collectibleRecordMap, state.collectibles.customSets],
+  );
+
+  const collectibleSetSummaries = useMemo(
+    () => summarizeAllCollectibleSets(collectibleRecordMap),
+    [collectibleRecordMap],
+  );
+
+  const survivorHeroesMap = useMemo(
+    () => evalContext.accountProfile?.heroes ?? {},
+    [evalContext.accountProfile],
+  );
+
+  const harmonySummary = useMemo(
+    () =>
+      calcHarmonyLevels(
+        survivorHeroesMap,
+        state.survivors.mainId,
+        state.survivors.leftSynergyId,
+        state.survivors.rightSynergyId,
+      ),
+    [
+      survivorHeroesMap,
+      state.survivors.mainId,
+      state.survivors.leftSynergyId,
+      state.survivors.rightSynergyId,
+    ],
+  );
+
+  const matrixSquadState = useMemo(
+    () =>
+      resolveMatrixSquadState(
+        survivorHeroesMap,
+        state.survivors.mainId,
+        state.survivors.harmonyEnabled,
+        { matrixCores: state.survivors.matrixCores },
+      ),
+    [
+      survivorHeroesMap,
+      state.survivors.mainId,
+      state.survivors.harmonyEnabled,
+      state.survivors.matrixCores,
+    ],
+  );
+
+  const survivorCostSummary = useMemo(
+    () =>
+      calcSurvivorResourceSummary({
+        heroes: survivorHeroesMap,
+        synergyEnabled: state.survivors.harmonyEnabled,
+        synergyLevel: state.survivors.harmonyLevel,
+        mainHero: state.survivors.mainId,
+        matrixCores: state.survivors.matrixCores,
+      }),
+    [
+      survivorHeroesMap,
+      state.survivors.harmonyEnabled,
+      state.survivors.harmonyLevel,
+      state.survivors.mainId,
+      state.survivors.matrixCores,
+    ],
+  );
+
+  const snapshot = useMemo(
+    () => evaluateDamageSnapshot(state.loadout, evalContext),
+    [state.loadout, evalContext],
+  );
+
+  const statRows = useMemo(
+    () => buildResultStatRows(snapshot.finalStats, state.loadout),
+    [snapshot.finalStats, state.loadout],
+  );
+
+  const costItems = useMemo(() => buildCostSummaryItems(snapshot), [snapshot]);
+
+  const techCostSummary = useMemo(
+    () => calcTechChipAndLegendCost(currentTechs),
+    [currentTechs],
+  );
+
+  const availableActiveSkills = useMemo(
+    () => resolveAvailableActiveSkills(currentTechs),
+    [currentTechs],
+  );
+
+  const activeSkillLimit = useMemo(
+    () => getActiveSkillLimit(evalContext.accountProfile?.meta, evalContext.accountProfile?.heroes),
+    [evalContext.accountProfile],
+  );
+
+  const skillDeltas = useMemo(() => {
+    const keys: string[] = [...availableActiveSkills, ...PASSIVE_SKILLS];
+    return evaluateSkillMarginalDeltas(state.loadout, evalContext, keys);
+  }, [state.loadout, evalContext, availableActiveSkills]);
+
+  const opt = useGearOptimizeController({
+    platform,
+    state,
+    evalContext,
+    snapshot,
+    persistState,
+    setActiveSheet,
+    runOptimizer: runGearOptimizer,
+  });
+
+  const closeSheet = useCallback(() => {
+    opt.cancelRunningOptimize();
+    setActiveSheet('closed');
+  }, [opt.cancelRunningOptimize]);
+
+  const techOptFlow = useTechOptimizeController({
+    platform,
+    state,
+    persistState,
+    closeSheet,
+    runOptimizer: runTechOptimizer,
+  });
+
+  const survivorOptFlow = useSurvivorOptimizeController({
+    platform,
+    state,
+    evalContext,
+    persistState,
+    closeSheet,
+    runOptimizer: runSurvivorOptimizer,
+  });
+
+  const collectibleOptFlow = useCollectibleOptimizeController({
+    platform,
+    state,
+    evalContext,
+    persistState,
+    closeSheet,
+    runStarsOptimizer: runCollectibleStarsOptimizer,
+    runCustomSetsOptimizer: runCustomSetsOptimizer,
+  });
+
+  const petOptFlow = usePetOptimizeController({
+    platform,
+    state,
+    evalContext,
+    persistState,
+    closeSheet,
+  });
+
+  const closeAllSheets = useCallback(() => {
+    opt.cancelRunningOptimize();
+    techOptFlow.cancelRunning();
+    survivorOptFlow.cancelRunning();
+    collectibleOptFlow.cancelRunning();
+    petOptFlow.cancelRunning();
+    setActiveSheet('closed');
+  }, [
+    opt.cancelRunningOptimize,
+    techOptFlow.cancelRunning,
+    survivorOptFlow.cancelRunning,
+    collectibleOptFlow.cancelRunning,
+    petOptFlow.cancelRunning,
+  ]);
+
+  const handleStarChange = useCallback(
+    (slot: GearSlotType, key: DamageCalcTierKey, value: number) => {
+      const nextLoadout: LoadoutMap = {
+        ...state.loadout,
+        [slot]: applyLinkedStarChange(state.loadout[slot], key, value),
+      };
+      persistState({ ...state, loadout: nextLoadout });
+    },
+    [state, persistState],
+  );
+
+  const handleSwapSlotGear = useCallback(
+    (slot: GearSlotType) => {
+      const candidates = DAMAGE_SLOT_OPTIONS[slot];
+      if (candidates.length <= 1) return;
+      const prevSlot = state.loadout[slot];
+      const idx = candidates.indexOf(prevSlot.gearId);
+      const nextId = candidates[(idx + 1) % candidates.length];
+      const nextGear = WHITELISTED_GEARS[nextId];
+      const isNextS = nextGear?.rarity === 'S';
+      const carriedC = Math.max(0, Math.min(10, prevSlot.c ?? 0));
+      let nextSlotState: LoadoutMap[GearSlotType] = {
+        ...prevSlot,
+        gearId: nextId,
+        e: isNextS ? 0 : prevSlot.e,
+        v: isNextS ? 0 : prevSlot.v,
+        c: isNextS ? carriedC : nextGear?.af.c ? carriedC : 0,
+        x: isNextS ? 0 : prevSlot.x,
+        stashChaos: isNextS ? carriedC > 0 : false,
+        baseAf: isNextS ? (prevSlot.baseAf > 0 ? prevSlot.baseAf : 3) : 0,
+      };
+      if (!isNextS && nextSlotState.c > 0) {
+        nextSlotState = applyLinkedStarChange(nextSlotState, 'c', nextSlotState.c);
+      }
+      const nextLoadout: LoadoutMap = {
+        ...state.loadout,
+        [slot]: nextSlotState,
+      };
+      persistState({ ...state, loadout: nextLoadout });
+    },
+    [state, persistState],
+  );
+
+  const toggleSectionCollapsed = useCallback(
+    (section: keyof DamageCalcCollapsedState) => {
+      persistState({
+        ...state,
+        collapsed: {
+          ...state.collapsed,
+          [section]: !state.collapsed[section],
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const setTechPreset = useCallback(
+    (preset: TechPresetKey) => {
+      if (preset === state.techPreset) return;
+      persistState({ ...state, techPreset: preset });
+    },
+    [state, persistState],
+  );
+
+  const resetCurrentTechPreset = useCallback(() => {
+    const resetMap = createDefaultTechPreset(state.techPreset);
+    persistState({
+      ...state,
+      techPresets: {
+        ...state.techPresets,
+        [state.techPreset]: resetMap,
+      },
+    });
+    platform.feedback.toast(`已重置方案 ${state.techPreset}`);
+  }, [state, persistState, platform]);
+
+  const updateTechPart = useCallback(
+    (techId: TechPartId, patch: Partial<TechEntryConfig>) => {
+      const updated = applyTechPartUpdate(currentTechs, techId, patch);
+      persistState({
+        ...state,
+        techPresets: {
+          ...state.techPresets,
+          [state.techPreset]: updated,
+        },
+      });
+    },
+    [currentTechs, state, persistState],
+  );
+
+  const toggleSkill = useCallback(
+    (skillKey: string) => {
+      if (lockedPassives.has(skillKey as PassiveSkillId)) {
+        platform.feedback.toast('该被动被当前主动技能锁定');
+        return;
+      }
+      persistState({
+        ...state,
+        skills: {
+          ...effectiveSkills,
+          [skillKey]: !effectiveSkills[skillKey],
+        },
+      });
+    },
+    [lockedPassives, effectiveSkills, state, persistState, platform],
+  );
+
+  const setCalcMode = useCallback(
+    (mode: SioCalcMode) => {
+      persistState({
+        ...state,
+        context: {
+          ...state.context,
+          calcMode: mode,
+        },
+      });
+      platform.feedback.toast(mode === 'damage' ? '已切换至伤害模式' : '已切换至纯倍率模式');
+    },
+    [state, persistState, platform],
+  );
+
+  const openCostSheet = useCallback(() => {
+    setActiveSheet('cost');
+  }, []);
+
+  const openSettingsSheet = useCallback(() => {
+    setBaseAtkInput(String(Math.round(snapshot.baseAtk)));
+    setFinalAtkInput(String(Math.round(snapshot.finalAtk)));
+    setCalcModeDraft(state.context.calcMode === 'multiplier' ? 'multiplier' : 'damage');
+    setActiveSheet('settings');
+  }, [snapshot.baseAtk, snapshot.finalAtk, state.context.calcMode]);
+
+  const openTechEditSheet = useCallback((techId: TechPartId) => {
+    setEditingTechId(techId);
+    setActiveSheet('tech-edit');
+  }, []);
+
+  const stepEditingTech = useCallback((delta: number) => {
+    setEditingTechId((cur) => {
+      const idx = ALL_TECH_PARTS.indexOf(cur);
+      const nextIdx = (idx + delta + ALL_TECH_PARTS.length) % ALL_TECH_PARTS.length;
+      return ALL_TECH_PARTS[nextIdx];
+    });
+  }, []);
+
+  const openTechOptSheet = useCallback(() => {
+    setActiveSheet('tech-opt');
+  }, []);
+
+  const toggleSurvivorHarmony = useCallback(() => {
+    const nextEnabled = !state.survivors.harmonyEnabled;
+    persistState({
+      ...state,
+      survivors: { ...state.survivors, harmonyEnabled: nextEnabled },
+    });
+    platform.feedback.toast(nextEnabled ? '已开启同调' : '已关闭同调');
+  }, [state, persistState, platform]);
+
+  const setSurvivorHarmonyLevel = useCallback(
+    (level: number) => {
+      const clamped = Math.max(0, Math.min(100, Math.floor(level || 0)));
+      if (clamped === state.survivors.harmonyLevel) return;
+      persistState({
+        ...state,
+        survivors: { ...state.survivors, harmonyLevel: clamped },
+      });
+    },
+    [state, persistState],
+  );
+
+  const setSurvivorMatrixCores = useCallback(
+    (cores: number) => {
+      const clamped = Math.max(0, Math.min(1000, Math.floor(cores || 0)));
+      if (clamped === state.survivors.matrixCores) return;
+      persistState({
+        ...state,
+        survivors: { ...state.survivors, matrixCores: clamped },
+      });
+    },
+    [state, persistState],
+  );
+
+  const setSurvivorStar = useCallback(
+    (heroId: SurvivorHeroId, nextStars: number) => {
+      const limit = HERO_DATABASE[heroId]?.starsLimit ?? 12;
+      const clamped = Math.max(0, Math.min(limit, Math.floor(nextStars || 0)));
+      if (clamped === state.survivors.stars[heroId]) return;
+      persistState({
+        ...state,
+        survivors: {
+          ...state.survivors,
+          stars: {
+            ...state.survivors.stars,
+            [heroId]: clamped,
+          },
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const pickSurvivorForSlot = useCallback(
+    (slotKey: SurvivorSlotKey, newId: SurvivorHeroId) => {
+      if (slotKey !== 'main' && HERO_DATABASE[newId]?.rarity === 'SP') {
+        platform.feedback.toast('SP 特工无法上阵协同');
+        return;
+      }
+      const sv = state.survivors;
+      const oldId =
+        slotKey === 'main'
+          ? sv.mainId
+          : slotKey === 'left'
+            ? sv.leftSynergyId
+            : sv.rightSynergyId;
+      if (newId === oldId) {
+        setActiveSheet('closed');
+        return;
+      }
+      let nextMain = sv.mainId;
+      let nextLeft = sv.leftSynergyId;
+      let nextRight = sv.rightSynergyId;
+      if (slotKey !== 'main' && nextMain === newId) nextMain = oldId;
+      if (slotKey !== 'left' && nextLeft === newId) {
+        nextLeft = HERO_DATABASE[oldId].rarity !== 'SP' ? oldId : nextLeft;
+      }
+      if (slotKey !== 'right' && nextRight === newId) {
+        nextRight = HERO_DATABASE[oldId].rarity !== 'SP' ? oldId : nextRight;
+      }
+      if (slotKey === 'main') nextMain = newId;
+      else if (slotKey === 'left') nextLeft = newId;
+      else nextRight = newId;
+
+      persistState({
+        ...state,
+        survivors: {
+          ...sv,
+          mainId: nextMain,
+          leftSynergyId: nextLeft,
+          rightSynergyId: nextRight,
+        },
+      });
+      setActiveSheet('closed');
+      platform.feedback.toast(`已切换为 ${HERO_DATABASE[newId].nameZh}`);
+    },
+    [state, persistState, platform],
+  );
+
+  const pickTeamworkHero = useCallback(
+    (slotIdx: 0 | 1 | 2 | 3, newId: SurvivorHeroId) => {
+      const nextTw: [SurvivorHeroId, SurvivorHeroId, SurvivorHeroId, SurvivorHeroId] = [
+        ...state.survivors.teamworkIds,
+      ];
+      const otherIdx = nextTw.indexOf(newId);
+      if (otherIdx !== -1 && otherIdx !== slotIdx) {
+        const tmp = nextTw[slotIdx];
+        nextTw[slotIdx] = newId;
+        nextTw[otherIdx] = tmp;
+      } else {
+        nextTw[slotIdx] = newId;
+      }
+      persistState({
+        ...state,
+        survivors: {
+          ...state.survivors,
+          teamworkIds: nextTw,
+        },
+      });
+      setActiveSheet('closed');
+      platform.feedback.toast(`连携槽 ${slotIdx + 1}：${HERO_DATABASE[newId].nameZh}`);
+    },
+    [state, persistState, platform],
+  );
+
+  const openSurvivorSlotSheet = useCallback((slotKey: SurvivorSlotKey) => {
+    setEditingSurvivorSlot(slotKey);
+    setActiveSheet('survivor-slot');
+  }, []);
+
+  const openSurvivorTeamworkSheet = useCallback((idx: 0 | 1 | 2 | 3) => {
+    setEditingTeamworkIdx(idx);
+    setActiveSheet('survivor-tw');
+  }, []);
+
+  const openSurvivorCostSheet = useCallback(() => {
+    setActiveSheet('survivor-cost');
+  }, []);
+
+  const openSurvivorOptSheet = useCallback(() => {
+    setActiveSheet('survivor-opt');
+  }, []);
+
+  const setCollectibleStar = useCallback(
+    (id: CollectibleId, nextStars: number) => {
+      const maxS = COLLECTIBLE_DATABASE[id]?.maxStars ?? MAX_COLLECTIBLE_STAR;
+      const clamped = Math.max(0, Math.min(maxS, Math.floor(nextStars)));
+      persistState({
+        ...state,
+        collectibles: {
+          ...state.collectibles,
+          stars: { ...state.collectibles.stars, [id]: clamped },
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const batchSetCollectibleStars = useCallback(
+    (ids: readonly CollectibleId[], targetStars: number) => {
+      const rawTarget = Math.max(0, Math.floor(targetStars));
+      const nextStarsMap = { ...state.collectibles.stars };
+
+      for (const id of ids) {
+        const maxS = COLLECTIBLE_DATABASE[id]?.maxStars ?? MAX_COLLECTIBLE_STAR;
+        nextStarsMap[id] = Math.min(maxS, rawTarget);
+      }
+
+      persistState({
+        ...state,
+        collectibles: {
+          ...state.collectibles,
+          stars: nextStarsMap,
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const applyRecognizedCollectibles = useCallback(
+    (entries: readonly { id: CollectibleId; stars: number }[]) => {
+      if (entries.length === 0) return;
+      const nextStarsMap = { ...state.collectibles.stars };
+      let updated = 0;
+
+      for (const entry of entries) {
+        const def = COLLECTIBLE_DATABASE[entry.id];
+        if (!def) continue;
+        nextStarsMap[entry.id] = Math.max(0, Math.min(def.maxStars, Math.floor(entry.stars)));
+        updated++;
+      }
+
+      persistState({
+        ...state,
+        collectibles: {
+          ...state.collectibles,
+          stars: nextStarsMap,
+        },
+      });
+      setActiveSheet('closed');
+      platform.feedback.toast(`已同步 ${updated} 件收藏品星级`, 'success');
+    },
+    [state, persistState, platform],
+  );
+
+  const setCustomSetSlot = useCallback(
+    (setIndex: 0 | 1 | 2 | 3, slotIndex: number, collectibleId: CollectibleId | null) => {
+      const def = CUSTOM_SET_DEFINITIONS[setIndex];
+      if (!def || slotIndex < 0 || slotIndex >= def.size) return;
+      if (collectibleId && !CUSTOM_SET_ELIGIBLE_SET.has(collectibleId)) return;
+
+      const nextSets: CustomSetSlotState[] = state.collectibles.customSets.map((cs) => ({
+        level: cs.level,
+        collectibles: cs.collectibles.slice(),
+      }));
+
+      const prevValue = nextSets[setIndex].collectibles[slotIndex] ?? COLLECTIBLE_NONE;
+
+      // 若所选收藏品已在其他槽位，与其互换或移出
+      if (collectibleId) {
+        for (let i = 0; i < nextSets.length; i++) {
+          for (let j = 0; j < nextSets[i].collectibles.length; j++) {
+            if (i === setIndex && j === slotIndex) continue;
+            if (nextSets[i].collectibles[j] === collectibleId) {
+              nextSets[i].collectibles[j] = prevValue !== collectibleId ? prevValue : COLLECTIBLE_NONE;
+            }
+          }
+        }
+      }
+
+      nextSets[setIndex].collectibles[slotIndex] = collectibleId ?? COLLECTIBLE_NONE;
+
+      // 校验每组满槽状态，未满槽时 level 归零
+      for (let i = 0; i < nextSets.length; i++) {
+        const d = CUSTOM_SET_DEFINITIONS[i];
+        const filled = nextSets[i].collectibles.filter((c) => c && c !== COLLECTIBLE_NONE).length;
+        if (filled < d.size) nextSets[i].level = 0;
+        else nextSets[i].level = Math.min(d.maxLevel, nextSets[i].level);
+      }
+
+      persistState({
+        ...state,
+        collectibles: {
+          ...state.collectibles,
+          customSets: nextSets,
+        },
+      });
+      setActiveSheet('closed');
+    },
+    [state, persistState],
+  );
+
+  const setCustomSetLevel = useCallback(
+    (setIndex: 0 | 1 | 2 | 3, nextLevel: number) => {
+      const def = CUSTOM_SET_DEFINITIONS[setIndex];
+      if (!def) return;
+      const curSet = state.collectibles.customSets[setIndex];
+      const filled = curSet.collectibles.filter((c) => c && c !== COLLECTIBLE_NONE).length;
+      if (filled < def.size) {
+        platform.feedback.toast('需先填满本组全部槽位才可升级强化');
+        return;
+      }
+      if (def.maxLevel <= 0) {
+        platform.feedback.toast('第 4 组强化暂未开放');
+        return;
+      }
+      const clamped = Math.max(0, Math.min(def.maxLevel, Math.floor(nextLevel)));
+      const nextSets = state.collectibles.customSets.map((cs, i) =>
+        i === setIndex ? { ...cs, level: clamped } : cs,
+      );
+      persistState({
+        ...state,
+        collectibles: {
+          ...state.collectibles,
+          customSets: nextSets,
+        },
+      });
+    },
+    [state, persistState, platform],
+  );
+
+  const openCollectibleEditSheet = useCallback(
+    (id: CollectibleId, list?: readonly CollectibleId[]) => {
+      setEditingCollectibleId(id);
+      setEditingCollectibleList(list && list.length > 0 ? list : [id]);
+      setActiveSheet('collectible-edit');
+    },
+    [],
+  );
+
+  const stepEditingCollectible = useCallback(
+    (delta: -1 | 1) => {
+      if (editingCollectibleList.length <= 1) return;
+      const curIdx = editingCollectibleList.indexOf(editingCollectibleId);
+      if (curIdx < 0) return;
+      const nextIdx = curIdx + delta;
+      if (nextIdx < 0 || nextIdx >= editingCollectibleList.length) return;
+      setEditingCollectibleId(editingCollectibleList[nextIdx]);
+    },
+    [editingCollectibleId, editingCollectibleList],
+  );
+
+  const openCustomSetSlotPicker = useCallback((setIndex: 0 | 1 | 2 | 3, slotIndex: number) => {
+    setEditingCustomSetSlot({ setIndex, slotIndex });
+    setActiveSheet('collectible-picker');
+  }, []);
+
+  const openCollectibleCostSheet = useCallback(() => {
+    setActiveSheet('collectible-cost');
+  }, []);
+
+  const openCollectibleOptSheet = useCallback(() => {
+    setActiveSheet('collectible-opt');
+  }, []);
+
+  const openCollectibleScanSheet = useCallback(() => {
+    setActiveSheet('collectible-scan');
+  }, []);
+
+  const openCustomSetScanSheet = useCallback(() => {
+    setActiveSheet('custom-set-scan');
+  }, []);
+
+  const applyRecognizedCustomSets = useCallback(
+    (nextCustomSets: CustomSetSlotState[]) => {
+      const normalized: CustomSetSlotState[] = CUSTOM_SET_DEFINITIONS.map((def, idx) => {
+        const incoming = nextCustomSets[idx];
+        const cols = Array.from({ length: def.size }, (_, j) => {
+          const cid = incoming?.collectibles?.[j];
+          return cid && cid !== COLLECTIBLE_NONE && CUSTOM_SET_ELIGIBLE_SET.has(cid)
+            ? cid
+            : COLLECTIBLE_NONE;
+        });
+        const filled = cols.filter((c) => c !== COLLECTIBLE_NONE).length;
+        const lv =
+          filled === def.size
+            ? Math.max(0, Math.min(def.maxLevel, Math.floor(incoming?.level ?? 0)))
+            : 0;
+        return { level: lv, collectibles: cols };
+      });
+      persistState({
+        ...state,
+        collectibles: {
+          ...state.collectibles,
+          customSets: normalized,
+        },
+      });
+      setActiveSheet('closed');
+      platform.feedback.toast('已写入识别到的自定义收藏组', 'success');
+    },
+    [state, persistState, platform],
+  );
+
+  const openSioImportSheet = useCallback(() => {
+    setActiveSheet('sio-import');
+  }, []);
+
+  const openSyncConflictSheet = useCallback(() => {
+    setActiveSheet('sync-conflict');
+  }, []);
+
+  const openPetSlotSheet = useCallback((slotKey: PetSlotKey) => {
+    setEditingPetSlot(slotKey);
+    setActiveSheet('pet-slot');
+  }, []);
+
+  const openPetOptSheet = useCallback(() => {
+    petOptFlow.syncBudgetWithCurrentPets();
+    setActiveSheet('pet-opt');
+  }, [petOptFlow]);
+
+  const commitPetSlot = useCallback(
+    (
+      slotKey: PetSlotKey,
+      draft: {
+        petId: XenoPetId | null;
+        stars?: number;
+        skills: XenoSkillTuple;
+      },
+    ) => {
+      const prevActiveId = state.pets.active.petId;
+      const prevActiveSync = calcActiveStarSync(state.pets.stars, prevActiveId);
+
+      const nextStars = { ...state.pets.stars };
+      if (draft.petId && draft.petId in XENO_PET_DATABASE && typeof draft.stars === 'number') {
+        nextStars[draft.petId] = Math.max(0, Math.min(MAX_XENO_PET_STARS, Math.floor(draft.stars)));
+      }
+
+      const nextActive: XenoPetSlotConfig = {
+        petId: slotKey === 'active' ? draft.petId : state.pets.active.petId,
+        skills:
+          slotKey === 'active'
+            ? (draft.petId ? ([...draft.skills] as XenoSkillTuple) : createEmptySkillTuple())
+            : ([...state.pets.active.skills] as XenoSkillTuple),
+      };
+
+      const nextAssists = state.pets.assists.map((a, idx) => {
+        if (slotKey === idx) {
+          return {
+            petId: draft.petId,
+            skills: draft.petId ? ([...draft.skills] as XenoSkillTuple) : createEmptySkillTuple(),
+          };
+        }
+        return {
+          petId: a.petId,
+          skills: [...a.skills] as XenoSkillTuple,
+        };
+      }) as typeof state.pets.assists;
+
+      // 若出战异宠切换或出战异宠星级变化，同步按 SIO 规则差分调整同步率输入值
+      const nextActiveSync = calcActiveStarSync(nextStars, nextActive.petId);
+      const syncDelta = nextActiveSync - prevActiveSync;
+      const nextSyncOverride =
+        state.pets.syncRateOverride !== null && syncDelta !== 0
+          ? Math.max(0, Math.min(999, Math.round(state.pets.syncRateOverride + syncDelta)))
+          : state.pets.syncRateOverride;
+
+      persistState({
+        ...state,
+        pets: {
+          active: nextActive,
+          assists: nextAssists,
+          stars: nextStars,
+          syncRateOverride: nextSyncOverride,
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const setPetSlotPet = useCallback(
+    (slotKey: PetSlotKey, petId: XenoPetId | null) => {
+      // 游戏允许出战与 6 个助战槽自由重复放置同一物种异宠（每只个体独立技能，共享物种星级），不做互换挤出
+      const nextPets = {
+        ...state.pets,
+        active: {
+          ...state.pets.active,
+          skills: [...state.pets.active.skills] as XenoPetSlotConfig['skills'],
+        },
+        assists: state.pets.assists.map((a) => ({
+          ...a,
+          skills: [...a.skills] as XenoPetSlotConfig['skills'],
+        })) as typeof state.pets.assists,
+      };
+
+      if (slotKey === 'active') {
+        nextPets.active.petId = petId;
+        if (!petId) nextPets.active.skills = createEmptySkillTuple();
+      } else {
+        nextPets.assists[slotKey].petId = petId;
+        if (!petId) nextPets.assists[slotKey].skills = createEmptySkillTuple();
+      }
+
+      persistState({ ...state, pets: nextPets });
+    },
+    [state, persistState],
+  );
+
+  const setPetStar = useCallback(
+    (petId: XenoPetId, nextStars: number) => {
+      if (!(petId in XENO_PET_DATABASE)) return;
+      const clamped = Math.max(0, Math.min(MAX_XENO_PET_STARS, Math.floor(nextStars || 0)));
+      if (clamped === state.pets.stars[petId]) return;
+      persistState({
+        ...state,
+        pets: {
+          ...state.pets,
+          stars: {
+            ...state.pets.stars,
+            [petId]: clamped,
+          },
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const setPetSlotSkill = useCallback(
+    (slotKey: PetSlotKey, skillIndex: 0 | 1 | 2 | 3, skillId: XenoSkillId | null) => {
+      const nextPets = {
+        ...state.pets,
+        active: {
+          ...state.pets.active,
+          skills: [...state.pets.active.skills] as XenoPetSlotConfig['skills'],
+        },
+        assists: state.pets.assists.map((a) => ({
+          ...a,
+          skills: [...a.skills] as XenoPetSlotConfig['skills'],
+        })) as typeof state.pets.assists,
+      };
+      if (slotKey === 'active') {
+        nextPets.active.skills[skillIndex] = skillId;
+      } else {
+        nextPets.assists[slotKey].skills[skillIndex] = skillId;
+      }
+      persistState({ ...state, pets: nextPets });
+    },
+    [state, persistState],
+  );
+
+  const setPetSyncRateOverride = useCallback(
+    (rawVal: number | null) => {
+      const minVal = petSkillPanelSummary.autoMinSyncRate;
+      const nextVal =
+        rawVal === null
+          ? null
+          : Math.max(minVal, Math.min(999, Math.round(rawVal)));
+      persistState({
+        ...state,
+        pets: {
+          ...state.pets,
+          syncRateOverride: nextVal,
+        },
+      });
+    },
+    [petSkillPanelSummary.autoMinSyncRate, state, persistState],
+  );
+
+  const applyImportedSioState = useCallback(
+    (next: PersistedDamageCalcState) => {
+      replaceState(next, { source: 'sio-import', immediateSync: true });
+      setActiveSheet('closed');
+    },
+    [replaceState],
+  );
+
+  const applyAttackSettings = useCallback(() => {
+    const baseNum = parseNonNegInt(baseAtkInput);
+    const finalNum = parseNonNegInt(finalAtkInput);
+    const atkEquip =
+      (snapshot.finalStats.atkEquip ?? 0) * ((snapshot.finalStats.atkEquipPercent ?? 0) / 100 + 1);
+    const atkHero =
+      (snapshot.finalStats.atkHero ?? 0) * ((snapshot.finalStats.atkHeroPercent ?? 0) / 100 + 1);
+    const atkStaticBase = atkEquip + atkHero;
+    const atkFinalStat = snapshot.finalStats.atkFinal ?? 0;
+    const minBase = Math.round(atkStaticBase);
+    const minFinal = Math.round(atkFinalStat);
+
+    if (baseNum === null || baseNum < minBase) {
+      platform.feedback.toast(`基础攻击需在 ${minBase} 以上`);
+      return;
+    }
+    if (baseNum > MAX_ATTACK_INPUT) {
+      platform.feedback.toast(`基础攻击不能超过 ${MAX_ATTACK_INPUT}`);
+      return;
+    }
+    if (finalNum === null || finalNum < minFinal) {
+      platform.feedback.toast(`最终攻击需在 ${minFinal} 以上`);
+      return;
+    }
+    if (finalNum > MAX_ATTACK_INPUT) {
+      platform.feedback.toast(`最终攻击不能超过 ${MAX_ATTACK_INPUT}`);
+      return;
+    }
+
+    persistState({
+      ...state,
+      context: {
+        ...state.context,
+        gameMode: 'lme',
+        calcMode: calcModeDraft,
+        atkBase: baseNum - atkStaticBase,
+        atkFinal: finalNum - atkFinalStat,
+      },
+    });
+    setActiveSheet('closed');
+    platform.feedback.toast('前置条件已更新', 'success');
+  }, [baseAtkInput, finalAtkInput, calcModeDraft, snapshot.finalStats, state, persistState, platform]);
+
+  const closeMountSheet = useCallback(() => {
+    setActiveSheet('closed');
+  }, []);
+
+  const mountOptFlow = useMountOptimizeController({
+    platform,
+    state,
+    loadout: state.loadout,
+    evalContext,
+    persistState,
+    closeSheet: closeMountSheet,
+  });
+
+  const mountsState: MountsConfigState = state.mounts ?? createEmptyMountsState();
+
+  const updateMountsState = useCallback(
+    (nextMounts: MountsConfigState) => {
+      mountOptFlow.invalidateResult();
+      persistState({
+        ...state,
+        mounts: nextMounts,
+      });
+    },
+    [mountOptFlow, persistState, state],
+  );
+
+  const setActiveMount = useCallback(
+    (mountId: MountId | null) => {
+      if (mountId && !mountsState.mounts[mountId].enabled) {
+        updateMountsState({
+          ...mountsState,
+          activeMountId: mountId,
+          mounts: {
+            ...mountsState.mounts,
+            [mountId]: { ...mountsState.mounts[mountId], enabled: true },
+          },
+        });
+        return;
+      }
+      updateMountsState({
+        ...mountsState,
+        activeMountId: mountId,
+      });
+    },
+    [mountsState, updateMountsState],
+  );
+
+  const setMountStars = useCallback(
+    (mountId: MountId, stars: number) => {
+      const prev = mountsState.mounts[mountId];
+      const clamped = Math.max(0, Math.min(8, Math.floor(stars)));
+      updateMountsState({
+        ...mountsState,
+        mounts: {
+          ...mountsState.mounts,
+          [mountId]: { ...prev, stars: clamped },
+        },
+      });
+    },
+    [mountsState, updateMountsState],
+  );
+
+  const toggleMountEnabled = useCallback(
+    (mountId: MountId) => {
+      const prev = mountsState.mounts[mountId];
+      const nextEnabled = !prev.enabled;
+      if (!nextEnabled && mountsState.activeMountId === mountId) {
+        platform.feedback.toast('请先切换其他载具出战，再标记为未解锁');
+        return;
+      }
+      updateMountsState({
+        ...mountsState,
+        mounts: {
+          ...mountsState.mounts,
+          [mountId]: {
+            ...prev,
+            enabled: nextEnabled,
+            stars: nextEnabled ? 0 : prev.stars,
+          },
+        },
+      });
+    },
+    [mountsState, updateMountsState, platform.feedback],
+  );
+
+  const applyRecognizedMountBoard = useCallback(
+    (
+      mountId: MountId,
+      stars: number,
+      placements: MountBoardPlacement[],
+      setActive = false,
+    ) => {
+      const next = replaceMountBoardSnapshot(mountsState, mountId, {
+        enabled: true,
+        stars,
+        placements,
+        setActive: setActive || mountsState.activeMountId === null,
+      });
+      updateMountsState(next);
+      setActiveSheet('closed');
+      platform.feedback.toast('已更新载具实盘快照', 'success');
+    },
+    [mountsState, updateMountsState, platform.feedback],
+  );
+
+  const addBagPart = useCallback(
+    (part: MountPartInstance) => {
+      updateMountsState({
+        ...mountsState,
+        bag: [...mountsState.bag, part],
+      });
+    },
+    [mountsState, updateMountsState],
+  );
+
+  const removeBagPart = useCallback(
+    (partId: string) => {
+      updateMountsState({
+        ...mountsState,
+        bag: mountsState.bag.filter((p) => p.id !== partId),
+      });
+    },
+    [mountsState, updateMountsState],
+  );
+
+  const openMountScanSheet = useCallback(() => {
+    setActiveSheet('mount-scan');
+  }, []);
+
+  const openMountOptSheet = useCallback(() => {
+    setActiveSheet('mount-opt');
+  }, []);
+
+  return {
+    state,
+    snapshot,
+    statRows,
+    costItems,
+    statsExpanded,
+    setStatsExpanded,
+    activeSheet,
+    closeSheet: closeAllSheets,
+    openCostSheet,
+    openSettingsSheet,
+    baseAtkInput,
+    setBaseAtkInput,
+    finalAtkInput,
+    setFinalAtkInput,
+    calcModeDraft,
+    setCalcModeDraft,
+    setCalcMode,
+    applyAttackSettings,
+    handleStarChange,
+    handleSwapSlotGear,
+    collapsed: state.collapsed,
+    toggleSectionCollapsed,
+    techPreset: state.techPreset,
+    setTechPreset,
+    resetCurrentTechPreset,
+    currentTechs,
+    techCostSummary,
+    updateTechPart,
+    availableActiveSkills,
+    activeSkillLimit,
+    lockedPassives,
+    effectiveSkills,
+    skillDeltas,
+    toggleSkill,
+    editingTechId,
+    openTechEditSheet,
+    stepEditingTech,
+    openTechOptSheet,
+    techOptFlow,
+    survivors: state.survivors,
+    survivorOpt: state.survivorOpt,
+    harmonySummary,
+    matrixSquadState,
+    survivorCostSummary,
+    editingSurvivorSlot,
+    editingTeamworkIdx,
+    toggleSurvivorHarmony,
+    setSurvivorHarmonyLevel,
+    setSurvivorMatrixCores,
+    setSurvivorStar,
+    pickSurvivorForSlot,
+    pickTeamworkHero,
+    openSurvivorSlotSheet,
+    openSurvivorTeamworkSheet,
+    openSurvivorCostSheet,
+    openSurvivorOptSheet,
+    survivorOptFlow,
+    collectibles: state.collectibles,
+    collectibleOpt: state.collectibleOpt,
+    upgradedCollectibleSet,
+    collectibleCostSummary,
+    collectibleSetSummaries,
+    editingCollectibleId,
+    editingCollectibleList,
+    editingCustomSetSlot,
+    setCollectibleStar,
+    batchSetCollectibleStars,
+    applyRecognizedCollectibles,
+    applyRecognizedCustomSets,
+    setCustomSetSlot,
+    setCustomSetLevel,
+    openCollectibleEditSheet,
+    stepEditingCollectible,
+    openCustomSetSlotPicker,
+    openCollectibleCostSheet,
+    openCollectibleOptSheet,
+    openCollectibleScanSheet,
+    openCustomSetScanSheet,
+    openSioImportSheet,
+    openSyncConflictSheet,
+    replaceState,
+    applyImportedSioState,
+    collectibleOptFlow,
+    pets: state.pets,
+    petResourceSummary,
+    petSkillPanelSummary,
+    editingPetSlot,
+    openPetSlotSheet,
+    openPetOptSheet,
+    commitPetSlot,
+    setPetSlotPet,
+    setPetStar,
+    setPetSlotSkill,
+    setPetSyncRateOverride,
+    petOptFlow,
+    mounts: mountsState,
+    mountOptFlow,
+    setActiveMount,
+    setMountStars,
+    toggleMountEnabled,
+    applyRecognizedMountBoard,
+    addBagPart,
+    removeBagPart,
+    openMountScanSheet,
+    openMountOptSheet,
+    evalContext,
+    ...opt,
+  };
+}

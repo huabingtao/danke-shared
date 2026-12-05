@@ -1,10 +1,11 @@
 /**
- * 《弹壳特攻队》装备核心优化器 - 9件指定装备白名单与核心消耗数据表
+ * 《弹壳特攻队》装备核心优化器 - 10件指定装备白名单与核心消耗数据表
+ * 1:1 复刻 sio-tools.exp0.dev DATABASE.items（剔除永恒战衣与破坏战靴，保留亡者之甲，补齐冰霜战靴神炼 X1~X13）
  *
- * 严格遵循业务边界：
- * - 6件 SS 装备：双绝枪、天启战衣、神罚项链、星辰束腰、月殇护手、冰霜战靴
- * - 3件 S 装备：破坏者徽记（破坏项链）、破坏者手甲（破坏手套）、扭曲腰带（混乱腰带）
- * - 明确剔除：永恒战衣 (Eternal Suit)、破坏者具足 (Voidwaker Treads / 破坏鞋)
+ * 严格遵循静态/动态分离原则：
+ * - 静态词条字典仅存放无条件静态加成；
+ * - 所有动态条件加成（月殇护手暴击阶梯、冰霜战靴血脉叠加、双绝枪 CFP 过载与里程碑联动、神炼 X5/X13 增伤）
+ *   全部只在 engine/multiplier.ts 与 optimizer/gear-core-optimizer.ts 中计算一次，彻底杜绝双重叠加。
  */
 
 import type { StatKey } from './stat-keys';
@@ -31,6 +32,7 @@ export const GEAR_SLOT_LABELS_ZH: Record<GearSlotType, string> = {
 
 export type WhitelistedGearId =
   | 'Twin Lance'
+  | 'Armor of Quietus'
   | 'Evervoid Armor'
   | 'Judgment Necklace'
   | 'Voidwaker Emblem'
@@ -64,9 +66,9 @@ export interface GearDefinition {
     v?: Record<number, StatMap>;
     /** SS级混乱融合 C1~C10 */
     c?: Record<number, StatMap>;
-    /** SS级混乱融合总星数 (CFP) 全局里程碑加成 (挂载在双绝枪上触发) */
+    /** SS级混乱融合总星数 (CFP) 全局静态里程碑加成 (挂载在双绝枪上触发) */
     cfp?: Record<number, StatMap>;
-    /** SS级异星神炼 x1~x12 (对应游戏内 XT1~XT6 阶段词条) */
+    /** SS级异星神炼 x1~x13 (静态词条部分；x5/x13 独立神炼增伤与异常分配走动态公式) */
     x?: Record<number, StatMap>;
   };
   /** 关键词条简述（用于UI卡片展示） */
@@ -74,7 +76,7 @@ export interface GearDefinition {
 }
 
 /**
- * 累计神器核心消耗表 (复刻自 41065)
+ * 累计神器核心消耗表 (1:1 复刻 sio-tools RELIC_CORES_COUNT_CUMULATED)
  * E0~E5: 单步 [0, 1, 2, 3, 5, 8] -> 累计 [0, 1, 3, 6, 11, 19]
  * V0~V5: 单步 [0, 1, 2, 3, 5, 8] -> 累计 [0, 1, 3, 6, 11, 19]
  * C0~C10: 单步 [0, 1, 2, 3, 3, 4, 4, 6, 6, 8, 8] -> 累计 [0, 1, 3, 6, 9, 13, 17, 23, 29, 37, 45]
@@ -86,10 +88,7 @@ export const CUMULATIVE_RELIC_CORES = {
 };
 
 /**
- * 累计基础永恒/破坏/混乱核心（材料）消耗表 (复刻自 41065 D)
- * E0~E5: 单步 [0, 10, 20, 40, 60, 80] -> 累计 [0, 10, 30, 70, 130, 210]
- * V0~V5: 单步 [0, 10, 20, 40, 60, 80] -> 累计 [0, 10, 30, 70, 130, 210]
- * C0~C10: 单步 [0, 20, 20, 50, 50, 100, 100, 150, 150, 200, 200] -> 累计 [0, 20, 40, 90, 140, 240, 340, 490, 640, 840, 1040]
+ * 累计基础永恒/破坏/混乱核心（材料）消耗表 (1:1 复刻 sio-tools TECH_CORES_COUNT_CUMULATED)
  */
 export const CUMULATIVE_MATERIAL_CORES = {
   base: [0, 5, 15, 35] as const,
@@ -99,16 +98,16 @@ export const CUMULATIVE_MATERIAL_CORES = {
 };
 
 /**
- * 异星神炼 (Transmute / x0~x13) 累计神炼核心消耗表 (复刻自 41065 S & L)
- * 单步 S: [0, 1, 1, 2, 2, 4, 4, 4, 6, 6, 6, 8, 8, 8]
- * 累计 L: [0, 1, 2, 4, 6, 10, 14, 18, 24, 30, 36, 44, 52, 60]
+ * 异星神炼 (x0~x13) 累计神炼核心消耗表 (1:1 复刻 sio-tools TRANSMUTE_CORES_COUNT_CUMULATED)
+ * 单步: [0, 1, 1, 2, 2, 4, 4, 4, 6, 6, 6, 8, 8, 8]
+ * 累计: [0, 1, 2, 4, 6, 10, 14, 18, 24, 30, 36, 44, 52, 60]
  */
 export const CUMULATIVE_TRANSMUTE_CORES = [
   0, 1, 2, 4, 6, 10, 14, 18, 24, 30, 36, 44, 52, 60,
 ] as const;
 
 /**
- * 异星神炼 (x0~x13) 额外消耗的永恒/破坏核心材料 (复刻自 41065 O)
+ * 异星神炼 (x0~x13) 额外消耗的永恒/破坏核心材料 (1:1 复刻 sio-tools TRANSMUTE_TECH_CORES_COUNT_CUMULATED)
  */
 export const CUMULATIVE_TRANSMUTE_MATERIAL_CORES = {
   e: [0, 40, 80, 80, 160, 160, 260, 260, 410, 410, 560, 560, 810, 810] as const,
@@ -116,11 +115,7 @@ export const CUMULATIVE_TRANSMUTE_MATERIAL_CORES = {
 };
 
 /**
- * 累计黄色 S 级装备狗粮（所需材料总数）消耗表 (1:1 复刻自 41065 Ai)
- * base (AF0~AF3): 单步 [0, 1, 1, 1] -> 累计 [0, 1, 2, 3]
- * e (E0~E5): 单步 [0, 1, 1, 2, 2, 6] -> 累计 [0, 1, 2, 4, 6, 12]
- * v (V0~V5): 单步 [0, 1, 1, 2, 2, 6] -> 累计 [0, 1, 2, 4, 6, 12]
- * c (C0~C10): 单步 [0, 1, 1, 1, 1, 2, 2, 6, 6, 6, 6] -> 累计 [0, 1, 2, 3, 4, 6, 8, 14, 20, 26, 32]
+ * 累计黄色 S 级装备狗粮（所需材料总数）消耗表 (1:1 复刻 sio-tools FORGE_ITEMS_COUNT_CUMULATED)
  */
 export const CUMULATIVE_FODDER_ITEMS = {
   base: [0, 1, 2, 3] as const,
@@ -130,7 +125,7 @@ export const CUMULATIVE_FODDER_ITEMS = {
 };
 
 /**
- * 根据混乱融合星级计算 SS 装备等级上限 (复刻自 94217 et)
+ * 根据混乱融合星级计算 SS 装备等级上限 (1:1 复刻 sio-tools)
  */
 export function getSSMaxLevel(chaosLevel: number): number {
   if (chaosLevel >= 9) return 230;
@@ -142,7 +137,7 @@ export function getSSMaxLevel(chaosLevel: number): number {
 }
 
 /**
- * 计算单件装备基础攻击力 (复刻自 94217 er)
+ * 计算单件装备基础攻击力 (1:1 复刻 sio-tools)
  */
 export function calcGearBaseAtk(
   gear: GearDefinition,
@@ -155,7 +150,7 @@ export function calcGearBaseAtk(
 }
 
 /**
- * 9件白名单装备完整解包属性字典 (1:1 复刻自模块 75425)
+ * 10件白名单装备完整解包属性字典 (1:1 复刻自 sio-tools DATABASE.items，无静态/动态重复叠加)
  */
 export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
   'Twin Lance': {
@@ -193,23 +188,21 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
         8: { chilled: 30 },
         10: { ssMiscPath: 80 },
       },
+      // 仅保留 sio-tools DATABASE.items['Twin Lance'].af.cfp 原版静态项，动态过载与条件里程碑由 multiplier 唯一计算
       cfp: {
         3: { vulnerability: 10 },
         6: { vulnerability: 20, ssMiscPath: 30 },
-        9: { skillDamage: 50, ssOverload: 50 },
         12: { skillDamage: 10, shieldDamage: 10, ssMiscPath: 30 },
         15: { skillDamage: 10, shieldDamage: 10, ssMiscPath: 30 },
-        18: { skillDamage: 20, shieldDamage: 10, ssOverload: 170 },
+        18: { skillDamage: 20, shieldDamage: 10 },
         21: { vulnerability: 30 },
-        24: { critDamage: 50, ssOverload: 36 },
-        27: { critDamage: 80, skillDamage: 60, ssOverload: 170 },
+        24: { critDamage: 50 },
+        27: { critDamage: 80, skillDamage: 60 },
         30: { shieldDamage: 20, weakened: 25, weakenedUptime: 1 },
         33: { critDamage: 40, skillDamage: 40, ssMiscPath: 12 },
-        36: { critDamage: 75, shieldDamage: 60, ssOverload: 170 },
-        39: { skillDamage: 30, shieldDamage: 30 },
-        42: { damageBoss: 10, ssOverload: 30 },
-        45: { damageBoss: 10, shieldDamage: 20, ssOverload: 170 },
-        48: { skillDamage: 30, shieldDamage: 30, weakened: 30 },
+        36: { critDamage: 75, shieldDamage: 60 },
+        42: { damageBoss: 10 },
+        45: { damageBoss: 10, shieldDamage: 20 },
       },
       x: {
         1: { ssMiscPath: 25 },
@@ -218,7 +211,6 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
         4: { laceration: 15 },
         6: { atkPercent: 15 },
         7: { ssMiscPath: 40 },
-        8: { skillDamage: 30, ssOverload: 30 },
         9: { skillDamage: 105 },
         10: { atkPercent: 20 },
         11: { skillDamage: 50 },
@@ -320,27 +312,28 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
       atkPercent: 40,
     },
     af: {
+      // 1:1 对齐 sio-tools：E1/E3/E5 动态按暴击率阈值计算，静态表仅保留 E2/E4
       e: {
-        1: { critDamage: 60 },
         2: { atkPercent: 10 },
-        3: { skillDamage: 60 },
         4: { atkFinal: 4000 },
-        5: { critDamage: 100 },
       },
+      // 1:1 对齐 sio-tools：V4 暴击率波动 (+10%) 在动态函数中计算，静态表仅含激光倍率
       v: {
         1: { atkPercent: 10 },
         2: { shieldDamage: 20 },
         3: { atkFinal: 4000 },
-        4: { ssGlovesLaser: 30, critRate: 10 },
+        4: { ssGlovesLaser: 30 },
         5: { atkFinal: 8000 },
       },
+      // 1:1 对齐 sio-tools：C6~C9 暴击率波动 (+20%) 在动态函数中计算
       c: {
         2: { shieldDamage: 20 },
         4: { critDamage: 20 },
-        6: { critDamage: 60, critRate: 20 },
+        6: { critDamage: 60 },
         8: { poisoned: 30 },
         10: { critDamage: 60, critRate: 40, shieldDamage: 20 },
       },
+      // 1:1 对齐 sio-tools：X8 (+120 爆伤, crit>=170%) 在动态函数中计算
       x: {
         1: { ssMiscPath: 25 },
         2: { atkPercent: 10 },
@@ -348,7 +341,6 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
         4: { critDamage: 40 },
         6: { atkPercent: 15 },
         7: { ssMiscPath: 40 },
-        8: { critDamage: 120 },
         9: { shieldDamage: 75.5 },
         10: { atkPercent: 20 },
         11: { shieldDamage: 120 },
@@ -379,6 +371,19 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
       },
     },
     highlightsZh: ['0 神器核心占用', '+50% 首领伤害（配收藏品可达 +100%）', 'AF3 具备首领 10% 血量斩杀特效'],
+  },
+
+  'Armor of Quietus': {
+    id: 'Armor of Quietus',
+    nameZh: '亡者之甲',
+    shortNameZh: '亡者之甲',
+    slot: 'Armor',
+    rarity: 'S',
+    iconUrl: '/game-assets/equipments/s-grade/chaos-armor-of-quietus.png',
+    coreType: 'c',
+    baseStats: { atkPercent: 30 },
+    af: { base: { 1: { atkPercent: 20 } } },
+    highlightsZh: ['按幽灵状态计算'],
   },
 
   'Evervoid Armor': {
@@ -507,15 +512,24 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
         2: { chilled: 20 },
         4: { vulnerability: 10, chilled: 20 },
       },
+      // 1:1 对齐 sio-tools：C6/C10 冰霜血脉叠加 (+n / +1.1n) 在动态函数中计算，静态表仅保留寒意/护盾/技伤
       c: {
         2: { shieldDamage: 20 },
         4: { skillDamage: 20 },
-        6: { glacialBloodline: 6 },
         8: { chilled: 30 },
-        10: { chilled: 30, glacialBloodline: 6 },
+        10: { chilled: 30 },
+      },
+      // 1:1 补齐 sio-tools 冰霜战靴异星神炼 X1~X13（X8: +2n 血脉、X9: +10n 护盾伤由动态函数计算）
+      x: {
+        1: { ssMiscPath: 25 },
+        3: { ssMiscPath: 15 },
+        4: { chilled: 40 },
+        7: { ssMiscPath: 40 },
+        11: { chilled: 60, shieldDamage: 30 },
+        12: { chilled: 100, shieldDamage: 50 },
       },
     },
-    highlightsZh: ['常驻寒意覆盖与冰霜血脉独立乘区', 'E1/E3/V2/V4 前中期核心收益极高'],
+    highlightsZh: ['常驻寒意覆盖与冰霜血脉独立乘区', 'E5/C6/C10 独立乘区收益极高', '支持异星神炼 X1~X13'],
   },
 };
 
@@ -532,8 +546,10 @@ export const SLOT_GEAR_OPTIONS: Record<GearSlotType, WhitelistedGearId[]> = {
 };
 
 /**
- * 原站模块 41065 (ep / ee._0) 预计算的 SS 装备帕累托最优候选神铸/混沌状态表
- * 保证了分支定界搜索只遍历有效性价比阶梯，极大剪枝无效组合
+ * 1:1 复刻 sio-tools CORES_COMBINATIONS：
+ * - SS_PARETO_CANDIDATES (47 条)：用于开启异星神炼 (af.x & maxX > 0) 的 SS 装备
+ * - SS_PARETO_NO_X_CANDIDATES (39 条)：用于关闭异星神炼 (maxX === 0) 的 SS 装备
+ * - LEGEND_STASH_CANDIDATES (11 条)：用于 S 装备搭配背包 SS 混沌星级 (c = 0..10)
  */
 export interface GearCandidateStep {
   e: number;
@@ -597,8 +613,25 @@ export const SS_PARETO_CANDIDATES: readonly GearCandidateStep[] = [
   { e: 5, v: 5, c: 10, x: 0, cores: 83, eCores: 210, vCores: 210, cCores: 1040, transmuteCores: 0 },
 ] as const;
 
+export const SS_PARETO_NO_X_CANDIDATES: readonly GearCandidateStep[] =
+  SS_PARETO_CANDIDATES.filter((s) => !(s.e === 4 && s.v === 4 && s.c <= 7));
+
+export const LEGEND_STASH_CANDIDATES: readonly GearCandidateStep[] = [
+  { e: 0, v: 0, c: 0, x: 0, cores: 0, eCores: 0, vCores: 0, cCores: 0, transmuteCores: 0 },
+  { e: 1, v: 2, c: 1, x: 0, cores: 5, eCores: 10, vCores: 30, cCores: 20, transmuteCores: 0 },
+  { e: 1, v: 2, c: 2, x: 0, cores: 7, eCores: 10, vCores: 30, cCores: 40, transmuteCores: 0 },
+  { e: 1, v: 2, c: 3, x: 0, cores: 10, eCores: 10, vCores: 30, cCores: 90, transmuteCores: 0 },
+  { e: 2, v: 2, c: 4, x: 0, cores: 15, eCores: 30, vCores: 30, cCores: 140, transmuteCores: 0 },
+  { e: 3, v: 2, c: 5, x: 0, cores: 22, eCores: 70, vCores: 30, cCores: 240, transmuteCores: 0 },
+  { e: 3, v: 3, c: 6, x: 0, cores: 29, eCores: 70, vCores: 70, cCores: 340, transmuteCores: 0 },
+  { e: 3, v: 4, c: 7, x: 0, cores: 40, eCores: 70, vCores: 130, cCores: 490, transmuteCores: 0 },
+  { e: 4, v: 4, c: 8, x: 0, cores: 51, eCores: 130, vCores: 130, cCores: 640, transmuteCores: 0 },
+  { e: 5, v: 4, c: 9, x: 0, cores: 67, eCores: 210, vCores: 130, cCores: 840, transmuteCores: 0 },
+  { e: 5, v: 5, c: 10, x: 0, cores: 83, eCores: 210, vCores: 210, cCores: 1040, transmuteCores: 0 },
+] as const;
+
 /**
- * 计算任意单件装备状态的核心与黄色 S 级材料消耗 (1:1 复刻模块 42052 lN)
+ * 计算任意单件装备状态的核心与黄色 S 级材料消耗 (1:1 复刻 sio-tools)
  */
 export function calcSlotCoreCost(state: {
   gearId: WhitelistedGearId;
@@ -666,4 +699,3 @@ export function calcSlotCoreCost(state: {
 
   return { cores, eCores, vCores, cCores, transmuteCores, fodderE, fodderV, fodderC };
 }
-

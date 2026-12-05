@@ -102,9 +102,9 @@ describe('danke-shared domain modules', () => {
   it('labels weekly deadlines on the target Beijing weekday only', () => {
     const rule = { id: 'weekly', name: '周常', category: 'DUNGEON', routineType: 'WEEKLY', weeklyDay: 0 };
     const label = (utc: string) => mapGameplayRuleToReminderItem(rule, {}, new Date(utc)).timeText;
-    expect(label('2026-11-28T15:59:59Z')).toBe('剩 1 天');
-    expect(label('2026-11-28T16:00:00Z')).toBe('今日截止');
-    expect(label('2026-11-29T16:00:00Z')).toBe('剩 6 天');
+    expect(label('2026-11-28T15:59:59Z')).toBe('即将刷新');
+    expect(label('2026-11-28T16:00:00Z')).toBe('7天 00时 00分');
+    expect(label('2026-11-29T16:00:00Z')).toBe('6天 00时 00分');
   });
 
   it('keeps cycle countdown metadata while resetting daily for DAILY cycle rules', () => {
@@ -122,7 +122,7 @@ describe('danke-shared domain modules', () => {
     const item = mapGameplayRuleToReminderItem(rule, {}, now);
     expect(item.group).toBe('daily');
     expect(item.cycleKey).toBe('daily:2026-11-26');
-    expect(item.timeText).toBe('剩 21 天');
+    expect(item.timeText).toBe('19天 12时 00分');
     expect(item.cycleText).toBe('28天周期');
     expect(item.urgent).toBe(false);
   });

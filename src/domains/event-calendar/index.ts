@@ -124,6 +124,8 @@ export interface EventScheduleItem {
   rules: string[];
   subItems: EventSubItem[];
   media: EventMediaInfo;
+  scorePerTicket?: number;
+  hasDetailData?: boolean;
   isPublished?: boolean;
 }
 
@@ -137,7 +139,46 @@ export interface StandaloneScheduleItem {
   categoryLabel: string;
   highlights: EventHighlightItem[];
   detailBullets: string[];
+  itemIcons?: Record<string, string>;
   isPublished?: boolean;
+}
+
+export interface StandalonePackItem {
+  name: string;
+  shortName: string;
+  count: number;
+  countText: string;
+}
+
+export interface StandalonePackTier {
+  price: string;
+  usd: string;
+  items: StandalonePackItem[];
+}
+
+export interface StandalonePackDay {
+  date: string;
+  shortDate: string;
+  weekdayLabel: string;
+  tiers: StandalonePackTier[];
+}
+
+export interface MarkdownInlineSpan {
+  text: string;
+  bold?: boolean;
+  code?: boolean;
+}
+
+export type MarkdownBlock =
+  | { kind: 'heading'; level: 1 | 2 | 3; spans: MarkdownInlineSpan[] }
+  | { kind: 'bullet'; spans: MarkdownInlineSpan[] }
+  | { kind: 'quote'; spans: MarkdownInlineSpan[] }
+  | { kind: 'divider' }
+  | { kind: 'paragraph'; spans: MarkdownInlineSpan[] };
+
+export interface ParsedStandaloneDetail {
+  packDays: StandalonePackDay[];
+  markdownBlocks: MarkdownBlock[];
 }
 
 export interface EventCalendarPayload {
@@ -162,6 +203,7 @@ export interface CalendarRecord {
   gameplayLabel?: string;
   highlightLabel?: string;
   icon: string;
+  hasDetailData?: boolean;
 }
 
 export interface CalendarDayCell {
@@ -422,6 +464,233 @@ export function getCardSubItems(ev: Pick<EventScheduleItem, 'subItems'> | null |
   return ev.subItems.filter((item) => item.placement !== 'timeline');
 }
 
+/**
+ * 提取开始早于当期主活动、但截止今日仍在持续中的独立非核心活动，
+ * 转换为附属条目以便收起展示在当期主活动卡片下方。
+ */
+export function getCarryoverStandaloneSubItems(
+  activeEvent: Pick<EventScheduleItem, 'startDate' | 'subItems'> | null | undefined,
+  standaloneItems: StandaloneScheduleItem[] | null | undefined,
+  todayIso: string,
+): EventSubItem[] {
+  if (!activeEvent || !Array.isArray(standaloneItems) || !ISO_DATE_RE.test(todayIso)) {
+    return [];
+  }
+  const existingIds = new Set(getCardSubItems(activeEvent).map((si) => si.id));
+  const seenIds = new Set<string>();
+  const result: EventSubItem[] = [];
+
+  for (const item of standaloneItems) {
+    if (!item?.id || !ISO_DATE_RE.test(item.startDate)) continue;
+    if (existingIds.has(item.id) || seenIds.has(item.id)) continue;
+    const effectiveEnd =
+      item.endDate && ISO_DATE_RE.test(item.endDate) ? item.endDate : item.startDate;
+    if (item.startDate < activeEvent.startDate && effectiveEnd >= todayIso) {
+      seenIds.add(item.id);
+      const packSummary = summarizeStandalonePack(item.detailBullets);
+      result.push({
+        id: item.id,
+        title: item.title,
+        icon: item.icon || '',
+        desc:
+          packSummary ||
+          (Array.isArray(item.detailBullets) ? item.detailBullets.filter(Boolean).join('；') : ''),
+        startDate: item.startDate,
+        endDate: item.endDate ?? null,
+        placement: 'card',
+      });
+    }
+  }
+
+  result.sort((a, b) => a.startDate.localeCompare(b.startDate));
+  return result;
+}
+
+const WEEKDAY_CN = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+
+function getWeekdayCn(isoDate: string): string {
+  if (!ISO_DATE_RE.test(isoDate)) return '';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return WEEKDAY_CN[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] || '';
+}
+
+export function shortenPackItemName(name: string): string {
+  const clean = name.trim();
+  if (!clean) return '';
+  if (clean.includes('核心自选宝箱精华')) return '核心精华';
+  if (clean.includes('核心自选宝箱')) return '核心自选';
+  if (clean.includes('谐振芯片与传奇收藏品')) return '芯片/传奇';
+  if (clean.includes('传奇载具碎片')) return '载具碎片';
+  if (clean.includes('传奇收藏品碎片')) return '传奇碎片';
+  if (clean.includes('至宝收藏品')) return '至宝自选';
+  if (clean.includes('史诗收藏品')) return '收藏品箱';
+  if (clean.includes('史诗零件')) return '史诗零件';
+  if (clean.includes('零件宝箱钥匙')) return '零件钥匙';
+  if (clean.includes('S级杰出装备')) return 'S装备箱';
+  if (clean.includes('S级杰出军备')) return 'S军备箱';
+  if (clean.includes('史诗配件自选')) return '配件自选';
+  if (clean.includes('史诗配件宝箱')) return '配件宝箱';
+  if (clean.includes('SP特工万能碎片')) return 'SP碎片';
+  if (clean.includes('史诗宠物')) return '史诗宠物';
+  return clean.length > 5 ? clean.slice(0, 5) : clean;
+}
+
+export function parseMarkdownInline(text: string): MarkdownInlineSpan[] {
+  const spans: MarkdownInlineSpan[] = [];
+  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRe.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      spans.push({ text: text.slice(lastIndex, match.index) });
+    }
+    const token = match[0];
+    if (token.startsWith('**') && token.endsWith('**')) {
+      spans.push({ text: token.slice(2, -2), bold: true });
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      spans.push({ text: token.slice(1, -1), code: true });
+    }
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    spans.push({ text: text.slice(lastIndex) });
+  }
+  return spans.length > 0 ? spans : [{ text }];
+}
+
+/**
+ * 解析独立日程说明：
+ * - 自动识别每日多档礼包（日期行 + ¥价格: 道具×数量）输出 packDays；
+ * - 其余内容按标准 Markdown（标题、加粗、行内代码、无序/有序列表、引用、分割线）输出 markdownBlocks。
+ */
+export function parseStandaloneDetailBlocks(
+  input: string | string[] | null | undefined,
+): ParsedStandaloneDetail {
+  const rawLines = Array.isArray(input)
+    ? input.flatMap((line) => String(line ?? '').split('\n'))
+    : typeof input === 'string'
+      ? input.split('\n')
+      : [];
+
+  const packDays: StandalonePackDay[] = [];
+  const markdownBlocks: MarkdownBlock[] = [];
+  let currentDay: StandalonePackDay | null = null;
+
+  for (const rawLine of rawLines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+
+    const dateHeadingMatch = line.match(/^(?:#{1,3}\s*)?(\d{4}-\d{2}-\d{2})$/);
+    if (dateHeadingMatch) {
+      const date = dateHeadingMatch[1];
+      currentDay = {
+        date,
+        shortDate: formatShortDotDate(date),
+        weekdayLabel: getWeekdayCn(date),
+        tiers: [],
+      };
+      packDays.push(currentDay);
+      continue;
+    }
+
+    const cleanedTierLine = line.replace(/^[-*]\s+/, '').replace(/\*\*/g, '');
+    const tierMatch = cleanedTierLine.match(
+      /^([¥￥]\d+(?:\.\d+)?)(?:\s*[（(]([^）)]+)[）)])?\s*[:：]\s*(.+)$/,
+    );
+    if (tierMatch) {
+      if (!currentDay) {
+        currentDay = { date: '', shortDate: '礼包档位', weekdayLabel: '', tiers: [] };
+        packDays.push(currentDay);
+      }
+      const price = tierMatch[1].replace('￥', '¥');
+      const usd = (tierMatch[2] || '').trim();
+      const items: StandalonePackItem[] = tierMatch[3]
+        .split(/[、,，]/)
+        .map((seg) => seg.trim())
+        .filter(Boolean)
+        .map((seg) => {
+          const itemMatch = seg.match(/^(.+?)\s*[×xX*]\s*(\d+)$/);
+          if (itemMatch) {
+            const name = itemMatch[1].trim();
+            const count = Number(itemMatch[2]) || 1;
+            return {
+              name,
+              shortName: shortenPackItemName(name),
+              count,
+              countText: `×${count}`,
+            };
+          }
+          return {
+            name: seg,
+            shortName: shortenPackItemName(seg),
+            count: 1,
+            countText: '×1',
+          };
+        });
+      currentDay.tiers.push({ price, usd, items });
+      continue;
+    }
+
+    currentDay = null;
+    if (/^[-*_]{3,}$/.test(line)) {
+      markdownBlocks.push({ kind: 'divider' });
+      continue;
+    }
+    const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      const level = Math.min(3, headingMatch[1].length) as 1 | 2 | 3;
+      markdownBlocks.push({ kind: 'heading', level, spans: parseMarkdownInline(headingMatch[2].trim()) });
+      continue;
+    }
+    const quoteMatch = line.match(/^>\s*(.+)$/);
+    if (quoteMatch) {
+      markdownBlocks.push({ kind: 'quote', spans: parseMarkdownInline(quoteMatch[1].trim()) });
+      continue;
+    }
+    const bulletMatch = line.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
+    if (bulletMatch) {
+      markdownBlocks.push({ kind: 'bullet', spans: parseMarkdownInline(bulletMatch[1].trim()) });
+      continue;
+    }
+    markdownBlocks.push({ kind: 'paragraph', spans: parseMarkdownInline(line) });
+  }
+
+  // 若出现孤立日期行但没有解析到任何档位，则回退为普通 Markdown 段落
+  const validPackDays = packDays.filter((d) => d.tiers.length > 0);
+  if (validPackDays.length === 0 && packDays.length > 0) {
+    for (const d of packDays) {
+      if (d.date) {
+        markdownBlocks.unshift({ kind: 'paragraph', spans: [{ text: d.date }] });
+      }
+    }
+  }
+
+  return {
+    packDays: validPackDays,
+    markdownBlocks,
+  };
+}
+
+export function summarizeStandalonePack(
+  input: string | string[] | null | undefined,
+): string | null {
+  const { packDays } = parseStandaloneDetailBlocks(input);
+  if (packDays.length === 0) return null;
+  const maxTiersPerDay = Math.max(...packDays.map((d) => d.tiers.length));
+  const prices = packDays[0]?.tiers.map((t) => t.price).filter(Boolean) || [];
+  const priceSpan =
+    prices.length >= 2
+      ? `（${prices[0]} ~ ${prices[prices.length - 1]}）`
+      : prices.length === 1
+        ? `（${prices[0]}）`
+        : '';
+  return packDays.length > 1
+    ? `每日 ${maxTiersPerDay} 档${priceSpan} · 共 ${packDays.length} 天`
+    : `共 ${maxTiersPerDay} 档${priceSpan}`;
+}
+
 export function shiftYearMonth(ym: string, delta: number): string {
   const [y, m] = ym.split('-').map(Number);
   const d = new Date(Date.UTC(y, m - 1 + delta, 1));
@@ -465,6 +734,7 @@ export function buildCalendarRecords(payload: Pick<EventCalendarPayload, 'events
         gameplayLabel: ev.gameplayLabel || '',
         highlightLabel: ev.highlights?.[0]?.shortName || ev.highlights?.[0]?.name || '',
         icon: ev.ticket?.icon || '',
+        hasDetailData: ev.hasDetailData !== false,
       });
     }
 
@@ -778,6 +1048,9 @@ export function parseEventCalendarPayload(
       desc: asString(rawSpecial.desc),
     };
 
+    const rawRate = Number(row.scorePerTicket);
+    const scorePerTicket = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : undefined;
+
     events.push({
       id: asString(row.id) || undefined,
       mainId,
@@ -809,6 +1082,8 @@ export function parseEventCalendarPayload(
       rules,
       subItems,
       media,
+      ...(scorePerTicket !== undefined ? { scorePerTicket } : {}),
+      hasDetailData: row.hasDetailData === undefined ? true : Boolean(row.hasDetailData),
       isPublished: row.isPublished === undefined ? true : Boolean(row.isPublished),
     });
   }
@@ -824,6 +1099,14 @@ export function parseEventCalendarPayload(
       const startDate = asString(item.startDate).trim();
       if (!id || !title || !ISO_DATE_RE.test(startDate)) continue;
       const endDate = asString(item.endDate).trim() || null;
+      const rawItemIcons = isRecord(item.itemIcons) ? item.itemIcons : null;
+      const itemIcons: Record<string, string> | undefined = rawItemIcons
+        ? Object.entries(rawItemIcons).reduce<Record<string, string>>((acc, [k, v]) => {
+            const resolved = resolveUrl(v);
+            if (k && resolved) acc[k] = resolved;
+            return acc;
+          }, {})
+        : undefined;
       standaloneItems.push({
         id,
         title,
@@ -842,6 +1125,7 @@ export function parseEventCalendarPayload(
         detailBullets: Array.isArray(item.detailBullets)
           ? item.detailBullets.map((b) => asString(b)).filter(Boolean)
           : [],
+        ...(itemIcons && Object.keys(itemIcons).length > 0 ? { itemIcons } : {}),
         isPublished: item.isPublished === undefined ? true : Boolean(item.isPublished),
       });
     }
@@ -855,3 +1139,258 @@ export function parseEventCalendarPayload(
     standaloneItems,
   };
 }
+
+export interface MinigameProgressPreset {
+  code: string;
+  zhName: string;
+  aliases: string[];
+  /** Equivalent milestone progress gained per 1 ticket (null when non-linear / fish / bingo). */
+  scorePerTicket: number | null;
+  note: string;
+}
+
+export const MINIGAME_PROGRESS_PRESETS: MinigameProgressPreset[] = [
+  {
+    code: 'CastleAdventure',
+    zhName: '五卡组合探险（冰雪世界）',
+    aliases: ['冰雪世界', '五卡组合', '城堡探险', 'CastleAdventure'],
+    scorePerTicket: 1,
+    note: '1票=1进度（固定）',
+  },
+  {
+    code: 'Dive',
+    zhName: '海底探险（深海寻宝）',
+    aliases: ['海底探险', '深海', 'Dive'],
+    scorePerTicket: 3,
+    note: '历史均值约 1票≈3.0进度',
+  },
+  {
+    code: 'FloralTreasureHunt',
+    zhName: '花海/沙滩寻宝',
+    aliases: ['沙滩寻宝', '花海寻宝', '寻宝', 'FloralTreasureHunt'],
+    scorePerTicket: 1.4,
+    note: '8.8万票实测均值 1票≈1.40进度',
+  },
+  {
+    code: 'Puzzle',
+    zhName: '时光拼图',
+    aliases: ['拼图', 'Puzzle'],
+    scorePerTicket: 1.28,
+    note: '8.5万票实测均值 1票≈1.28进度',
+  },
+  {
+    code: 'CastleCards',
+    zhName: '古堡翻牌',
+    aliases: ['古堡卡牌', '古堡翻牌', '翻牌', 'CastleCards'],
+    scorePerTicket: 1,
+    note: '1票=1进度（固定）',
+  },
+  {
+    code: 'MatchRemove',
+    zhName: '相邻格子消除（金秋格子铺）',
+    aliases: ['格子铺', '格子消除', '消消乐', 'MatchRemove'],
+    scorePerTicket: 1,
+    note: '1票=1进度（固定）',
+  },
+  {
+    code: 'Plinko',
+    zhName: '物理弹球台（甜品弹球）',
+    aliases: ['弹球', 'Plinko'],
+    scorePerTicket: 1,
+    note: '1票=1进度（固定）',
+  },
+  {
+    code: 'PathTreasure',
+    zhName: '15步路径寻宝（魔法阶梯）',
+    aliases: ['魔法阶梯', '路径寻宝', 'PathTreasure'],
+    scorePerTicket: 65.27,
+    note: '1.98万骰实测均值 1骰≈65.27进度',
+  },
+  {
+    code: 'Bloxx',
+    zhName: '云端高塔（叠叠乐）',
+    aliases: ['云端高塔', '叠叠乐', 'Bloxx'],
+    scorePerTicket: 5.5,
+    note: '历史均值约 1票≈5.5进度',
+  },
+  {
+    code: 'FashionShow',
+    zhName: '时装秀（角色换装）',
+    aliases: ['时装秀', '换装', 'FashionShow'],
+    scorePerTicket: 1,
+    note: '1票=1进度（固定）',
+  },
+  {
+    code: 'Monopoly',
+    zhName: '大富翁飞行棋（风筝幸运棋）',
+    aliases: ['大富翁', '飞行棋', '幸运棋', 'Monopoly'],
+    scorePerTicket: 1,
+    note: '1骰=1圈/1进度（按圈数）',
+  },
+  {
+    code: 'Appraise',
+    zhName: '五列连线工坊（鲜花/鉴宝）',
+    aliases: ['手工坊', '五列连线', '鉴宝', 'Appraise'],
+    scorePerTicket: 1,
+    note: '1票=1进度（固定）',
+  },
+  {
+    code: 'TurntableBattle',
+    zhName: '转盘对战',
+    aliases: ['转盘对战', 'TurntableBattle'],
+    scorePerTicket: 1.45,
+    note: '历史均值约 1票≈1.45进度',
+  },
+  {
+    code: 'RandomDefeat',
+    zhName: '随机讨伐',
+    aliases: ['随机讨伐', 'RandomDefeat'],
+    scorePerTicket: 1.48,
+    note: '历史均值约 1票≈1.48进度',
+  },
+  {
+    code: 'ColofulGem',
+    zhName: '炫彩宝石',
+    aliases: ['炫彩宝石', 'ColofulGem'],
+    scorePerTicket: 1,
+    note: '1票=1进度（固定）',
+  },
+  {
+    code: 'RainbowDice',
+    zhName: '彩虹骰子',
+    aliases: ['彩虹骰子', 'RainbowDice'],
+    scorePerTicket: 1,
+    note: '1骰=1进度（固定）',
+  },
+  {
+    code: 'SelectTurntable',
+    zhName: '自选转盘（末日之战）',
+    aliases: ['自选转盘', '末日之战', 'SelectTurntable'],
+    scorePerTicket: 1,
+    note: '1票=1进度（固定）',
+  },
+  {
+    code: 'TreasureHunting',
+    zhName: '同心圈层转盘（纽扣派对）',
+    aliases: ['纽扣派对', '同心圈层', 'TreasureHunting'],
+    scorePerTicket: 0.0741,
+    note: '约13.5张券=1进度（前10进度约6.5张/进度）',
+  },
+  {
+    code: 'Fish',
+    zhName: '垂钓狂欢（钓鱼）',
+    aliases: ['垂钓', '钓鱼', 'Fish'],
+    scorePerTicket: null,
+    note: '按鱼重计分，无固定单票线性系数',
+  },
+  {
+    code: 'Bingo',
+    zhName: '宾果连线（剧院盛典）',
+    aliases: ['宾果', '剧院盛典', 'Bingo'],
+    scorePerTicket: null,
+    note: '按连线随机计分，无固定线性系数',
+  },
+];
+
+export interface ResolvedTicketRate {
+  rate: number | null;
+  isEstimated: boolean;
+  note: string;
+}
+
+export function resolveScorePerTicket(
+  event: Pick<EventScheduleItem, 'scorePerTicket' | 'gameplayLabel' | 'title'>,
+): ResolvedTicketRate {
+  if (typeof event.scorePerTicket === 'number' && Number.isFinite(event.scorePerTicket) && event.scorePerTicket > 0) {
+    return {
+      rate: event.scorePerTicket,
+      isEstimated: event.scorePerTicket !== 1,
+      note:
+        event.scorePerTicket === 1
+          ? ''
+          : `按历史均值 1票≈${event.scorePerTicket}进度估算`,
+    };
+  }
+  const haystack = `${event.gameplayLabel || ''} ${event.title || ''}`.toLowerCase();
+  for (const preset of MINIGAME_PROGRESS_PRESETS) {
+    if (preset.aliases.some((alias) => haystack.includes(alias.toLowerCase()))) {
+      return {
+        rate: preset.scorePerTicket,
+        isEstimated: preset.scorePerTicket !== null && preset.scorePerTicket !== 1,
+        note:
+          preset.scorePerTicket !== null && preset.scorePerTicket !== 1
+            ? preset.note
+            : '',
+      };
+    }
+  }
+  return { rate: null, isEstimated: false, note: '' };
+}
+
+export interface MilestoneCostEstimate {
+  freeScore: number;
+  isFreeReachable: boolean;
+  needTickets: number;
+  needGems: number | null;
+}
+
+export function estimateMilestoneCost(
+  targetScore: number,
+  freeTickets: number,
+  scorePerTicket: number | null,
+  ticketPrice: number,
+): MilestoneCostEstimate | null {
+  if (scorePerTicket === null || !Number.isFinite(scorePerTicket) || scorePerTicket <= 0) {
+    return null;
+  }
+  const freeScore = Math.floor(freeTickets * scorePerTicket);
+  if (targetScore <= freeScore) {
+    return {
+      freeScore,
+      isFreeReachable: true,
+      needTickets: 0,
+      needGems: 0,
+    };
+  }
+  const needTickets = Math.max(1, Math.ceil((targetScore - freeScore) / scorePerTicket));
+  const needGems = ticketPrice > 0 ? needTickets * ticketPrice : null;
+  return {
+    freeScore,
+    isFreeReachable: false,
+    needTickets,
+    needGems,
+  };
+}
+
+export const OVERFLOW_EXCHANGE_KEYWORDS = [
+  '能量精华',
+  '特工精华',
+  '宠物饼干',
+  '特别行动券',
+] as const;
+
+export function isOverflowExchangeItem(name: string): boolean {
+  const clean = String(name || '').trim();
+  if (!clean) return false;
+  return OVERFLOW_EXCHANGE_KEYWORDS.some((kw) => clean.includes(kw));
+}
+
+export function sortExchangesByValue(exchanges: EventExchangeItem[]): EventExchangeItem[] {
+  const rankBucket = (item: EventExchangeItem): number => {
+    const hasPrice = typeof item.diamondPerToken === 'number' && Number.isFinite(item.diamondPerToken) && item.diamondPerToken > 0;
+    if (!hasPrice) return 2;
+    return isOverflowExchangeItem(item.name) ? 1 : 0;
+  };
+  return [...exchanges].sort((a, b) => {
+    const ba = rankBucket(a);
+    const bb = rankBucket(b);
+    if (ba !== bb) return ba - bb;
+    if (ba < 2) {
+      const diff = (b.diamondPerToken ?? 0) - (a.diamondPerToken ?? 0);
+      if (Math.abs(diff) > 1e-9) return diff;
+    }
+    return a.idx - b.idx;
+  });
+}
+
+export * from './view-model';

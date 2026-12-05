@@ -90,6 +90,7 @@ export const WIKI_CATEGORY_ICON_PATHS = {
   MECHANIC: '/wiki-assets/道具/神器核心.png',
   BUFF: '/sio-icons/pets/skills/encouragement.webp',
   DAMAGE_STAT: '/sio-icons/damage_dealt.webp',
+  GAMEPLAY: '/wiki-assets/道具/特别行动券.png',
 } as const satisfies Record<string, string>;
 
 /**

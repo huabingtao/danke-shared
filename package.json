@@ -9,6 +9,7 @@
     "./assets": "./src/assets.ts",
     "./quality": "./src/quality.ts",
     "./types": "./src/types.ts",
+    "./platform": "./src/platform/index.ts",
     "./react": "./src/react/index.ts",
     "./gem": "./src/domains/gem/index.ts",
     "./acquisition": "./src/domains/acquisition/index.ts",
@@ -23,7 +24,9 @@
     "./ranch": "./src/domains/ranch/index.ts",
     "./upgrades": "./src/domains/upgrades/index.ts",
     "./event-calendar": "./src/domains/event-calendar/index.ts",
+    "./event-calendar/hooks": "./src/domains/event-calendar/hooks/index.ts",
     "./damage-calc": "./src/domains/damage-calc/index.ts",
+    "./damage-calc/hooks": "./src/domains/damage-calc/hooks/index.ts",
     "./tokens/danke-theme.css": "./src/tokens/danke-theme.css",
     "./tokens/danke-quality.css": "./src/tokens/danke-quality.css"
   },

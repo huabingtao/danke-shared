@@ -27,9 +27,9 @@ export const SIO_MODAL_GEAR_ORDER: WhitelistedGearId[] = [
 
 export const SIO_SLOT_DISPLAY_ORDER = SIO_SLOT_ORDER;
 
-export function createDefaultItemOptimizeMap(): ItemOptimizeMap {
+export function createDefaultItemOptimizeMap(gearIds: readonly WhitelistedGearId[] = SIO_MODAL_GEAR_ORDER): ItemOptimizeMap {
   const map: ItemOptimizeMap = {};
-  for (const gid of SIO_MODAL_GEAR_ORDER) {
+  for (const gid of gearIds) {
     const gear = WHITELISTED_GEARS[gid];
     map[gid] = {
       state: 'enabled',
