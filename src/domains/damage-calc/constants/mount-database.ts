@@ -391,8 +391,8 @@ export const MOUNT_DATABASE: Record<MountId, MountDefinition> = {
     syncRates: [0.6, 0.65, 0.75, 0.92, 1.12, 1.32, 1.52, 1.75, 2.0],
     iconPath: '/game-assets/vehicles/models/doomsteed.png',
     skillIconPath: '/game-assets/vehicles/skills/flame-charge-skill.png',
-    // 奇数星 1★(破风+20%)/3★(撞击间隔0.5s→0.4s)/5★(禁足)/7★(破风上限+8层)
-    estimatedSkillDamageByStar: [0.06, 0.08, 0.08, 0.1, 0.1, 0.1, 0.1, 0.14, 0.14],
+    // 奇数星 1★(破风+20%)/3★(撞击间隔0.5s→0.4s)/5★(禁足)/7★(破风上限+8层)，1:1 对齐 sio damage[stars] * BASE_DAMAGE(100)
+    estimatedSkillDamageByStar: [32500, 34600, 36000, 36000, 38000, 38000, 38000, 44200, 44200],
     sioAssumptions:
       '4线充能按满5层(+150%技伤)估算；SIO快照模式8线固定+25%首领增伤，实盘模式按floor(总中毒/160)*5(上限25)计算；主动技能直伤按奇数星成长估算。',
   },
@@ -408,8 +408,8 @@ export const MOUNT_DATABASE: Record<MountId, MountDefinition> = {
     syncRates: [0.6, 0.65, 0.75, 0.92, 1.12, 1.32, 1.52, 1.75, 2.0],
     iconPath: '/game-assets/vehicles/models/netherflame-stalker.png',
     skillIconPath: '/game-assets/vehicles/skills/phantom-domain-skill.png',
-    // 1★(领域+80%)/3★(幽焰层数+2)/5★(爆炸+30%)/7★(冰缓+领域+35%+爆炸+20%)
-    estimatedSkillDamageByStar: [0.08, 0.12, 0.12, 0.15, 0.15, 0.18, 0.18, 0.24, 0.24],
+    // 1★(领域+80%)/3★(幽焰层数+2)/5★(爆炸+30%)/7★(冰缓+领域+35%+爆炸+20%)，1:1 对齐 sio damage[stars] * BASE_DAMAGE(100)
+    estimatedSkillDamageByStar: [32800, 38000, 38800, 46000, 46200, 56200, 56200, 65000, 65000],
     sioAssumptions:
       '2线灵魂收割按满100层(+100%技伤)、5线满层额外+100%技伤估算；8线幽焰爆炸护盾增伤+120%按0.5覆盖率估算；7★附带冰缓覆盖。',
   },
@@ -425,8 +425,8 @@ export const MOUNT_DATABASE: Record<MountId, MountDefinition> = {
     syncRates: [0.6, 0.65, 0.75, 0.92, 1.12, 1.32, 1.52, 1.75, 2.0],
     iconPath: '/game-assets/vehicles/models/ruinous-warskitter.png',
     skillIconPath: '/game-assets/vehicles/skills/annihilation-mode-skill.png',
-    // 1★(追加追踪导弹)/3★(子弹+25%)/5★(导弹+100%)/7★(结束爆发)
-    estimatedSkillDamageByStar: [0.1, 0.15, 0.15, 0.18, 0.18, 0.24, 0.24, 0.3, 0.3],
+    // 1★(追加追踪导弹)/3★(子弹+25%)/5★(导弹+100%)/7★(结束爆发)，1:1 对齐 sio damage[stars] * BASE_DAMAGE(100)
+    estimatedSkillDamageByStar: [40500, 50000, 51400, 52900, 60700, 70000, 70000, 81500, 81500],
     sioAssumptions:
       '0★毁灭子弹附加30%易伤(基础覆盖率0.5，激活2线持续+5s后按0.85估算)；4线每层易伤+20%(5层)、8线再+20%/层；5线护盾增伤按满6层(+60%)估算。',
   },
@@ -442,7 +442,7 @@ export const MOUNT_DATABASE: Record<MountId, MountDefinition> = {
     syncRates: [0.45, 0.48, 0.52, 0.57, 0.62, 0.69, 0.75, 0.82, 1.0],
     iconPath: '/game-assets/vehicles/models/tech-hoverboard.png',
     skillIconPath: '/game-assets/vehicles/skills/thorn-shield-skill.png',
-    estimatedSkillDamageByStar: [0.02, 0.03, 0.03, 0.04, 0.04, 0.05, 0.05, 0.06, 0.06],
+    estimatedSkillDamageByStar: [19360, 19408.4, 19949.6, 20442.4, 20442.4, 38700, 38700, 50000, 50000],
     sioAssumptions:
       '4线护盾共鸣按满4层(+40%护盾增伤)、8线上限+6层(共+100%护盾增伤)估算；5线冲击波按满10层(+60%冰缓增伤)估算。',
   },
@@ -458,7 +458,7 @@ export const MOUNT_DATABASE: Record<MountId, MountDefinition> = {
     syncRates: [0.3, 0.32, 0.35, 0.4, 0.45, 0.52, 0.6, 0.7, 0.8],
     iconPath: '/game-assets/vehicles/models/electric-scooter.png',
     skillIconPath: '/game-assets/vehicles/skills/high-voltage-blade-skill.png',
-    estimatedSkillDamageByStar: [0.01, 0.015, 0.015, 0.02, 0.02, 0.025, 0.025, 0.03, 0.03],
+    estimatedSkillDamageByStar: [11781, 12320, 12320, 13860, 13860, 15400, 15400, 17710, 17710],
     sioAssumptions:
       '4线电轮刃暴伤按满35层(+35%暴伤)估算；5线裂伤精通按满5层(+10%裂伤)、8线每层+4%(再+20%裂伤)估算。',
   },

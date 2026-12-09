@@ -2,7 +2,7 @@ import {
   COLLECTIBLE_DATABASE,
   type CollectibleId,
 } from '../constants/collectible-database';
-import type { WhitelistedGearId } from '../constants/gear-whitelist';
+import { WHITELISTED_GEARS, type WhitelistedGearId } from '../constants/gear-whitelist';
 import type { SurvivorHeroId } from '../constants/hero-database';
 import type { ActiveSkillId, PassiveSkillId, TechModeId } from '../constants/tech-database';
 
@@ -12,6 +12,16 @@ import type { ActiveSkillId, PassiveSkillId, TechModeId } from '../constants/tec
  * - Web: `resolveAssetUrl(path)`
  * - Miniapp: `resolveDankeIconUrl(path, { assetsBaseUrl })`
  */
+/**
+ * 属性来源明细专用 UI 徽章令牌（在展示组件中直接渲染与科技配件区一致的红六边形 / 红三角）。
+ */
+export const STAT_SOURCE_BADGE_ICONS = {
+  /** 传奇科技配件红色六边形（用于谐振词条行） */
+  legendPartHex: 'badge:legend-hex',
+  /** 科技过载红色三角形 ▲（用于所有过载词条行） */
+  overloadTriangle: 'badge:overload-tri',
+} as const;
+
 export const DAMAGE_CALC_ICONS = {
   // 装备基础图标（SS + S 白名单）
   gearTwinLance: '/game-assets/equipments/ss/ss-weapon-twin-lance.png',
@@ -30,6 +40,8 @@ export const DAMAGE_CALC_ICONS = {
   gearVoidwakerEmblem: '/game-assets/equipments/s-grade/voidwaker-emblem.png',
   gearVoidwakerHandguards: '/game-assets/equipments/s-grade/voidwaker-handguards.png',
   gearTwistingBelt: '/game-assets/equipments/s-grade/chaos-twisting-belt.png',
+  gearEternalSuit: '/game-assets/equipments/s-grade/eternal-suit.png',
+  gearVoidwakerTreads: '/game-assets/equipments/s-grade/voidwaker-treads.png',
 
   // 神铸/融合/神炼星级徽章与通用图标
   afBase: '/game-assets/ui-common/af-base.png',
@@ -52,10 +64,18 @@ export const DAMAGE_CALC_ICONS = {
 
   // 场景与回响 Boss
   monsterBoss: '/game-assets/ui-common/stat-monster-boss.png',
+  echoMainIcon: '/game-assets/modes/echo/echo-main-icon.png',
   bossBoar: '/game-assets/modes/echo/boss-boar.png',
   bossShark: '/game-assets/modes/echo/boss-shark.png',
   bossMechascout: '/game-assets/modes/echo/boss-mechascout.png',
   bossSoldier: '/game-assets/modes/echo/boss-soldier.png',
+  affixGoodPerk: '/game-assets/modes/echo/affix-good-perk.png',
+  affixMixPerk: '/game-assets/modes/echo/affix-mix-perk.png',
+  affixIcon01: '/game-assets/modes/echo/affix-icon-01.png',
+  affixIcon02: '/game-assets/modes/echo/affix-icon-02.png',
+  affixIcon03: '/game-assets/modes/echo/affix-icon-03.png',
+  affixIcon04: '/game-assets/modes/echo/affix-icon-04.png',
+  affixIcon05: '/game-assets/modes/echo/affix-icon-05.png',
 
   // 结果面板词条与属性图标
   statAtk: '/game-assets/pets/skills/xeno-passive-final-atk.png',
@@ -69,10 +89,47 @@ export const DAMAGE_CALC_ICONS = {
   statWeakened: '/game-assets/pets/skills/xeno-passive-weak-dmg.png',
   statChilled: '/game-assets/pets/skills/xeno-passive-chill.png',
   statLaceration: '/game-assets/skills/debuffs/laceration.png',
+  statDivineFire: '/game-assets/skills/debuffs/divine-fire.png',
+  statCooldownReduction: '/game-assets/ui-common/stat-cooldown-reduction.png',
+  statXenoResonance: '/game-assets/pets/skills/xeno-resonance.png',
+  skillBeamGun: '/game-assets/skills/active/beam-gun.png',
   statDamageDealt: '/game-assets/ui-common/stat-damage-dealt.png',
   statDamageBoss: '/game-assets/ui-common/stat-damage-boss.png',
+  guildMain: '/game-assets/modes/guild/guild-main-icon.png',
+  guildEmblem: '/game-assets/modes/guild/guild-emblem.png',
+  guildCoin: '/game-assets/modes/guild/guild-coin-icon.png',
+  turfAtkEquip: '/game-assets/modes/guild/turf-atk-equip.png',
+  turfAtkHero: '/game-assets/modes/guild/turf-atk-hero.png',
+  turfLme1Damage: '/game-assets/modes/guild/turf-lme1-damage.png',
+  turfLme2Damage: '/game-assets/modes/guild/turf-lme2-damage.png',
+  equipTab: '/game-assets/ui-common/equip-tab-icon.png',
   statShieldUp: '/game-assets/ui-common/stat-shield-up.png',
   statShieldPercent: '/game-assets/ui-common/stat-shield-percent.png',
+
+  // 全 6 位 S 特工主/被动技能真实图标（SSOT）
+  skillMasterYangPassive: '/game-assets/agents/skills/master-yang-passive.png',
+  skillMasterYangBalance: '/game-assets/agents/skills/yin-yang-balance.png',
+  skillMetaliaPassive: '/game-assets/agents/skills/metalia-passive.png',
+  skillMetaliaHarmony: '/game-assets/agents/skills/metalia-harmony.png',
+  skillMetaliaWrath: '/game-assets/agents/skills/metalia-wrath.png',
+  skillMetaliaTritone: '/game-assets/agents/skills/tritone-performance.png',
+  skillJoeyPassive: '/game-assets/agents/skills/joey-passive.png',
+  skillJoeyWeakspot: '/game-assets/agents/skills/joey-weakspot.png',
+  skillJoeyDuel: '/game-assets/agents/skills/joey-duel.png',
+  skillJoeyDuelDance: '/game-assets/agents/skills/joey-duel-dance.png',
+  skillJoeyRiftstar: '/game-assets/agents/skills/riftstar-rip.png',
+  skillTaloxaPassive: '/game-assets/agents/skills/taloxa-passive.png',
+  skillTaloxaSync: '/game-assets/agents/skills/chain-sync.png',
+  skillTaloxaOverload: '/game-assets/agents/skills/taloxa-overload.png',
+  skillVenatoPassive: '/game-assets/agents/skills/venato-passive.png',
+  skillVenatoBloodthirst: '/game-assets/agents/skills/bloodthirst-pact.png',
+  skillVenatoAdrenaline: '/game-assets/agents/skills/venato-adrenaline.png',
+  skillVenatoAdrenalineEvolved: '/game-assets/agents/skills/venato-adrenaline-e.png',
+  skillElainePassive: '/game-assets/agents/skills/elaine-passive.png',
+  skillElaineResonance: '/game-assets/agents/skills/bestial-resonance.png',
+  skillElaineWildSense: '/game-assets/agents/skills/elaine-wild-sense.png',
+  skillElaineWolfclaw: '/game-assets/agents/skills/elaine-wolfclaw.png',
+  skillElaineWolfclaw2: '/game-assets/agents/skills/elaine-wolfclaw-2.png',
 
   // 异星神炼状态与技能触发条件图标
   statusChilled: '/game-assets/skills/debuffs/status-chilled.png',
@@ -174,7 +231,7 @@ export const DAMAGE_CALC_ICONS = {
   xenoSkillWeakened: '/game-assets/pets/skills/xeno-passive-weak-dmg.png',
   xenoSkillChilled: '/game-assets/pets/skills/xeno-passive-chill.png',
   xenoSkillAtkPercent: '/game-assets/pets/skills/xeno-passive-atk-pct.png',
-  xenoSkillSyncRate: '/game-assets/pets/skills/xeno-passive-skill-power.png',
+  xenoSkillSyncRate: '/game-assets/pets/skills/xeno-sync-rate.png',
 
   // 特工头像图标
   heroVenato: '/game-assets/agents/avatars/venato.png',
@@ -234,12 +291,43 @@ export type DamageCalcTierKey = 'e' | 'v' | 'c' | 'x' | 'baseAf';
  * 装备星级轨道图标映射（供小程序端星级条消费，保持单源 .png）
  */
 export const DAMAGE_CALC_TIER_ICONS: Record<DamageCalcTierKey, string> = {
-  e: DAMAGE_CALC_ICONS.tierEternalLightchaser,
-  v: DAMAGE_CALC_ICONS.tierVoidPower,
+  e: DAMAGE_CALC_ICONS.afEternal,
+  v: DAMAGE_CALC_ICONS.afVoid,
   c: DAMAGE_CALC_ICONS.cfp,
   x: DAMAGE_CALC_ICONS.afTransmute,
   baseAf: DAMAGE_CALC_ICONS.afBase,
 };
+
+const TWIN_LANCE_TIER_NAMES = [
+  '双绝枪',
+  '混沌之风',
+  '神罚之斧',
+  '切月镰刀',
+  '能量双刀',
+  '终极圣剑',
+  '终极圣剑',
+] as const;
+
+/**
+ * 解析 SS 武器按全局混沌总星数每 9 星进化对应的形态名称
+ */
+export function resolveTwinLanceMorphName(totalChaosStars = 0): string {
+  const tier = Math.min(6, Math.max(0, Math.floor(totalChaosStars / 9)));
+  return TWIN_LANCE_TIER_NAMES[tier];
+}
+
+/**
+ * 解析装备对应的中文展示名称（SS 武器按混沌总星数同步变形名称）
+ */
+export function resolveDamageCalcGearDisplayName(
+  gearId: WhitelistedGearId,
+  totalChaosStars = 0,
+): string {
+  if (gearId === 'Twin Lance') {
+    return resolveTwinLanceMorphName(totalChaosStars);
+  }
+  return WHITELISTED_GEARS[gearId]?.shortNameZh ?? gearId;
+}
 
 /**
  * 解析装备对应的 danke-assets 规范路径（含双绝枪按混沌总星数每 9 星进化的 7 阶形态）
@@ -349,3 +437,170 @@ export function getSurvivorAvatarPath(heroId: SurvivorHeroId): string {
 export function getCollectibleIconPath(id: CollectibleId): string {
   return COLLECTIBLE_DATABASE[id]?.icon ?? DAMAGE_CALC_ICONS.collectibleLegendChest;
 }
+
+export type SHeroId = 'Master Yang' | 'Metalia' | 'Joey' | 'Taloxa' | 'Venato' | 'Elaine';
+
+export interface SHeroSkillCatalogEntry {
+  heroId: SHeroId;
+  heroNameZh: string;
+  category: '觉醒主动' | '觉醒被动' | '局内主动' | '局内被动' | '星级直伤';
+  nameZh: string;
+  icon: string;
+  evolvedIcon?: string;
+  statKeys: readonly string[];
+}
+
+/**
+ * 全 6 位 S 特工主动与被动技能图标及官方中文名称真源汇总表（SSOT）
+ */
+export const S_HERO_SKILL_CATALOG: readonly SHeroSkillCatalogEntry[] = [
+  {
+    heroId: 'Master Yang',
+    heroNameZh: '杨大师',
+    category: '觉醒主动',
+    nameZh: '阴阳平衡',
+    icon: DAMAGE_CALC_ICONS.skillMasterYangBalance,
+    statKeys: ['harmonyYang'],
+  },
+  {
+    heroId: 'Master Yang',
+    heroNameZh: '杨大师',
+    category: '觉醒被动',
+    nameZh: '武魂',
+    icon: DAMAGE_CALC_ICONS.skillMasterYangPassive,
+    statKeys: ['critRate', 'critDamage', 'skillDamage'],
+  },
+  {
+    heroId: 'Metalia',
+    heroNameZh: '凛音',
+    category: '觉醒主动',
+    nameZh: '三音演奏',
+    icon: DAMAGE_CALC_ICONS.skillMetaliaTritone,
+    statKeys: ['harmonyMetalia'],
+  },
+  {
+    heroId: 'Metalia',
+    heroNameZh: '凛音',
+    category: '觉醒被动',
+    nameZh: '异常增效',
+    icon: DAMAGE_CALC_ICONS.skillMetaliaPassive,
+    statKeys: ['shieldDamage', 'poisoned', 'chilled'],
+  },
+  {
+    heroId: 'Metalia',
+    heroNameZh: '凛音',
+    category: '局内被动',
+    nameZh: '和声之力 / 乐章之怒',
+    icon: DAMAGE_CALC_ICONS.skillMetaliaHarmony,
+    evolvedIcon: DAMAGE_CALC_ICONS.skillMetaliaWrath,
+    statKeys: ['poisoned', 'chilled'],
+  },
+  {
+    heroId: 'Joey',
+    heroNameZh: '乔伊',
+    category: '觉醒主动',
+    nameZh: '碎星百裂拳',
+    icon: DAMAGE_CALC_ICONS.skillJoeyRiftstar,
+    statKeys: ['flashriftRipEfficiency', 'flashriftRip', 'flashriftRipFinal', 'harmonyJoey'],
+  },
+  {
+    heroId: 'Joey',
+    heroNameZh: '乔伊',
+    category: '觉醒被动',
+    nameZh: '格斗宗师',
+    icon: DAMAGE_CALC_ICONS.skillJoeyPassive,
+    statKeys: ['vulnerable'],
+  },
+  {
+    heroId: 'Joey',
+    heroNameZh: '乔伊',
+    category: '局内被动',
+    nameZh: '决斗 / 决斗之舞 / 弱点识破',
+    icon: DAMAGE_CALC_ICONS.skillJoeyWeakspot,
+    evolvedIcon: DAMAGE_CALC_ICONS.skillJoeyDuelDance,
+    statKeys: ['joeyWeakSpot'],
+  },
+  {
+    heroId: 'Taloxa',
+    heroNameZh: '塔洛西娅',
+    category: '觉醒主动',
+    nameZh: '同步链接 / 超载',
+    icon: DAMAGE_CALC_ICONS.skillTaloxaSync,
+    evolvedIcon: DAMAGE_CALC_ICONS.skillTaloxaOverload,
+    statKeys: ['taloxaMaxSync', 'taloxaSyncLoss', 'taloxaOverloadEff', 'taloxaOverload'],
+  },
+  {
+    heroId: 'Taloxa',
+    heroNameZh: '塔洛西娅',
+    category: '局内主动',
+    nameZh: '光束炮',
+    icon: DAMAGE_CALC_ICONS.skillBeamGun,
+    statKeys: ['taloxaBeam'],
+  },
+  {
+    heroId: 'Taloxa',
+    heroNameZh: '塔洛西娅',
+    category: '觉醒被动',
+    nameZh: '火控专精',
+    icon: DAMAGE_CALC_ICONS.skillTaloxaPassive,
+    statKeys: ['laceration'],
+  },
+  {
+    heroId: 'Venato',
+    heroNameZh: '维托尔',
+    category: '觉醒主动',
+    nameZh: '嗜血契约 / 深红蝙蝠',
+    icon: DAMAGE_CALC_ICONS.skillVenatoBloodthirst,
+    statKeys: ['crimsonBat'],
+  },
+  {
+    heroId: 'Venato',
+    heroNameZh: '维托尔',
+    category: '觉醒被动',
+    nameZh: '背水一战',
+    icon: DAMAGE_CALC_ICONS.skillVenatoPassive,
+    statKeys: ['critDamage'],
+  },
+  {
+    heroId: 'Venato',
+    heroNameZh: '维托尔',
+    category: '局内被动',
+    nameZh: '肾上腺素 / 高效肾上腺素',
+    icon: DAMAGE_CALC_ICONS.skillVenatoAdrenalineEvolved,
+    evolvedIcon: DAMAGE_CALC_ICONS.skillVenatoAdrenaline,
+    statKeys: ['adrenaline'],
+  },
+  {
+    heroId: 'Elaine',
+    heroNameZh: '伊狑',
+    category: '觉醒主动',
+    nameZh: '兽灵共鸣 / 兽性形态',
+    icon: DAMAGE_CALC_ICONS.skillElaineResonance,
+    statKeys: ['bestialForm'],
+  },
+  {
+    heroId: 'Elaine',
+    heroNameZh: '伊狑',
+    category: '星级直伤',
+    nameZh: '狼爪（3★狩猎本能 / 6★追猎）',
+    icon: DAMAGE_CALC_ICONS.skillElaineWolfclaw,
+    evolvedIcon: DAMAGE_CALC_ICONS.skillElaineWolfclaw2,
+    statKeys: ['wolfclaw'],
+  },
+  {
+    heroId: 'Elaine',
+    heroNameZh: '伊狑',
+    category: '觉醒被动',
+    nameZh: '宠物亲和',
+    icon: DAMAGE_CALC_ICONS.skillElainePassive,
+    statKeys: ['elainePetDamage'],
+  },
+  {
+    heroId: 'Elaine',
+    heroNameZh: '伊狑',
+    category: '局内被动',
+    nameZh: '野性感知',
+    icon: DAMAGE_CALC_ICONS.skillElaineWildSense,
+    statKeys: ['xenoResMultiplier'],
+  },
+] as const;

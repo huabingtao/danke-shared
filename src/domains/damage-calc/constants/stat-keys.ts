@@ -38,6 +38,7 @@ export const STAT_KEYS = [
   'eternalMultiplier',
   'glacialBloodline',
   'lme1Damage',
+  'lme2Damage',
   'matrixDamage',
   'cooldownReduction',
   'ssWeaponE1',

@@ -18,6 +18,7 @@ import {
   SKILL_TO_POOL_INDEX,
 } from '../constants/sio-database';
 import type { StatKey } from '../constants/stat-keys';
+import type { StatTracer } from './stat-tracer';
 import {
   DEFAULT_MODES,
   MODE_TO_TECH,
@@ -33,6 +34,7 @@ import {
   SKILL_SENSITIVE_STATS,
   TECH_PART_META,
   getTechModeDatabaseEntry,
+  getTechModeRawEntry,
   lookupCumulativeStats,
   type ActiveSkillId,
   type PassiveSkillId,
@@ -156,6 +158,50 @@ const SYNTHETIC_LINKED_BASE_RULES: readonly {
   },
 ];
 
+function traceTechStatMap(
+  tracer: StatTracer,
+  source: Partial<Record<StatKey, number>> | undefined,
+  leaf?: string,
+): void {
+  if (!source) return;
+  for (const [k, v] of Object.entries(source)) {
+    if (k === 'resonanceMultiplier') continue;
+    if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+      tracer.add(k, v, leaf);
+    }
+  }
+}
+
+function traceTechThresholds(
+  tracer: StatTracer,
+  table: Partial<Record<number, StatMap>> | undefined,
+  maxLv: number,
+  partitionMode?: 'always' | 'withSkill',
+  skillActive?: boolean,
+): void {
+  if (!table || maxLv <= 0) return;
+  const levels = Object.keys(table)
+    .map(Number)
+    .filter((lv) => Number.isFinite(lv) && lv <= maxLv)
+    .sort((a, b) => a - b);
+  for (let i = 0; i < levels.length; i++) {
+    const lv = levels[i];
+    const row = table[lv];
+    if (!row) continue;
+    if (partitionMode) {
+      const always: StatMap = {};
+      const cond: StatMap = {};
+      accumulateSkillPartitioned(always, cond, row);
+      traceTechStatMap(tracer, always, String(lv));
+      if (skillActive) {
+        traceTechStatMap(tracer, cond, String(lv));
+      }
+    } else {
+      traceTechStatMap(tracer, row, String(lv));
+    }
+  }
+}
+
 function accumulateMap<K extends string>(
   target: Partial<Record<K, number>>,
   source: Partial<Record<K, number>> | undefined,
@@ -172,7 +218,7 @@ function accumulateMap<K extends string>(
   }
 }
 
-function accumulateSkillPartitioned(
+export function accumulateSkillPartitioned(
   alwaysOut: StatMap,
   condOut: StatMap,
   source: StatMap | undefined
@@ -228,7 +274,7 @@ interface GenericTechSetDef<T> {
   };
 }
 
-function evaluateGenericTechSets<K extends string>(
+export function evaluateGenericTechSets<K extends string>(
   sets: Record<string, GenericTechSetDef<Partial<Record<K, number>>>> | undefined,
   collectibles: Record<string, CollectibleEntryConfig> | undefined,
   out: Partial<Record<K, number>>
@@ -548,7 +594,10 @@ export function collectDeployedTechItems(
 /**
  * 完整聚合已出战科技配件与局内技能的全局属性、各技能直伤及被动池乘区 (1:1 复刻 mod 102944 + mod 732405)
  */
-export function aggregateTechsAndSkills(params: TechAggregationInput): TechAggregationResult {
+export function aggregateTechsAndSkills(
+  params: TechAggregationInput,
+  tracer?: StatTracer,
+): TechAggregationResult {
   const {
     techs,
     skills,
@@ -593,6 +642,7 @@ export function aggregateTechsAndSkills(params: TechAggregationInput): TechAggre
     gameMode === 'ee' && eeSkills?.[1] !== -1 && Boolean(eeOmnipower);
 
   const items = collectDeployedTechItems(techs);
+  if (tracer) tracer.enter('techs');
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
@@ -631,6 +681,65 @@ export function aggregateTechsAndSkills(params: TechAggregationInput): TechAggre
         accumulateMap(globalStats, colSetSplitCond);
         accumulateMap(globalStats, ovlCond);
         accumulateMap(globalStats, lookupCumulativeStats(dbEntry.deployedResonance, item.resonance));
+      }
+
+      if (tracer) {
+        const rawEntry = getTechModeRawEntry(item.techId, item.mode);
+        const itemMeta = {
+          techId: item.techId,
+          mode: item.mode,
+          rarity: item.rarity,
+          resonance: item.resonance,
+          overload: item.overload,
+        };
+
+        tracer.enter('rarity', itemMeta);
+        traceTechStatMap(tracer, dbEntry.rarity[item.rarity]);
+        if (skillActive) traceTechStatMap(tracer, dbEntry.deployedRarity[item.rarity]);
+        tracer.leave();
+
+        tracer.enter('resonance', itemMeta);
+        traceTechThresholds(tracer, rawEntry?.resonance, item.resonance);
+        if (skillActive) traceTechThresholds(tracer, rawEntry?.deployedResonance, item.resonance);
+        tracer.leave();
+
+        if (item.overload > 0 && rawEntry?.overload) {
+          tracer.enter('overload', itemMeta);
+          traceTechThresholds(tracer, rawEntry.overload, item.overload, 'withSkill', skillActive);
+          tracer.leave();
+        }
+
+        if (dbEntry.collectibles) {
+          for (const [colName, colDef] of Object.entries(dbEntry.collectibles)) {
+            const stars = collectibles?.[colName]?.stars ?? 0;
+            if (stars <= 0) continue;
+            const colStats = lookupCumulativeStats(colDef.stars, stars);
+            const scaledRaw: StatMap = {};
+            accumulateMap(scaledRaw, colStats, upgradedSet.has(colName) ? 1.33 : 1);
+            const alwaysCol: StatMap = {};
+            const condCol: StatMap = {};
+            accumulateSkillPartitioned(alwaysCol, condCol, scaledRaw);
+            tracer.enter('colItem', { ...itemMeta, colName });
+            traceTechStatMap(tracer, alwaysCol);
+            if (skillActive) traceTechStatMap(tracer, condCol);
+            tracer.leave();
+          }
+        }
+
+        if (dbEntry.sets) {
+          for (const [setId, setDef] of Object.entries(dbEntry.sets)) {
+            if (!setDef) continue;
+            const setRaw: StatMap = {};
+            evaluateGenericTechSets({ [setId]: setDef }, collectibles, setRaw);
+            const alwaysSet: StatMap = {};
+            const condSet: StatMap = {};
+            accumulateSkillPartitioned(alwaysSet, condSet, setRaw);
+            tracer.enter('colSet', { ...itemMeta, setId });
+            traceTechStatMap(tracer, alwaysSet);
+            if (skillActive) traceTechStatMap(tracer, condSet);
+            tracer.leave();
+          }
+        }
       }
     }
 
@@ -710,6 +819,8 @@ export function aggregateTechsAndSkills(params: TechAggregationInput): TechAggre
       resonanceMultiplier += dmg;
     }
   }
+
+  if (tracer) tracer.leave();
 
   if (calcMode === 'damage' && resonanceMultiplier !== 0) {
     globalStats.resonanceMultiplier = (globalStats.resonanceMultiplier ?? 0) + resonanceMultiplier;

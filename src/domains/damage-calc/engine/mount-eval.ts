@@ -32,6 +32,7 @@ import {
   type MountPartStatKey,
 } from '../constants/mount-database';
 import type { StatKey } from '../constants/stat-keys';
+import type { StatTracer } from './stat-tracer';
 
 export type MountSourceKind = 'empty' | 'sio-summary' | 'board';
 
@@ -444,6 +445,7 @@ export interface AggregateMountOptions {
 export function aggregateMountStats(
   state: MountsConfigState | undefined | null,
   options: AggregateMountOptions = {},
+  tracer?: StatTracer,
 ): MountAggregationResult {
   const emptyPerMount = {} as Record<MountId, MountVehicleContribution>;
   for (const id of ALL_MOUNT_IDS) {
@@ -485,10 +487,17 @@ export function aggregateMountStats(
     };
   }
 
+  const activeId =
+    state.activeMountId && state.mounts[state.activeMountId]?.enabled
+      ? state.activeMountId
+      : null;
+
   const totalStats: Partial<Record<StatKey, number>> = {};
+  if (tracer) tracer.enter('mounts', { activeMountId: activeId ?? '' });
   const addTotal = (k: StatKey, v: number) => {
     if (!v) return;
     totalStats[k] = (totalStats[k] ?? 0) + v;
+    if (tracer) tracer.add(k, v);
   };
 
   const summaryOnlyMounts: MountId[] = [];
@@ -498,11 +507,6 @@ export function aggregateMountStats(
   let totalUnknownParts = 0;
   let totalMountDamage = 0;
   let isEstimated = false;
-
-  const activeId =
-    state.activeMountId && state.mounts[state.activeMountId]?.enabled
-      ? state.activeMountId
-      : null;
 
   // 第一遍：先累加所有启用车辆的零件随机属性（乘以各自同步率）和固定属性，以便战马 8 线拿到完整中毒基线
   for (const id of ALL_MOUNT_IDS) {
@@ -635,6 +639,8 @@ export function aggregateMountStats(
       addTotal('atkFinal', appliedFixedAtkDelta);
     }
   }
+
+  if (tracer) tracer.leave();
 
   return {
     modelVersion: MOUNT_SIO_MODEL_VERSION,

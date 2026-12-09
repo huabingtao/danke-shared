@@ -6,6 +6,7 @@
  */
 
 import type { StatKey } from '../constants/stat-keys';
+import type { TurfStatKey } from '../constants/guild-database';
 import type {
   TechMainRarity,
   TechModeId,
@@ -100,7 +101,9 @@ export interface AccountProfile {
   /** 进化树 */
   evoTree: Record<string, number>;
   /** 家园/领地 */
-  turf: Record<string, number>;
+  turf: Partial<Record<TurfStatKey, number[]>>;
+  /** 简单模式：攻击%/暴击/技伤已计入截图面板，仅叠加未计入的远征增伤与进化树冷却 */
+  guildPanelBaked?: boolean;
   /** 载具（SIO 原始对象兼容槽） */
   mounts: Record<string, unknown>;
   /** 载具结构化配置（支持 SIO 汇总快照与实盘棋盘双模式） */
@@ -143,6 +146,7 @@ export function createEmptyAccountProfile(
     petSkills: overrides?.petSkills ?? {},
     evoTree: overrides?.evoTree ?? {},
     turf: overrides?.turf ?? {},
+    guildPanelBaked: overrides?.guildPanelBaked,
     mounts: overrides?.mounts ?? {},
     mountsConfig: overrides?.mountsConfig,
     lmeStatsOverrides: overrides?.lmeStatsOverrides ?? {},

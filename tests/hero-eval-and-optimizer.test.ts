@@ -24,6 +24,8 @@ import {
   createDefaultTechOptConfig,
   createDefaultSkillsState,
   createEmptyAccountProfile,
+  createInitialDamageCalcState,
+  evaluateDamageSnapshot,
   evaluateLoadout,
   formatTeamworkDamageLabel,
   loadDamageCalcState,
@@ -430,5 +432,31 @@ describe('Survivor Optimizer Constraints & Performance', () => {
     expect(top1.stars.Venato).toBe(14);
     expect(top1.teamworkIds.length).toBe(4);
     expect(top1.teamworkIds).not.toContain('Venato');
+  });
+
+  it('updates snapshot.attack and snapshot.damage when Spongebob upgrades from 1★ to 5★ (+4% atkHeroPercent)', () => {
+    const baseState = createInitialDamageCalcState();
+    const s1 = {
+      ...baseState,
+      survivors: {
+        ...baseState.survivors,
+        stars: { ...baseState.survivors.stars, Spongebob: 1 },
+      },
+    };
+    const s5 = {
+      ...baseState,
+      survivors: {
+        ...baseState.survivors,
+        stars: { ...baseState.survivors.stars, Spongebob: 5 },
+      },
+    };
+    const snap1 = evaluateDamageSnapshot(s1.loadout, buildCombatContextWithTechs(s1));
+    const snap5 = evaluateDamageSnapshot(s5.loadout, buildCombatContextWithTechs(s5));
+
+    expect(snap1.finalStats.atkHero).toBeGreaterThan(0);
+    expect((snap5.finalStats.atkHeroPercent ?? 0) - (snap1.finalStats.atkHeroPercent ?? 0)).toBe(4);
+    expect(snap5.baseAtk).toBeGreaterThan(snap1.baseAtk);
+    expect(snap5.attack).toBeGreaterThan(snap1.attack);
+    expect(snap5.damage).toBeGreaterThan(snap1.damage);
   });
 });

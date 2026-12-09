@@ -54,7 +54,7 @@
           "critDamage": 100,
           "shieldDamage": 112
         },
-        "mountDamage": 0.14
+        "mountDamage": 44200
       }
     },
     {
@@ -102,7 +102,7 @@
           "skillDamage": 45,
           "weakened": 30
         },
-        "mountDamage": 0.1
+        "mountDamage": 40500
       }
     },
     {
@@ -136,7 +136,7 @@
           "shieldDamage": 120,
           "chilledUptime": 0.2
         },
-        "mountDamage": 0.24
+        "mountDamage": 65000
       }
     }
   ]

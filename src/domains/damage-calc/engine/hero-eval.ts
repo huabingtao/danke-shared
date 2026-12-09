@@ -7,6 +7,7 @@
  * - mod 277588 (Synergy 同调等级 1~100 节点)
  */
 
+import { clanLevelAtkHeroPercent } from '../constants/guild-database';
 import {
   ALL_HERO_IDS,
   AWAKENING_CORES_COUNT_CUMULATED,
@@ -28,6 +29,7 @@ import {
 } from '../constants/hero-database';
 import { WEAKSPOT_EFFICIENCY } from '../constants/sio-database';
 import type { StatKey } from '../constants/stat-keys';
+import type { StatTracer } from './stat-tracer';
 import type {
   AccountMetaConfig,
   AccountProfile,
@@ -39,6 +41,8 @@ function addThresholdStats(
   out: PartialHeroStats,
   table: Partial<Record<number, PartialHeroStats>> | undefined,
   threshold: number,
+  tracer?: StatTracer,
+  leaf?: string,
 ): void {
   if (!table || threshold < 0) return;
   for (const [lvStr, stats] of Object.entries(table)) {
@@ -48,16 +52,27 @@ function addThresholdStats(
       if (typeof v !== 'number' || !Number.isFinite(v) || v === 0) continue;
       const key = k as StatKey;
       out[key] = (out[key] ?? 0) + v;
+      if (tracer) {
+        tracer.add(key, v, leaf, { threshold });
+      }
     }
   }
 }
 
-function addFlatStats(out: PartialHeroStats, stats: PartialHeroStats | undefined): void {
+function addFlatStats(
+  out: PartialHeroStats,
+  stats: PartialHeroStats | undefined,
+  tracer?: StatTracer,
+  leaf?: string,
+): void {
   if (!stats) return;
   for (const [k, v] of Object.entries(stats)) {
     if (typeof v !== 'number' || !Number.isFinite(v) || v === 0) continue;
     const key = k as StatKey;
     out[key] = (out[key] ?? 0) + v;
+    if (tracer) {
+      tracer.add(key, v, leaf);
+    }
   }
 }
 
@@ -125,6 +140,7 @@ export function calcHarmonyStats(
   harmonyL: string | undefined,
   harmonyR: string | undefined,
   heroes: Record<string, HeroEntryConfig>,
+  tracer?: StatTracer,
 ): PartialHeroStats {
   const out: PartialHeroStats = {};
   if (!synergyEnabled) return out;
@@ -135,12 +151,18 @@ export function calcHarmonyStats(
     harmonyR,
   );
   if (harmonyL && harmonyL in HARMONY_LEVEL_STATS) {
-    addThresholdStats(out, HARMONY_LEVEL_STATS[harmonyL as SurvivorHeroId], leftLevel);
+    if (tracer) tracer.enter('harmonyL', { heroId: harmonyL, level: leftLevel });
+    addThresholdStats(out, HARMONY_LEVEL_STATS[harmonyL as SurvivorHeroId], leftLevel, tracer);
+    if (tracer) tracer.leave();
   }
   if (harmonyR && harmonyR in HARMONY_LEVEL_STATS) {
-    addThresholdStats(out, HARMONY_LEVEL_STATS[harmonyR as SurvivorHeroId], rightLevel);
+    if (tracer) tracer.enter('harmonyR', { heroId: harmonyR, level: rightLevel });
+    addThresholdStats(out, HARMONY_LEVEL_STATS[harmonyR as SurvivorHeroId], rightLevel, tracer);
+    if (tracer) tracer.leave();
   }
-  addThresholdStats(out, HARMONY_STAR_MILESTONES, goldStars);
+  if (tracer) tracer.enter('harmonyMilestones', { goldStars });
+  addThresholdStats(out, HARMONY_STAR_MILESTONES, goldStars, tracer);
+  if (tracer) tracer.leave();
   return out;
 }
 
@@ -150,12 +172,18 @@ export function calcHarmonyStats(
 export function calcSynergyLevelStats(
   synergyEnabled: boolean,
   synergyLevel: number,
+  tracer?: StatTracer,
 ): PartialHeroStats {
   const out: PartialHeroStats = {};
   if (!synergyEnabled) return out;
   const lv = Math.max(0, Math.min(100, Math.floor(synergyLevel || 0)));
-  addThresholdStats(out, SYNERGY_LEVEL_STATS, lv);
+  if (tracer) tracer.enter('synergyLevel', { level: lv });
+  addThresholdStats(out, SYNERGY_LEVEL_STATS, lv, tracer);
   out.atkHero = lv * 400;
+  if (tracer) {
+    tracer.add('atkHero', out.atkHero);
+    tracer.leave();
+  }
   return out;
 }
 
@@ -242,20 +270,23 @@ export function calcMatrixStats(
   synergyEnabled: boolean,
   matrixCoresOrLevel: { matrixCores?: number; matrixLevel?: number },
   gameMode: SioGameMode,
+  tracer?: StatTracer,
 ): { stats: PartialHeroStats; state: MatrixSquadResolution } {
   const state = resolveMatrixSquadState(heroes, mainHero, synergyEnabled, matrixCoresOrLevel);
   const stats: PartialHeroStats = {};
   if (!synergyEnabled || state.effectiveLevel <= 0) {
     return { stats, state };
   }
+  if (tracer) tracer.enter('matrixSquad', { effectiveLevel: state.effectiveLevel });
   for (let i = 0; i < MATRIX_DATABASE.length; i++) {
     const entry = MATRIX_DATABASE[i];
     if (entry.level > state.effectiveLevel) break;
-    addFlatStats(stats, entry.stats);
+    addFlatStats(stats, entry.stats, tracer);
     if (entry.modes && (gameMode === 'lme1' || gameMode === 'lme2' || gameMode === 'ee')) {
-      addFlatStats(stats, entry.modes[gameMode]);
+      addFlatStats(stats, entry.modes[gameMode], tracer);
     }
   }
+  if (tracer) tracer.leave();
   return { stats, state };
 }
 
@@ -269,15 +300,18 @@ const XENO_SYNC_RATE_HERO_BONUSES: Record<number, PartialHeroStats> = {
 /**
  * 1:1 复刻 SIO mod 788015 h(): 全员特工光环 + 主战被动 + 连携技能 + 衍生机制公式
  */
-export function calcHeroesStats(params: {
-  heroes: Record<string, HeroEntryConfig>;
-  mainHero?: string;
-  synergy?: boolean;
-  teamwork?: AccountMetaConfig['teamwork'] | readonly string[];
-  skills?: Record<string, boolean>;
-  clanLevel?: number;
-  withXeno?: boolean;
-}): PartialHeroStats {
+export function calcHeroesStats(
+  params: {
+    heroes: Record<string, HeroEntryConfig>;
+    mainHero?: string;
+    synergy?: boolean;
+    teamwork?: AccountMetaConfig['teamwork'] | readonly string[];
+    skills?: Record<string, boolean>;
+    clanLevel?: number;
+    withXeno?: boolean;
+  },
+  tracer?: StatTracer,
+): PartialHeroStats {
   const { heroes, mainHero, synergy, skills = {}, clanLevel, withXeno = false } = params;
   const rawTeamwork = normalizeTeamworkList(params.teamwork).filter((id) => id !== mainHero);
   const slotCap = mainHero ? calcTeamworkSlotCount(heroes[mainHero]?.stars ?? 0) : rawTeamwork.length;
@@ -286,7 +320,15 @@ export function calcHeroesStats(params: {
   const m: PartialHeroStats = {};
 
   if (clanLevel) {
-    m.atkHeroPercent = (m.atkHeroPercent ?? 0) + ((clanLevel >> 1) << 1) + 2;
+    const clanAtkHeroPct = clanLevelAtkHeroPercent(clanLevel);
+    if (clanAtkHeroPct > 0) {
+      m.atkHeroPercent = (m.atkHeroPercent ?? 0) + clanAtkHeroPct;
+      if (tracer) {
+        tracer.enter('clanLevel', { clanLevel });
+        tracer.add('atkHeroPercent', clanAtkHeroPct);
+        tracer.leave();
+      }
+    }
   }
 
   // Taloxa 团队协作触发裂伤覆盖率 (mod 788015 L1179-1186)
@@ -298,6 +340,11 @@ export function calcHeroesStats(params: {
       (taloxaStars >= 10 && (skills['Drone Mode'] || skills.Drone))
     ) {
       m.lacerationUptime = 1;
+      if (tracer) {
+        tracer.enter('Taloxa');
+        tracer.set('lacerationUptime', 1, 'teamwork');
+        tracer.leave();
+      }
     }
   }
 
@@ -309,24 +356,29 @@ export function calcHeroesStats(params: {
 
     const def = HERO_DATABASE[id];
     const effLevel = synergy ? 120 : (entry?.level ?? 120);
-    addThresholdStats(m, def.level, effLevel);
+    const starCap = mainHero === id || teamworkSet.has(id) || id === 'Vulcan' ? stars : Math.min(stars, 5);
+    if (tracer) tracer.enter(id, { stars: starCap, effLevel });
 
-    if (mainHero === id || teamworkSet.has(id) || id === 'Vulcan') {
-      addThresholdStats(m, def.stars, stars);
-      if (withXeno && (id === 'April' || id === 'Splinter')) {
-        addThresholdStats(m, XENO_SYNC_RATE_HERO_BONUSES, stars);
-      }
-    } else {
-      addThresholdStats(m, def.stars, Math.min(stars, 5));
+    addThresholdStats(m, def.level, effLevel, tracer, 'level');
+    addThresholdStats(m, def.stars, starCap, tracer, 'stars');
+    if (withXeno && (mainHero === id || teamworkSet.has(id) || id === 'Vulcan') && (id === 'April' || id === 'Splinter')) {
+      addThresholdStats(m, XENO_SYNC_RATE_HERO_BONUSES, stars, tracer, 'xenoSync');
     }
 
     if (mainHero === id && def.passives) {
-      addThresholdStats(m, def.passives, stars);
+      addThresholdStats(m, def.passives, stars, tracer, 'passive');
     }
+    if (tracer) tracer.leave();
   }
 
   if (teamworkSet.has('Raphael') || teamworkSet.has('Michelangelo')) {
     m.lacerationUptime = (m.lacerationUptime ?? 0) + 0.25;
+    if (tracer) {
+      const heroId = teamworkSet.has('Raphael') ? 'Raphael' : 'Michelangelo';
+      tracer.enter(heroId);
+      tracer.add('lacerationUptime', 0.25, 'teamwork');
+      tracer.leave();
+    }
   }
 
   // Donatello 连携 SP 特工计数联动 (mod 788015 L1219-1239)
@@ -338,51 +390,122 @@ export function calcHeroesStats(params: {
       if (def?.rarity === 'SP') spCount++;
     }
     if (spCount > 0) {
-      if (donStars >= 7) m.critRate = (m.critRate ?? 0) + 3 * spCount;
+      if (tracer) tracer.enter('Donatello', { spCount });
+      if (donStars >= 7) {
+        const v = 3 * spCount;
+        m.critRate = (m.critRate ?? 0) + v;
+        if (tracer) tracer.add('critRate', v, 'sp_synergy');
+      }
       if (donStars >= 8) {
-        m.critDamage = (m.critDamage ?? 0) + 3 * spCount;
-        m.skillDamage = (m.skillDamage ?? 0) + 3 * spCount;
+        const v = 3 * spCount;
+        m.critDamage = (m.critDamage ?? 0) + v;
+        m.skillDamage = (m.skillDamage ?? 0) + v;
+        if (tracer) {
+          tracer.add('critDamage', v, 'sp_synergy');
+          tracer.add('skillDamage', v, 'sp_synergy');
+        }
       }
       if (donStars >= 10) {
-        m.shieldDamage = (m.shieldDamage ?? 0) + 3 * spCount;
-        m.laceration = (m.laceration ?? 0) + 3 * spCount;
+        const v = 3 * spCount;
+        m.shieldDamage = (m.shieldDamage ?? 0) + v;
+        m.laceration = (m.laceration ?? 0) + v;
+        if (tracer) {
+          tracer.add('shieldDamage', v, 'sp_synergy');
+          tracer.add('laceration', v, 'sp_synergy');
+        }
       }
       if (donStars >= 12) {
-        m.poisoned = (m.poisoned ?? 0) + 3 * spCount;
-        m.weakened = (m.weakened ?? 0) + 3 * spCount;
-        m.chilled = (m.chilled ?? 0) + 3 * spCount;
+        const v = 3 * spCount;
+        m.poisoned = (m.poisoned ?? 0) + v;
+        m.weakened = (m.weakened ?? 0) + v;
+        m.chilled = (m.chilled ?? 0) + v;
+        if (tracer) {
+          tracer.add('poisoned', v, 'sp_synergy');
+          tracer.add('weakened', v, 'sp_synergy');
+          tracer.add('chilled', v, 'sp_synergy');
+        }
       }
+      if (tracer) tracer.leave();
     }
   }
 
   // 衍生特工机制换算 (mod 788015 L1241-1273)
-  if (m.exposedDamage != null) m.exposedDamage *= EXPOSED_STACKS;
-  if (m.taloxaOverloadEff != null) m.taloxaOverloadEff *= 5;
-  if (m.taloxaOverload != null) {
-    m.taloxaOverload *= (m.taloxaOverloadEff ?? 0) / 100;
-    m.taloxaBeam = (((m.taloxaBeam ?? 0) / 100 + 1) * m.taloxaOverload) / 10;
+  if (m.exposedDamage != null) {
+    m.exposedDamage *= EXPOSED_STACKS;
+    tracer?.scale('exposedDamage', EXPOSED_STACKS, 'current');
   }
-  if (m.crimsonBat != null) m.crimsonBat += 1;
-  if (m.wolfclaw != null) m.wolfclaw += 1;
-  if (m.joeyWeakSpot != null) m.joeyWeakSpot *= WEAKSPOT_EFFICIENCY;
+  if (m.taloxaOverloadEff != null) {
+    m.taloxaOverloadEff *= 5;
+    tracer?.scale('taloxaOverloadEff', 5, 'current');
+  }
+  if (m.taloxaOverload != null) {
+    const factor = (m.taloxaOverloadEff ?? 0) / 100;
+    m.taloxaOverload *= factor;
+    m.taloxaBeam = (((m.taloxaBeam ?? 0) / 100 + 1) * m.taloxaOverload) / 10;
+    if (tracer) {
+      tracer.scale('taloxaOverload', factor, 'current');
+      tracer.enter(mainHero ?? 'Taloxa');
+      tracer.set('taloxaBeam', m.taloxaBeam, 'derived');
+      tracer.leave();
+    }
+  }
+  if (m.crimsonBat != null) {
+    m.crimsonBat += 1;
+    if (tracer) {
+      tracer.enter(mainHero ?? 'Elaine');
+      tracer.add('crimsonBat', 1, 'derived');
+      tracer.leave();
+    }
+  }
+  if (m.wolfclaw != null) {
+    m.wolfclaw += 1;
+    if (tracer) {
+      tracer.enter(mainHero ?? 'Elaine');
+      tracer.add('wolfclaw', 1, 'derived');
+      tracer.leave();
+    }
+  }
+  if (m.joeyWeakSpot != null) {
+    m.joeyWeakSpot *= WEAKSPOT_EFFICIENCY;
+    tracer?.scale('joeyWeakSpot', WEAKSPOT_EFFICIENCY, 'current');
+  }
   if (m.flashriftRipFinal != null) {
     m.flashriftRip = (m.flashriftRipFinal + 100 * BASE_FLASHRIFT_RIP) / 650;
     m.flashriftRipFinal =
       (m.flashriftRipFinal + 100) * BASE_FLASHRIFT_RIP * ((m.joeyWeakSpot ?? 0) / 100 + 1);
+    if (tracer) {
+      tracer.enter(mainHero ?? 'Joey');
+      tracer.set('flashriftRip', m.flashriftRip, 'derived');
+      tracer.set('flashriftRipFinal', m.flashriftRipFinal, 'derived');
+      tracer.leave();
+    }
   }
   if (m.flashriftRipEfficiency != null) {
     m.flashriftRipEfficiency /= FLASHRIFT_INTERVAL;
+    tracer?.scale('flashriftRipEfficiency', 1 / FLASHRIFT_INTERVAL, 'current');
   }
   const nezhaStars = heroes.Nezha?.stars ?? 0;
   if (nezhaStars >= 12 && m.emberUptime) {
     m.emberUptime += m.emberUptime;
+    tracer?.scale('emberUptime', 2, 'current');
   }
   if (m.emberRamp) {
-    m.divineFire =
-      (m.divineFire ?? 0) - m.emberRamp * (nezhaStars >= 12 ? 0.5 * EMBER_INTERVAL : EMBER_INTERVAL);
+    const offset = m.emberRamp * (nezhaStars >= 12 ? 0.5 * EMBER_INTERVAL : EMBER_INTERVAL);
+    m.divineFire = (m.divineFire ?? 0) - offset;
+    if (tracer) {
+      tracer.enter('Nezha');
+      tracer.add('divineFire', -offset, 'passive');
+      tracer.leave();
+    }
   }
   if (m.divineFireUptime != null) {
-    m.divineFireUptime += m.emberUptime ?? 0;
+    const emberUp = m.emberUptime ?? 0;
+    m.divineFireUptime += emberUp;
+    if (tracer && emberUp !== 0) {
+      tracer.enter('Nezha');
+      tracer.add('divineFireUptime', emberUp, 'emberUptime');
+      tracer.leave();
+    }
   }
 
   return m;
@@ -402,6 +525,7 @@ export function aggregateSurvivors(
   profile: AccountProfile | undefined,
   skillsRecord: Record<string, boolean>,
   gameMode: SioGameMode,
+  tracer?: StatTracer,
 ): SurvivorAggregationResult {
   const heroes = profile?.heroes ?? {};
   const meta = profile?.meta;
@@ -428,25 +552,30 @@ export function aggregateSurvivors(
   const synergyLevel = meta?.synergyLevel ?? 0;
   const stats: PartialHeroStats = {};
 
+  if (tracer) tracer.enter('hero');
+
   addFlatStats(
     stats,
-    calcHeroesStats({
-      heroes,
-      mainHero: meta?.mainHero,
-      synergy: synergyEnabled,
-      teamwork: meta?.teamwork,
-      skills: skillsRecord,
-      clanLevel: meta?.clanLevel,
-      withXeno: Boolean(profile?.xenoPets?.active?.petId),
-    }),
+    calcHeroesStats(
+      {
+        heroes,
+        mainHero: meta?.mainHero,
+        synergy: synergyEnabled,
+        teamwork: meta?.teamwork,
+        skills: skillsRecord,
+        clanLevel: meta?.clanLevel,
+        withXeno: Boolean(profile?.xenoPets?.active?.petId),
+      },
+      tracer,
+    ),
   );
 
   const harmony = calcHarmonyLevels(heroes, meta?.mainHero, meta?.harmonyL, meta?.harmonyR);
   addFlatStats(
     stats,
-    calcHarmonyStats(synergyEnabled, meta?.mainHero, meta?.harmonyL, meta?.harmonyR, heroes),
+    calcHarmonyStats(synergyEnabled, meta?.mainHero, meta?.harmonyL, meta?.harmonyR, heroes, tracer),
   );
-  addFlatStats(stats, calcSynergyLevelStats(synergyEnabled, synergyLevel));
+  addFlatStats(stats, calcSynergyLevelStats(synergyEnabled, synergyLevel, tracer));
 
   const matrixRes = calcMatrixStats(
     heroes,
@@ -454,8 +583,11 @@ export function aggregateSurvivors(
     synergyEnabled,
     { matrixLevel: meta?.matrixLevel },
     gameMode,
+    tracer,
   );
   addFlatStats(stats, matrixRes.stats);
+
+  if (tracer) tracer.leave();
 
   return {
     stats,

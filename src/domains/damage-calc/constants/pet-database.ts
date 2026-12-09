@@ -241,7 +241,7 @@ export const XENO_PET_DATABASE: Record<XenoPetId, XenoPetDefinition> = {
   },
   'Umbral Soul': {
     id: 'Umbral Soul',
-    nameZh: '幽影之魂',
+    nameZh: '幽暗之灵',
     icon: '/game-assets/pets/avatars/umbral-soul.png',
     baseDamage: 260,
     stars: {

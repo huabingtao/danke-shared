@@ -23,6 +23,7 @@ import {
   type CollectibleId,
 } from '../constants/collectible-database';
 import {
+  ALL_OPTIMIZER_SET_MILESTONES,
   COLLECTIBLE_SETS,
   COLLECTIBLE_SET_IDS,
   CORE_GEAR_SET_MEMBERS,
@@ -30,9 +31,11 @@ import {
   ITEM_COLLECTIBLE_LINKS,
   type CollectibleSetId,
   type CollectibleSetStarsMap,
+  type CollectibleSetThresholdKey,
 } from '../constants/collectible-sets';
 import type { StatMap } from '../constants/gear-whitelist';
 import type { StatKey } from '../constants/stat-keys';
+import type { StatTracer } from './stat-tracer';
 import type { CollectibleEntryConfig } from '../types/account-profile';
 import { sumThresholdStats } from './stat-vector';
 
@@ -103,11 +106,19 @@ export interface CollectibleResourceSummary {
   upgradedSlotCount: number;
 }
 
+export interface CollectibleSetMilestoneStatus {
+  key: CollectibleSetThresholdKey;
+  value: number;
+  label: string;
+  reached: boolean;
+}
+
 export interface CollectibleSetProgressItem {
   setId: CollectibleSetId;
   nameZh: string;
   members: readonly CollectibleId[];
   summary: CollectibleSetStarSummary;
+  milestones: readonly CollectibleSetMilestoneStatus[];
   activeMilestonesCount: number;
   totalMilestonesCount: number;
 }
@@ -116,6 +127,7 @@ function addStats(
   out: Partial<Record<StatKey, number>>,
   source: StatMap | undefined,
   scale = 1,
+  tracer?: StatTracer,
 ): void {
   if (!source) return;
   for (const [k, raw] of Object.entries(source)) {
@@ -124,6 +136,7 @@ function addStats(
     if (val !== 0) {
       const key = k as StatKey;
       out[key] = (out[key] ?? 0) + val;
+      if (tracer) tracer.add(key, val);
     }
   }
 }
@@ -218,17 +231,18 @@ export function evaluateSetStarsBonus(
   stars: CollectibleSetStarsMap | undefined,
   summary: CollectibleSetStarSummary,
   out: Partial<Record<StatKey, number>>,
+  tracer?: StatTracer,
 ): void {
   if (!stars) return;
-  if (summary.gold >= 10) addStats(out, stars.gold?.[10]);
-  if (summary.gold >= 15) addStats(out, stars.gold?.[15]);
-  if (summary.red >= 10) addStats(out, stars.red?.[10]);
-  if (summary.red >= 15) addStats(out, stars.red?.[15]);
-  if (summary.gold >= 20) addStats(out, stars.gold?.[20]);
-  if (summary.red >= 20) addStats(out, stars.red?.[20]);
-  if (summary.total >= 25) addStats(out, stars.total?.[25]);
-  if (summary.goldEach >= 3) addStats(out, stars.goldEach?.[3]);
-  if (summary.redEach >= 3) addStats(out, stars.redEach?.[3]);
+  if (summary.gold >= 10) addStats(out, stars.gold?.[10], 1, tracer);
+  if (summary.gold >= 15) addStats(out, stars.gold?.[15], 1, tracer);
+  if (summary.red >= 10) addStats(out, stars.red?.[10], 1, tracer);
+  if (summary.red >= 15) addStats(out, stars.red?.[15], 1, tracer);
+  if (summary.gold >= 20) addStats(out, stars.gold?.[20], 1, tracer);
+  if (summary.red >= 20) addStats(out, stars.red?.[20], 1, tracer);
+  if (summary.total >= 25) addStats(out, stars.total?.[25], 1, tracer);
+  if (summary.goldEach >= 3) addStats(out, stars.goldEach?.[3], 1, tracer);
+  if (summary.redEach >= 3) addStats(out, stars.redEach?.[3], 1, tracer);
 }
 
 /**
@@ -241,6 +255,7 @@ export function evaluateCustomSetsStats(
     | readonly CustomSetEntryLike[]
     | undefined,
   out: Partial<Record<StatKey, number>>,
+  tracer?: StatTracer,
 ): void {
   const list = getOrderedCustomSets(customSets);
 
@@ -259,8 +274,9 @@ export function evaluateCustomSetsStats(
       }
     }
 
+    if (tracer) tracer.enter('customSet', { index: i });
     if (legendCount > 0) {
-      addStats(out, sumThresholdStats(def.legend, legendCount));
+      addStats(out, sumThresholdStats(def.legend, legendCount), 1, tracer);
     }
 
     if (filled === def.size) {
@@ -274,10 +290,11 @@ export function evaluateCustomSetsStats(
           }
         }
         if (upgradedLegendStars > 0) {
-          addStats(out, sumThresholdStats(def.advanced, upgradedLegendStars));
+          addStats(out, sumThresholdStats(def.advanced, upgradedLegendStars), 1, tracer);
         }
       }
     }
+    if (tracer) tracer.leave();
   }
 }
 
@@ -291,9 +308,12 @@ export function aggregateCollectibles(
     | readonly CustomSetEntryLike[]
     | undefined,
   fallbackRedSetsActive = false,
+  tracer?: StatTracer,
 ): CollectibleAggregationResult {
   const stats: Partial<Record<StatKey, number>> = {};
   const upgradedCollectibles = resolveUpgradedCollectibles(customSets);
+
+  if (tracer) tracer.enter('collectibles');
 
   let hasExplicitCollectibles = false;
   if (collectibles) {
@@ -304,7 +324,9 @@ export function aggregateCollectibles(
       hasExplicitCollectibles = true;
       const def = COLLECTIBLE_DATABASE[id];
       const scale = upgradedCollectibles.has(id) ? CUSTOM_SET_UPGRADE_SCALE : 1;
-      addStats(stats, sumThresholdStats(def.stars, stars), scale);
+      if (tracer) tracer.enter('item', { id, stars, upgraded: scale > 1 });
+      addStats(stats, sumThresholdStats(def.stars, stars), scale, tracer);
+      if (tracer) tracer.leave();
     }
   }
 
@@ -313,12 +335,16 @@ export function aggregateCollectibles(
     for (let i = 0; i < COLLECTIBLE_SET_IDS.length; i++) {
       const setDef = COLLECTIBLE_SETS[COLLECTIBLE_SET_IDS[i]];
       const summary = summarizeCollectibleSetStars(setDef.collectibles, collectibles);
-      evaluateSetStarsBonus(setDef.stars, summary, stats);
+      if (tracer) tracer.enter('set', { setId: setDef.id, total: summary.total });
+      evaluateSetStarsBonus(setDef.stars, summary, stats, tracer);
+      if (tracer) tracer.leave();
     }
   }
 
   // 4 组自定义收藏组（mod 662874.f）
-  evaluateCustomSetsStats(collectibles, customSets, stats);
+  evaluateCustomSetsStats(collectibles, customSets, stats, tracer);
+
+  if (tracer) tracer.leave();
 
   // 动态套装开关（保留空外围基线对 fallbackRedSetsActive 的向后兼容）
   let setFlags: CollectibleSetFlagsResult;
@@ -371,6 +397,7 @@ export function evaluateItemCollectibleBonuses(
   ownAtk: number,
   collectibles: Record<string, CollectibleEntryConfig> | undefined,
   upgradedCollectibles: ReadonlySet<string>,
+  tracer?: StatTracer,
 ): StatMap {
   const links = ITEM_COLLECTIBLE_LINKS[gearId as keyof typeof ITEM_COLLECTIBLE_LINKS];
   if (!links || !collectibles) return {};
@@ -381,7 +408,15 @@ export function evaluateItemCollectibleBonuses(
     for (let i = 0; i < links.sets.length; i++) {
       const rule = links.sets[i];
       const summary = summarizeCollectibleSetStars(rule.collectibles, collectibles);
-      evaluateSetStarsBonus(rule.stars, summary, out);
+      if (tracer) {
+        tracer.enter('colSet', {
+          setId: rule.setId ?? `gear_${gearId}_${i}`,
+          sIdx: i,
+          gearId,
+        });
+      }
+      evaluateSetStarsBonus(rule.stars, summary, out, tracer);
+      if (tracer) tracer.leave();
     }
   }
 
@@ -391,7 +426,8 @@ export function evaluateItemCollectibleBonuses(
       const stars = collectibles[colId]?.stars ?? 0;
       if (stars <= 0) continue;
       const scale = upgradedCollectibles.has(colId) ? CUSTOM_SET_UPGRADE_SCALE : 1;
-      addStats(out, sumThresholdStats(rule.stars, stars), scale);
+      if (tracer) tracer.enter('colItem', { colId, stars, scale, gearId });
+      addStats(out, sumThresholdStats(rule.stars, stars), scale, tracer);
 
       if (rule.ownAtkPercent && ownAtk > 0) {
         let pct = 0;
@@ -401,9 +437,12 @@ export function evaluateItemCollectibleBonuses(
           }
         }
         if (pct > 0) {
-          out.atkEquip = (out.atkEquip ?? 0) + (ownAtk * pct * scale) / 100;
+          const atkAdd = (ownAtk * pct * scale) / 100;
+          out.atkEquip = (out.atkEquip ?? 0) + atkAdd;
+          if (tracer) tracer.add('atkEquip', atkAdd);
         }
       }
+      if (tracer) tracer.leave();
     }
   }
 
@@ -501,8 +540,114 @@ export function calcCollectibleResourceSummary(
   };
 }
 
+function formatSetMilestoneLabel(key: CollectibleSetThresholdKey, value: number): string {
+  switch (key) {
+    case 'goldEach':
+      return `全金${value}`;
+    case 'redEach':
+      return `全红${value}`;
+    case 'gold':
+      return `金${value}`;
+    case 'red':
+      return `红${value}`;
+    case 'total':
+      return `总${value}`;
+  }
+}
+
+function getSetMilestoneOrder(key: CollectibleSetThresholdKey, value: number): number {
+  switch (key) {
+    case 'goldEach':
+      return 100 + value;
+    case 'gold':
+      return 200 + value;
+    case 'total':
+      return 300 + value;
+    case 'redEach':
+      return 400 + value;
+    case 'red':
+      return 500 + value;
+  }
+}
+
+function isSetMilestoneReached(
+  summary: CollectibleSetStarSummary,
+  key: CollectibleSetThresholdKey,
+  value: number,
+): boolean {
+  return summary[key] >= value;
+}
+
+const MERGED_SET_MILESTONES: Record<
+  CollectibleSetId,
+  readonly { key: CollectibleSetThresholdKey; value: number; label: string }[]
+> = (() => {
+  const bySet = {} as Record<
+    CollectibleSetId,
+    readonly { key: CollectibleSetThresholdKey; value: number; label: string }[]
+  >;
+  const extraBySet = new Map<
+    CollectibleSetId,
+    { key: CollectibleSetThresholdKey; value: number }[]
+  >();
+  for (const m of ALL_OPTIMIZER_SET_MILESTONES) {
+    const list = extraBySet.get(m.setId);
+    if (list) list.push({ key: m.key, value: m.value });
+    else extraBySet.set(m.setId, [{ key: m.key, value: m.value }]);
+  }
+
+  for (const setId of COLLECTIBLE_SET_IDS) {
+    const def = COLLECTIBLE_SETS[setId];
+    const seen = new Set<string>();
+    const entries: { key: CollectibleSetThresholdKey; value: number }[] = [];
+    const push = (key: CollectibleSetThresholdKey, value: number) => {
+      if (!Number.isFinite(value)) return;
+      const sig = `${key}:${value}`;
+      if (seen.has(sig)) return;
+      seen.add(sig);
+      entries.push({ key, value });
+    };
+
+    const collectMap = (
+      key: CollectibleSetThresholdKey,
+      map: Partial<Record<number, StatMap>> | undefined,
+    ) => {
+      if (!map) return;
+      for (const k of Object.keys(map)) push(key, Number(k));
+    };
+
+    collectMap('goldEach', def.stars.goldEach);
+    collectMap('gold', def.stars.gold);
+    collectMap('total', def.stars.total);
+    collectMap('redEach', def.stars.redEach);
+    collectMap('red', def.stars.red);
+
+    const extras = extraBySet.get(setId);
+    if (extras) {
+      for (const m of extras) push(m.key, m.value);
+    }
+
+    if (entries.length === 0) {
+      push('goldEach', 3);
+      push('redEach', 3);
+      push('total', 25);
+    }
+
+    entries.sort(
+      (a, b) => getSetMilestoneOrder(a.key, a.value) - getSetMilestoneOrder(b.key, b.value),
+    );
+    bySet[setId] = entries.map((e) => ({
+      ...e,
+      label: formatSetMilestoneLabel(e.key, e.value),
+    }));
+  }
+
+  return bySet;
+})();
+
 /**
  * 计算全部 38 套官方套装的达成进度（供 UI 套装视图展示）
+ * 合并全局词条与装备/配件/特工动态联动里程碑（含全金3、全红3、总25等）。
  */
 export function summarizeAllCollectibleSets(
   collectibles: Record<string, CollectibleEntryConfig> | undefined,
@@ -510,35 +655,21 @@ export function summarizeAllCollectibleSets(
   return COLLECTIBLE_SET_IDS.map((setId) => {
     const def = COLLECTIBLE_SETS[setId];
     const summary = summarizeCollectibleSetStars(def.collectibles, collectibles);
-    const checks: boolean[] = [];
-
-    const checkMap = (map: Partial<Record<number, StatMap>> | undefined, current: number) => {
-      if (!map) return;
-      for (const k of Object.keys(map)) {
-        const threshold = Number(k);
-        if (Number.isFinite(threshold)) {
-          checks.push(current >= threshold);
-        }
-      }
-    };
-    checkMap(def.stars.gold, summary.gold);
-    checkMap(def.stars.red, summary.red);
-    checkMap(def.stars.total, summary.total);
-    checkMap(def.stars.goldEach, summary.goldEach);
-    checkMap(def.stars.redEach, summary.redEach);
-
-    // 若全局套装无直接词条（如装备/配件专属套装），以金3/红3/总25 三个常规档位展示进度
-    if (checks.length === 0) {
-      checks.push(summary.goldEach >= 3, summary.redEach >= 3, summary.total >= 25);
-    }
+    const milestones: CollectibleSetMilestoneStatus[] = MERGED_SET_MILESTONES[setId].map((m) => ({
+      key: m.key,
+      value: m.value,
+      label: m.label,
+      reached: isSetMilestoneReached(summary, m.key, m.value),
+    }));
 
     return {
       setId,
       nameZh: def.nameZh,
       members: def.collectibles,
       summary,
-      activeMilestonesCount: checks.filter(Boolean).length,
-      totalMilestonesCount: checks.length,
+      milestones,
+      activeMilestonesCount: milestones.filter((m) => m.reached).length,
+      totalMilestonesCount: milestones.length,
     };
   });
 }

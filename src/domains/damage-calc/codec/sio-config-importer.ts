@@ -14,6 +14,11 @@ import {
 } from '../constants/collectible-database';
 import { CUSTOM_SET_DEFINITIONS } from '../constants/collectible-sets';
 import {
+  CLAN_LEVEL_MAX,
+  CLAN_LEVEL_MIN,
+  sanitizeGuildConfig,
+} from '../constants/guild-database';
+import {
   GEAR_SLOT_ORDER,
   WHITELISTED_GEARS,
   type GearSlotType,
@@ -801,10 +806,36 @@ export function mapSioConfigToDamageCalcState(
     }
   }
 
-  // 记录 SIO 中暂未开放 UI 的外围模块，供弹窗清晰提示
+  // 解析公会等级（meta.clanLevel）与领地（turf）；SIO 缺失时保留用户当前设置
+  const prevGuild = sanitizeGuildConfig(baseState.guild);
+  const hasSioClanLevel =
+    typeof meta.clanLevel === 'number' && Number.isFinite(meta.clanLevel);
+  const rawTurf = asRecord(rawConfig.turf);
+  const hasSioTurf = Object.keys(rawTurf).length > 0;
+  const nextGuild =
+    hasSioClanLevel || hasSioTurf
+      ? sanitizeGuildConfig({
+          clanLevel: hasSioClanLevel
+            ? toInt(meta.clanLevel, CLAN_LEVEL_MIN, CLAN_LEVEL_MAX, prevGuild.clanLevel)
+            : prevGuild.clanLevel,
+          turf: hasSioTurf
+            ? {
+                atkEquipPercent: Array.isArray(rawTurf.atkEquipPercent)
+                  ? rawTurf.atkEquipPercent
+                  : prevGuild.turf.atkEquipPercent,
+                atkHeroPercent: Array.isArray(rawTurf.atkHeroPercent)
+                  ? rawTurf.atkHeroPercent
+                  : prevGuild.turf.atkHeroPercent,
+                lme1Damage: Array.isArray(rawTurf.lme1Damage)
+                  ? rawTurf.lme1Damage
+                  : prevGuild.turf.lme1Damage,
+              }
+            : prevGuild.turf,
+        })
+      : prevGuild;
+
+  // 领地已接入公会领地版块，进化树统一按全满计算
   const skippedSections: string[] = [];
-  if (Object.keys(asRecord(rawConfig.evoTree)).length > 0) skippedSections.push('进化树');
-  if (Object.keys(asRecord(rawConfig.turf)).length > 0) skippedSections.push('领地');
 
   const nextState: PersistedDamageCalcState = {
     ...baseState,
@@ -817,6 +848,7 @@ export function mapSioConfigToDamageCalcState(
     collectibles: nextCollectibles,
     pets: nextPets,
     mounts: nextMounts,
+    guild: nextGuild,
   };
 
   const warnings: string[] = [];
@@ -852,7 +884,7 @@ export function parseSioConfigString(
 ): SioImportPreviewResult {
   const trimmed = rawInput.trim();
   if (!trimmed) {
-    throw new SioImportError('请先粘贴 SIO 导出的配置文本', 'INVALID_FORMAT');
+    throw new SioImportError('请先粘贴导出的配置文本', 'INVALID_FORMAT');
   }
 
   let parsedObj: unknown;
@@ -868,7 +900,7 @@ export function parseSioConfigString(
       jsonText = decodeSioJsonUrlLzma(trimmed);
     } catch (err) {
       throw new SioImportError(
-        err instanceof Error ? `配置串解码失败：${err.message}` : '配置串解码失败，请确认完整复制了 SIO 导出内容',
+        err instanceof Error ? `配置串解码失败：${err.message}` : '配置串解码失败，请确认完整复制了导出内容',
         'DECODE_FAILED',
       );
     }
@@ -880,7 +912,7 @@ export function parseSioConfigString(
   }
 
   if (!parsedObj || typeof parsedObj !== 'object' || Array.isArray(parsedObj)) {
-    throw new SioImportError('配置结构无效，请重新从 SIO 复制导出', 'INVALID_FORMAT');
+    throw new SioImportError('配置结构无效，请重新复制导出内容', 'INVALID_FORMAT');
   }
 
   const obj = parsedObj as Record<string, unknown>;
@@ -898,7 +930,7 @@ export function parseSioConfigString(
     'pets' in restored ||
     'mounts' in restored;
   if (!hasKnownSection) {
-    throw new SioImportError('未识别到有效的 SIO 账号配置字段，请确认来源正确', 'INVALID_FORMAT');
+    throw new SioImportError('未识别到有效的账号配置字段，请确认来源正确', 'INVALID_FORMAT');
   }
 
   return mapSioConfigToDamageCalcState(restored, baseState);

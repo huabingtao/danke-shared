@@ -6,7 +6,23 @@ import {
   MAX_COLLECTIBLE_STAR,
   type CollectibleId,
 } from '../constants/collectible-database';
+import type { StatKey } from '../constants/stat-keys';
 import { CUSTOM_SET_DEFINITIONS } from '../constants/collectible-sets';
+import {
+  EE_SCHEDULE_NONE,
+  resolveEeScheduleById,
+  resolveEeScheduleMeta,
+  resolveExactTodayEeBoss,
+} from '../constants/ee-schedule';
+import {
+  CLAN_LEVEL_MAX,
+  CLAN_LEVEL_MIN,
+  createEmptyGuildConfig,
+  createFullGuildConfig,
+  sanitizeGuildConfig,
+  type GuildConfigState,
+  type TurfStatKey,
+} from '../constants/guild-database';
 import {
   WHITELISTED_GEARS,
   type GearSlotType,
@@ -63,7 +79,12 @@ import type { runGearCoreOptimizerAsync } from '../optimizer/gear-core-optimizer
 import type { runSurvivorOptimizerAsync } from '../optimizer/survivor-optimizer';
 import type { runTechResonanceOptimizerAsync } from '../optimizer/tech-resonance-optimizer';
 import type { DamageCalcTierKey } from '../presentation/icons';
+import { buildDamageBreakdown, buildDamageBreakdownGroups } from '../presentation/damage-breakdown';
 import { buildResultStatRows } from '../presentation/stat-rows';
+import {
+  buildStatAttributionMap,
+  buildUptimeAttributionMap,
+} from '../presentation/stat-attribution';
 import {
   applyTechPartUpdate,
   createDefaultTechPreset,
@@ -71,6 +92,8 @@ import {
   type TechPresetKey,
 } from '../presentation/tech-presets';
 import { applyLinkedStarChange } from '../presentation/transmute-data';
+import { cloneLoadout } from '../presentation/plans';
+import { deriveExternalAttackResiduals } from '../engine/attack-breakdown';
 import {
   DAMAGE_SLOT_OPTIONS,
   MAX_ATTACK_INPUT,
@@ -80,9 +103,12 @@ import {
   loadDamageCalcState,
   parseNonNegInt,
   saveDamageCalcState,
+  syncSimplePanelToNormalContext,
+  type DamageCalcInputMode,
   type DamageSnapshot,
   type OptimizeBudgetInput,
   type PersistedDamageCalcState,
+  type SimpleModePanelSnapshot,
 } from '../state/schema';
 import type { SioCalcMode, TechEntryConfig } from '../types/account-profile';
 import { useCollectibleOptimizeController } from './useCollectibleOptimizeController';
@@ -128,6 +154,7 @@ export type DamageSheetKind =
   | 'pet-opt'
   | 'mount-scan'
   | 'mount-opt'
+  | 'simple-stats-verify'
   | 'sio-import'
   | 'sync-conflict';
 
@@ -178,6 +205,7 @@ export function useDamageCalcController({
   const [baseAtkInput, setBaseAtkInput] = useState('');
   const [finalAtkInput, setFinalAtkInput] = useState('');
   const [calcModeDraft, setCalcModeDraft] = useState<SioCalcMode>('damage');
+  const [gameModeDraft, setGameModeDraft] = useState<'lme1' | 'lme2' | 'ee'>('lme1');
   const [editingTechId, setEditingTechId] = useState<TechPartId>('Energy Guidance System');
   const [editingSurvivorSlot, setEditingSurvivorSlot] = useState<SurvivorSlotKey>('main');
   const [editingTeamworkIdx, setEditingTeamworkIdx] = useState<0 | 1 | 2 | 3>(0);
@@ -239,6 +267,9 @@ export function useDamageCalcController({
         collectibles: state.collectibles,
         pets: state.pets,
         mounts: state.mounts,
+        guild: state.guild,
+        inputMode: state.inputMode,
+        simplePanel: state.simplePanel,
       }),
     [
       state.context,
@@ -249,6 +280,9 @@ export function useDamageCalcController({
       state.collectibles,
       state.pets,
       state.mounts,
+      state.guild,
+      state.inputMode,
+      state.simplePanel,
     ],
   );
 
@@ -269,9 +303,93 @@ export function useDamageCalcController({
       ? dreamsMembers.every((id) => (colMap[id]?.stars ?? 0) >= 3)
       : false;
     const svSyncRate =
-      aggregateSurvivors(evalContext.accountProfile, effectiveSkills, 'lme').stats.xenoSyncRate ?? 0;
+      aggregateSurvivors(evalContext.accountProfile, effectiveSkills, evalContext.gameMode).stats
+        .xenoSyncRate ?? 0;
     return calcXenoPetSkillPanelSummary(state.pets, (dreamsGold3 ? 10 : 0) + svSyncRate);
-  }, [state.pets, evalContext.accountProfile, effectiveSkills]);
+  }, [state.pets, evalContext.accountProfile, evalContext.gameMode, effectiveSkills]);
+
+  const gameMode: 'lme1' | 'lme2' | 'ee' =
+    state.context.gameMode === 'ee'
+      ? 'ee'
+      : state.context.gameMode === 'lme2'
+        ? 'lme2'
+        : 'lme1';
+  const todayEeBoss = useMemo(() => resolveExactTodayEeBoss(), []);
+  const activeEeMeta = useMemo(() => {
+    if (state.context.eeScheduleId === EE_SCHEDULE_NONE) return null;
+    const entry = resolveEeScheduleById(state.context.eeScheduleId) ?? todayEeBoss;
+    return entry ? resolveEeScheduleMeta(entry) : null;
+  }, [state.context.eeScheduleId, todayEeBoss]);
+
+  const setGameMode = useCallback(
+    (nextMode: 'lme1' | 'lme2' | 'ee') => {
+      const today = resolveExactTodayEeBoss();
+      persistState({
+        ...state,
+        context: {
+          ...state.context,
+          gameMode: nextMode,
+          ...(nextMode === 'ee' ? { eeScheduleId: today ? today.id : EE_SCHEDULE_NONE } : {}),
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const updateLmeStatsOverrides = useCallback(
+    (nextOverrides: Partial<Record<StatKey, number>>) => {
+      const cleaned: Partial<Record<StatKey, number>> = {};
+      for (const [k, v] of Object.entries(nextOverrides)) {
+        if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+          cleaned[k as StatKey] = v;
+        }
+      }
+      persistState({
+        ...state,
+        context: {
+          ...state.context,
+          lmeStatsOverrides: cleaned,
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const clearLmeStatsOverrides = useCallback(() => {
+    persistState({
+      ...state,
+      context: {
+        ...state.context,
+        lmeStatsOverrides: {},
+      },
+    });
+  }, [state, persistState]);
+
+  const setEeScheduleId = useCallback(
+    (scheduleId?: string | null) => {
+      if (!scheduleId || scheduleId === EE_SCHEDULE_NONE) {
+        persistState({
+          ...state,
+          context: {
+            ...state.context,
+            gameMode: 'ee',
+            eeScheduleId: EE_SCHEDULE_NONE,
+          },
+        });
+        return;
+      }
+      const target = resolveEeScheduleById(scheduleId);
+      persistState({
+        ...state,
+        context: {
+          ...state.context,
+          gameMode: 'ee',
+          eeScheduleId: target ? target.id : EE_SCHEDULE_NONE,
+        },
+      });
+    },
+    [state, persistState],
+  );
 
   const collectibleRecordMap = useMemo(
     () => evalContext.accountProfile?.collectibles ?? {},
@@ -354,8 +472,28 @@ export function useDamageCalcController({
   );
 
   const statRows = useMemo(
-    () => buildResultStatRows(snapshot.finalStats, state.loadout),
-    [snapshot.finalStats, state.loadout],
+    () => buildResultStatRows(snapshot.finalStats, state.loadout, gameMode),
+    [snapshot.finalStats, state.loadout, gameMode],
+  );
+
+  const statAttributionMap = useMemo(
+    () => buildStatAttributionMap(state.loadout, evalContext, snapshot.finalStats),
+    [state.loadout, evalContext, snapshot.finalStats],
+  );
+
+  const uptimeAttributionMap = useMemo(
+    () => buildUptimeAttributionMap(state.loadout, evalContext, snapshot.finalStats),
+    [state.loadout, evalContext, snapshot.finalStats],
+  );
+
+  const damageBreakdownGroups = useMemo(
+    () => buildDamageBreakdownGroups(state.loadout, evalContext),
+    [state.loadout, evalContext],
+  );
+
+  const damageBreakdown = useMemo(
+    () => buildDamageBreakdown(state.loadout, evalContext),
+    [state.loadout, evalContext],
   );
 
   const costItems = useMemo(() => buildCostSummaryItems(snapshot), [snapshot]);
@@ -573,9 +711,16 @@ export function useDamageCalcController({
   const openSettingsSheet = useCallback(() => {
     setBaseAtkInput(String(Math.round(snapshot.baseAtk)));
     setFinalAtkInput(String(Math.round(snapshot.finalAtk)));
-    setCalcModeDraft(state.context.calcMode === 'multiplier' ? 'multiplier' : 'damage');
+    setCalcModeDraft('damage');
+    setGameModeDraft(
+      state.context.gameMode === 'ee'
+        ? 'ee'
+        : state.context.gameMode === 'lme2'
+          ? 'lme2'
+          : 'lme1',
+    );
     setActiveSheet('settings');
-  }, [snapshot.baseAtk, snapshot.finalAtk, state.context.calcMode]);
+  }, [snapshot.baseAtk, snapshot.finalAtk, state.context.gameMode]);
 
   const openTechEditSheet = useCallback((techId: TechPartId) => {
     setEditingTechId(techId);
@@ -960,6 +1105,9 @@ export function useDamageCalcController({
   }, []);
 
   const openPetOptSheet = useCallback(() => {
+    if (!petOptFlow.running) {
+      petOptFlow.clearResult();
+    }
     petOptFlow.syncBudgetWithCurrentPets();
     setActiveSheet('pet-opt');
   }, [petOptFlow]);
@@ -1056,14 +1204,57 @@ export function useDamageCalcController({
       if (!(petId in XENO_PET_DATABASE)) return;
       const clamped = Math.max(0, Math.min(MAX_XENO_PET_STARS, Math.floor(nextStars || 0)));
       if (clamped === state.pets.stars[petId]) return;
+      const prevActiveSync = calcActiveStarSync(state.pets.stars, state.pets.active.petId);
+      const nextStarsMap = {
+        ...state.pets.stars,
+        [petId]: clamped,
+      };
+      const nextActiveSync = calcActiveStarSync(nextStarsMap, state.pets.active.petId);
+      const syncDelta = nextActiveSync - prevActiveSync;
+      const nextSyncOverride =
+        state.pets.syncRateOverride !== null && syncDelta !== 0
+          ? Math.max(0, Math.min(999, Math.round(state.pets.syncRateOverride + syncDelta)))
+          : state.pets.syncRateOverride;
       persistState({
         ...state,
         pets: {
           ...state.pets,
-          stars: {
-            ...state.pets.stars,
-            [petId]: clamped,
-          },
+          stars: nextStarsMap,
+          syncRateOverride: nextSyncOverride,
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const setPetStarsBatch = useCallback(
+    (patch: Partial<Record<XenoPetId, number>>) => {
+      const prevActiveSync = calcActiveStarSync(state.pets.stars, state.pets.active.petId);
+      const nextStarsMap = { ...state.pets.stars };
+      let changed = false;
+      for (const key of Object.keys(patch) as XenoPetId[]) {
+        if (!(key in XENO_PET_DATABASE)) continue;
+        const raw = patch[key];
+        if (typeof raw !== 'number' || !Number.isFinite(raw)) continue;
+        const clamped = Math.max(0, Math.min(MAX_XENO_PET_STARS, Math.floor(raw)));
+        if (nextStarsMap[key] !== clamped) {
+          nextStarsMap[key] = clamped;
+          changed = true;
+        }
+      }
+      if (!changed) return;
+      const nextActiveSync = calcActiveStarSync(nextStarsMap, state.pets.active.petId);
+      const syncDelta = nextActiveSync - prevActiveSync;
+      const nextSyncOverride =
+        state.pets.syncRateOverride !== null && syncDelta !== 0
+          ? Math.max(0, Math.min(999, Math.round(state.pets.syncRateOverride + syncDelta)))
+          : state.pets.syncRateOverride;
+      persistState({
+        ...state,
+        pets: {
+          ...state.pets,
+          stars: nextStarsMap,
+          syncRateOverride: nextSyncOverride,
         },
       });
     },
@@ -1122,14 +1313,9 @@ export function useDamageCalcController({
   const applyAttackSettings = useCallback(() => {
     const baseNum = parseNonNegInt(baseAtkInput);
     const finalNum = parseNonNegInt(finalAtkInput);
-    const atkEquip =
-      (snapshot.finalStats.atkEquip ?? 0) * ((snapshot.finalStats.atkEquipPercent ?? 0) / 100 + 1);
-    const atkHero =
-      (snapshot.finalStats.atkHero ?? 0) * ((snapshot.finalStats.atkHeroPercent ?? 0) / 100 + 1);
-    const atkStaticBase = atkEquip + atkHero;
-    const atkFinalStat = snapshot.finalStats.atkFinal ?? 0;
-    const minBase = Math.round(atkStaticBase);
-    const minFinal = Math.round(atkFinalStat);
+    const residualsSeed = deriveExternalAttackResiduals(0, 0, snapshot.finalStats);
+    const minBase = Math.round(residualsSeed.systemBaseAtk);
+    const minFinal = Math.round(residualsSeed.systemFinalAtk);
 
     if (baseNum === null || baseNum < minBase) {
       platform.feedback.toast(`基础攻击需在 ${minBase} 以上`);
@@ -1148,19 +1334,117 @@ export function useDamageCalcController({
       return;
     }
 
+    const nextResiduals = deriveExternalAttackResiduals(baseNum, finalNum, snapshot.finalStats);
+    const nextGameMode: 'lme1' | 'lme2' | 'ee' =
+      gameModeDraft === 'ee' ? 'ee' : gameModeDraft === 'lme2' ? 'lme2' : 'lme1';
     persistState({
       ...state,
       context: {
         ...state.context,
-        gameMode: 'lme',
-        calcMode: calcModeDraft,
-        atkBase: baseNum - atkStaticBase,
-        atkFinal: finalNum - atkFinalStat,
+        gameMode: nextGameMode,
+        ...(nextGameMode === 'ee' && !state.context.eeScheduleId
+          ? { eeScheduleId: resolveExactTodayEeBoss()?.id ?? EE_SCHEDULE_NONE }
+          : {}),
+        calcMode: 'damage',
+        atkBase: nextResiduals.atkBase,
+        atkFinal: nextResiduals.atkFinal,
       },
     });
     setActiveSheet('closed');
     platform.feedback.toast('前置条件已更新', 'success');
-  }, [baseAtkInput, finalAtkInput, calcModeDraft, snapshot.finalStats, state, persistState, platform]);
+  }, [baseAtkInput, finalAtkInput, gameModeDraft, snapshot.finalStats, state, persistState, platform]);
+
+  const inputMode: DamageCalcInputMode = state.inputMode === 'simple' ? 'simple' : 'normal';
+  const simplePanel: SimpleModePanelSnapshot | null = state.simplePanel ?? null;
+
+  const openSimpleStatsVerifySheet = useCallback(() => {
+    setActiveSheet('simple-stats-verify');
+  }, []);
+
+  const setInputMode = useCallback(
+    (nextMode: DamageCalcInputMode) => {
+      if (nextMode === inputMode) return;
+      if (nextMode === 'normal') {
+        const nextContext = state.simplePanel?.hasPage1
+          ? syncSimplePanelToNormalContext(state, state.simplePanel)
+          : state.context;
+        persistState({
+          ...state,
+          inputMode: 'normal',
+          context: nextContext,
+        });
+      } else {
+        persistState({
+          ...state,
+          inputMode: 'simple',
+        });
+      }
+    },
+    [inputMode, persistState, state],
+  );
+
+  const applySimplePanel = useCallback(
+    (panelInput: Omit<SimpleModePanelSnapshot, 'anchorLoadout' | 'updatedAt'>) => {
+      const fullPanel: SimpleModePanelSnapshot = {
+        ...panelInput,
+        anchorLoadout: cloneLoadout(state.loadout),
+        updatedAt: Date.now(),
+      };
+      const syncedContext = fullPanel.hasPage1
+        ? syncSimplePanelToNormalContext(state, fullPanel)
+        : state.context;
+      persistState({
+        ...state,
+        inputMode: 'simple',
+        simplePanel: fullPanel,
+        context: syncedContext,
+      });
+      setActiveSheet('closed');
+      platform.feedback.toast('详细属性已校准', 'success');
+    },
+    [persistState, platform, state],
+  );
+
+  const applyNormalAttackPair = useCallback(
+    (baseAtk: number, finalAtk: number, options?: { silent?: boolean }): boolean => {
+      const residualsSeed = deriveExternalAttackResiduals(0, 0, snapshot.finalStats);
+      const minBase = Math.round(residualsSeed.systemBaseAtk);
+      const minFinal = Math.round(residualsSeed.systemFinalAtk);
+
+      if (!Number.isFinite(baseAtk) || baseAtk < minBase) {
+        if (!options?.silent) platform.feedback.toast(`基础攻击需在 ${minBase} 以上`);
+        return false;
+      }
+      if (baseAtk > MAX_ATTACK_INPUT) {
+        if (!options?.silent) platform.feedback.toast(`基础攻击不能超过 ${MAX_ATTACK_INPUT}`);
+        return false;
+      }
+      if (!Number.isFinite(finalAtk) || finalAtk < minFinal) {
+        if (!options?.silent) platform.feedback.toast(`最终攻击需在 ${minFinal} 以上`);
+        return false;
+      }
+      if (finalAtk > MAX_ATTACK_INPUT) {
+        if (!options?.silent) platform.feedback.toast(`最终攻击不能超过 ${MAX_ATTACK_INPUT}`);
+        return false;
+      }
+
+      const nextResiduals = deriveExternalAttackResiduals(baseAtk, finalAtk, snapshot.finalStats);
+      persistState({
+        ...state,
+        context: {
+          ...state.context,
+          calcMode: 'damage',
+          atkBase: nextResiduals.atkBase,
+          atkFinal: nextResiduals.atkFinal,
+        },
+      });
+      if (!options?.silent) {
+        platform.feedback.toast('攻击力已更新', 'success');
+      }
+      return true;
+    },
+    [persistState, platform, snapshot.finalStats, state],
+  );
 
   const closeMountSheet = useCallback(() => {
     setActiveSheet('closed');
@@ -1174,6 +1458,79 @@ export function useDamageCalcController({
     persistState,
     closeSheet: closeMountSheet,
   });
+
+  const guildState: GuildConfigState = useMemo(
+    () => sanitizeGuildConfig(state.guild),
+    [state.guild],
+  );
+
+  const setClanLevel = useCallback(
+    (level: number) => {
+      const clamped = Math.max(
+        CLAN_LEVEL_MIN,
+        Math.min(CLAN_LEVEL_MAX, Math.round(level)),
+      );
+      if (clamped === guildState.clanLevel) return;
+      persistState({
+        ...state,
+        guild: {
+          ...guildState,
+          clanLevel: clamped,
+        },
+      });
+    },
+    [guildState, persistState, state],
+  );
+
+  const setTurfValue = useCallback(
+    (stat: TurfStatKey, slotIndex: number, value: number) => {
+      const nextArr = [...guildState.turf[stat]];
+      if (slotIndex < 0 || slotIndex >= nextArr.length) return;
+      if (nextArr[slotIndex] === value) return;
+      nextArr[slotIndex] = value;
+      persistState({
+        ...state,
+        guild: sanitizeGuildConfig({
+          ...guildState,
+          turf: {
+            ...guildState.turf,
+            [stat]: nextArr,
+          },
+        }),
+      });
+    },
+    [guildState, persistState, state],
+  );
+
+  const maxGuild = useCallback(() => {
+    persistState({
+      ...state,
+      guild: createFullGuildConfig(),
+    });
+  }, [persistState, state]);
+
+  const clearGuild = useCallback(() => {
+    persistState({
+      ...state,
+      guild: createEmptyGuildConfig(),
+    });
+  }, [persistState, state]);
+
+  const setTurfBatch = useCallback(
+    (nextTurf: Partial<Record<TurfStatKey, number[]>>) => {
+      persistState({
+        ...state,
+        guild: sanitizeGuildConfig({
+          ...guildState,
+          turf: {
+            ...guildState.turf,
+            ...nextTurf,
+          },
+        }),
+      });
+    },
+    [guildState, persistState, state],
+  );
 
   const mountsState: MountsConfigState = state.mounts ?? createEmptyMountsState();
 
@@ -1260,7 +1617,10 @@ export function useDamageCalcController({
         placements,
         setActive: setActive || mountsState.activeMountId === null,
       });
-      updateMountsState(next);
+      // 若尚未记录外部最终攻击基线，则以 0 基线接入实盘零件 fixedAtk，确保立即联动面板最终攻击
+      updateMountsState(
+        next.referenceFixedAtk == null ? { ...next, referenceFixedAtk: 0 } : next,
+      );
       setActiveSheet('closed');
       platform.feedback.toast('已更新载具实盘快照', 'success');
     },
@@ -1299,6 +1659,8 @@ export function useDamageCalcController({
     state,
     snapshot,
     statRows,
+    statAttributionMap,
+    uptimeAttributionMap,
     costItems,
     statsExpanded,
     setStatsExpanded,
@@ -1313,6 +1675,17 @@ export function useDamageCalcController({
     calcModeDraft,
     setCalcModeDraft,
     setCalcMode,
+    gameMode,
+    gameModeDraft,
+    setGameModeDraft,
+    todayEeBoss,
+    activeEeBoss: activeEeMeta?.entry ?? null,
+    activeEeAffixes: activeEeMeta?.affixes ?? [],
+    setGameMode,
+    setEeScheduleId,
+    lmeStatsOverrides: state.context.lmeStatsOverrides ?? {},
+    updateLmeStatsOverrides,
+    clearLmeStatsOverrides,
     applyAttackSettings,
     handleStarChange,
     handleSwapSlotGear,
@@ -1388,10 +1761,17 @@ export function useDamageCalcController({
     commitPetSlot,
     setPetSlotPet,
     setPetStar,
+    setPetStarsBatch,
     setPetSlotSkill,
     setPetSyncRateOverride,
     petOptFlow,
     mounts: mountsState,
+    guild: guildState,
+    setClanLevel,
+    setTurfValue,
+    setTurfBatch,
+    maxGuild,
+    clearGuild,
     mountOptFlow,
     setActiveMount,
     setMountStars,
@@ -1401,7 +1781,15 @@ export function useDamageCalcController({
     removeBagPart,
     openMountScanSheet,
     openMountOptSheet,
+    inputMode,
+    simplePanel,
+    setInputMode,
+    applySimplePanel,
+    applyNormalAttackPair,
+    openSimpleStatsVerifySheet,
     evalContext,
+    damageBreakdown,
+    damageBreakdownGroups,
     ...opt,
   };
 }

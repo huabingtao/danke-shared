@@ -12,6 +12,7 @@ import {
   PASSIVE_AFFECTED_SKILLS,
   REVIVAL_INV_DURATION,
   SIO_BASE_STATS,
+  SIO_EE_SKILL_SLOTS,
   SIO_TRANSMUTE_CONDITIONS,
   TOUGHENED_DURATION,
   ZEALOT_DURATION,
@@ -21,6 +22,10 @@ import {
   getTransmuteEffectValue,
 } from '../constants/sio-database';
 import type { StatKey } from '../constants/stat-keys';
+import {
+  EVO_TREE_NODES,
+  type TurfStatKey,
+} from '../constants/guild-database';
 import type { TechModeId } from '../constants/tech-database';
 import type { AccountProfile, SioCalcMode, SioGameMode } from '../types/account-profile';
 import {
@@ -37,6 +42,11 @@ import {
   aggregateCollectibles,
   type CollectibleSetFlagsResult,
 } from './collectible-eval';
+import {
+  resolveExtraSubsystemContributions,
+  type ExternalSubsystemContributor,
+} from './subsystem-registry';
+import type { StatTracer } from './stat-tracer';
 import type { CollectibleEntryConfig } from '../types/account-profile';
 
 export type CollectibleSetFlags = CollectibleSetFlagsResult;
@@ -120,6 +130,7 @@ function buildTechRuntimeSlice(agg: TechAggregationResult): TechRuntimeSlice {
 export interface CombatContextLike {
   atkBase?: number;
   atkFinal?: number;
+  baseAtkPercent?: number;
   baseCritRate: number;
   baseCritDamage: number;
   baseSkillDamage: number;
@@ -129,12 +140,14 @@ export interface CombatContextLike {
   baseWeakened?: number;
   baseChilled?: number;
   baseLaceration?: number;
+  baseDivineFire?: number;
   baseDamageBoss?: number;
   baseDamageDealt?: number;
   baseChilledUptime?: number;
   basePoisonedUptime?: number;
   baseWeakenedUptime?: number;
   baseLacerationUptime?: number;
+  baseDivineFireUptime?: number;
   equipLevel: number;
   ultimateInfiniteSourceStars: number;
   gravitySingularityStars: number;
@@ -144,12 +157,17 @@ export interface CombatContextLike {
   activeSkills?: readonly string[];
   revives?: readonly number[];
   accountProfile?: AccountProfile;
+  /** 面向未来新增配置分类的可扩展属性贡献器 */
+  extraContributors?: readonly ExternalSubsystemContributor[];
 }
 
 /**
  * 将 CombatContext 与可选的完整 10 大系统 AccountProfile 统一归并为引擎运行时上下文
  */
-export function resolveCombatRuntime(ctx: CombatContextLike): ResolvedCombatRuntime {
+export function resolveCombatRuntime(
+  ctx: CombatContextLike,
+  tracer?: StatTracer,
+): ResolvedCombatRuntime {
   const profile = ctx.accountProfile;
   const gameMode: SioGameMode = profile?.meta.gameMode ?? ctx.gameMode ?? 'lme';
   const calcMode: SioCalcMode = profile?.settings.calcMode ?? ctx.calcMode ?? 'multiplier';
@@ -180,6 +198,7 @@ export function resolveCombatRuntime(ctx: CombatContextLike): ResolvedCombatRunt
     cols,
     profile?.customSets,
     ctx.redCollectibleSetsActive,
+    tracer,
   );
   const ultimateInfiniteSourceStars =
     cols['Ultimate Infinite Source']?.stars ?? ctx.ultimateInfiniteSourceStars ?? 0;
@@ -199,16 +218,33 @@ export function resolveCombatRuntime(ctx: CombatContextLike): ResolvedCombatRunt
     voidNeckBoostUptime: SIO_BASE_STATS.voidNeckBoostUptime,
   };
 
-  const add = (key: StatKey, value: number | undefined) => {
+  const addUntraced = (key: StatKey, value: number | undefined) => {
     if (!value) return;
     baseStaticStats[key] = (baseStaticStats[key] ?? 0) + value;
   };
 
+  const add = (key: StatKey, value: number | undefined, leaf?: string) => {
+    if (!value) return;
+    baseStaticStats[key] = (baseStaticStats[key] ?? 0) + value;
+    if (tracer) tracer.add(key, value, leaf);
+  };
+
   // 叠加 CombatContext 显式基础面板（注意 critDamage 基线为 200%，若 ctx 传入 >=200 视为总底数）
-  add('critRate', ctx.baseCritRate);
   if (ctx.baseCritDamage !== undefined) {
     baseStaticStats.critDamage = Math.max(200, ctx.baseCritDamage);
   }
+  if (tracer) {
+    tracer.enter('baseDefault');
+    for (const [k, v] of Object.entries(baseStaticStats)) {
+      if (typeof v === 'number' && v !== 0) {
+        tracer.add(k as StatKey, v);
+      }
+    }
+    tracer.leave();
+    tracer.enter('ctxBase');
+  }
+  add('atkPercent', ctx.baseAtkPercent);
+  add('critRate', ctx.baseCritRate);
   add('skillDamage', ctx.baseSkillDamage);
   add('shieldDamage', ctx.baseShieldDamage);
   add('vulnerability', ctx.baseVulnerability);
@@ -216,49 +252,77 @@ export function resolveCombatRuntime(ctx: CombatContextLike): ResolvedCombatRunt
   add('weakened', ctx.baseWeakened);
   add('chilled', ctx.baseChilled);
   add('laceration', ctx.baseLaceration);
+  add('divineFire', ctx.baseDivineFire);
   add('damageBoss', ctx.baseDamageBoss);
   add('damageDealt', ctx.baseDamageDealt);
   add('chilledUptime', ctx.baseChilledUptime);
   add('poisonedUptime', ctx.basePoisonedUptime);
   add('weakenedUptime', ctx.baseWeakenedUptime);
   add('lacerationUptime', ctx.baseLacerationUptime);
+  add('divineFireUptime', ctx.baseDivineFireUptime);
+  if (tracer) tracer.leave();
 
   // 叠加局内被动技能 (HP Bullet -> hpBulletBoost: 50)
   const skillStats = calcSkills(skillsRecord);
+  if (tracer) tracer.enter('passiveSkills');
   for (const [k, v] of Object.entries(skillStats)) {
     if (typeof v === 'number' && Number.isFinite(v)) {
       add(k as StatKey, v);
     }
   }
+  if (tracer) tracer.leave();
 
   // 叠加回响局内技能词条 (mod 78304)
   if (gameMode === 'ee' && profile?.meta.eeSkills?.length) {
-    const eeStats = calcEeSkillStats(profile.meta.eeSkills);
-    for (const [k, v] of Object.entries(eeStats)) {
-      if (typeof v === 'number' && Number.isFinite(v)) {
-        add(k as StatKey, v);
+    if (tracer) {
+      tracer.enter('eeSkill');
+      const eeSkills = profile.meta.eeSkills;
+      for (let slotIdx = 0; slotIdx < eeSkills.length; slotIdx++) {
+        const choiceIdx = eeSkills[slotIdx];
+        const entry = SIO_EE_SKILL_SLOTS[slotIdx]?.[choiceIdx];
+        if (!entry) continue;
+        tracer.enter(`${slotIdx}_${choiceIdx}`, {
+          slotIdx,
+          choiceIdx,
+          name: entry.name,
+          eeOmnipower: profile.meta.eeOmnipower ?? '',
+        });
+        for (const [k, v] of Object.entries(entry.stats)) {
+          if (typeof v === 'number' && Number.isFinite(v)) {
+            add(k as StatKey, v);
+          }
+        }
+        tracer.leave();
+      }
+      tracer.leave();
+    } else {
+      const eeStats = calcEeSkillStats(profile.meta.eeSkills);
+      for (const [k, v] of Object.entries(eeStats)) {
+        if (typeof v === 'number' && Number.isFinite(v)) {
+          addUntraced(k as StatKey, v);
+        }
       }
     }
   }
 
   // 叠加特工系统（全员光环 / 主战被动 / 同调协同 / 连携技能 / 矩阵小队，含 Taloxa 裂伤覆盖率）
-  const survivorAgg = aggregateSurvivors(profile, skillsRecord, gameMode);
+  const survivorAgg = aggregateSurvivors(profile, skillsRecord, gameMode, tracer);
   for (const [k, v] of Object.entries(survivorAgg.stats)) {
     if (typeof v === 'number' && Number.isFinite(v)) {
-      add(k as StatKey, v);
+      addUntraced(k as StatKey, v);
     }
   }
 
   // 叠加收藏品系统（单品自身×1.33 / 全局 38 套装 / 4 组自定义收藏组）
   for (const [k, v] of Object.entries(collectibleAgg.stats)) {
     if (typeof v === 'number' && Number.isFinite(v)) {
-      add(k as StatKey, v);
+      addUntraced(k as StatKey, v);
     }
   }
 
   // 叠加异世宠物系统（出战 + 6 助战槽技能 / 全员10星光环 / 10行觉醒矩阵 / 共鸣乘区 / 异宠直伤）
   let xenoResMultDeltaEvolved = 0;
-  if (profile?.xenoPets?.active?.petId) {
+  if (profile?.xenoPets) {
     const elaineResDmg = survivorAgg.stats.elaineXenoResDamage ?? 0;
     const heroResDmgBase = (survivorAgg.stats.xenoResDamage ?? 0) + elaineResDmg;
     const heroResDmgEvolved = (survivorAgg.stats.xenoResDamage ?? 0) + elaineResDmg * 1.2;
@@ -267,14 +331,18 @@ export function resolveCombatRuntime(ctx: CombatContextLike): ResolvedCombatRunt
       (collectibleAgg.stats.xenoSyncRate ?? 0);
     const colResDur = collectibleAgg.stats.xenoResDuration ?? 0;
     const twValues = profile.meta.teamwork ? Object.values(profile.meta.teamwork) : undefined;
-    const petStats = aggregateXenoPetStats(profile.xenoPets, {
-      heroXenoResDamage: heroResDmgBase,
-      externalSyncRate,
-      collectibleXenoResDuration: colResDur,
-      mainHero: profile.meta.mainHero,
-      heroes: profile.heroes,
-      teamwork: twValues,
-    });
+    const petStats = aggregateXenoPetStats(
+      profile.xenoPets,
+      {
+        heroXenoResDamage: heroResDmgBase,
+        externalSyncRate,
+        collectibleXenoResDuration: colResDur,
+        mainHero: profile.meta.mainHero,
+        heroes: profile.heroes,
+        teamwork: twValues,
+      },
+      tracer,
+    );
     if (elaineResDmg > 0) {
       const petStatsEvolved = aggregateXenoPetStats(profile.xenoPets, {
         heroXenoResDamage: heroResDmgEvolved,
@@ -291,8 +359,9 @@ export function resolveCombatRuntime(ctx: CombatContextLike): ResolvedCombatRunt
       if (typeof v !== 'number' || !Number.isFinite(v)) continue;
       if (k === 'xenoSyncRate') {
         baseStaticStats.xenoSyncRate = v;
+        if (tracer) tracer.set('xenoSyncRate', v, 'syncRate', undefined, 'all');
       } else {
-        add(k as StatKey, v);
+        addUntraced(k as StatKey, v);
       }
     }
   }
@@ -325,24 +394,27 @@ export function resolveCombatRuntime(ctx: CombatContextLike): ResolvedCombatRunt
     eeSkills: profile?.meta.eeSkills,
     eeBoss: profile?.meta.eeBoss,
   });
-  const techAggEvolved = aggregateTechsAndSkills({
-    techs: techsMap,
-    skills: skillsRecord,
-    evolvePassives: true,
-    cooldownReduction: cdEvolved,
-    calcMode,
-    gameMode,
-    collectibles: profile?.collectibles,
-    upgradedCollectibles: collectibleAgg.upgradedCollectibles,
-    eeOmnipower: profile?.meta.eeOmnipower,
-    eeSkills: profile?.meta.eeSkills,
-    eeBoss: profile?.meta.eeBoss,
-  });
+  const techAggEvolved = aggregateTechsAndSkills(
+    {
+      techs: techsMap,
+      skills: skillsRecord,
+      evolvePassives: true,
+      cooldownReduction: cdEvolved,
+      calcMode,
+      gameMode,
+      collectibles: profile?.collectibles,
+      upgradedCollectibles: collectibleAgg.upgradedCollectibles,
+      eeOmnipower: profile?.meta.eeOmnipower,
+      eeSkills: profile?.meta.eeSkills,
+      eeBoss: profile?.meta.eeBoss,
+    },
+    tracer,
+  );
 
   for (const [k, v] of Object.entries(techAggEvolved.globalStats)) {
     if (k === 'resonanceMultiplier') continue;
     if (typeof v === 'number' && Number.isFinite(v)) {
-      add(k as StatKey, v);
+      addUntraced(k as StatKey, v);
     }
   }
 
@@ -351,30 +423,89 @@ export function resolveCombatRuntime(ctx: CombatContextLike): ResolvedCombatRunt
 
   // 叠加载具系统（支持 SIO 汇总模式与实盘棋盘模式；放在外围其他系统之后以提供完整中毒基线供战马 8 线判定）
   if (profile?.mountsConfig) {
-    const mountAgg = aggregateMountStats(profile.mountsConfig, {
-      externalPoisonedPercent: baseStaticStats.poisoned ?? 0,
-    });
+    const mountAgg = aggregateMountStats(
+      profile.mountsConfig,
+      {
+        externalPoisonedPercent: baseStaticStats.poisoned ?? 0,
+      },
+      tracer,
+    );
     for (const [k, v] of Object.entries(mountAgg.stats)) {
       if (typeof v === 'number' && Number.isFinite(v)) {
-        add(k as StatKey, v);
+        addUntraced(k as StatKey, v);
       }
     }
   }
 
+  // 叠加公会领地（turf）与进化树（evoTree）
+  if (profile) {
+    const guildBaked = Boolean(profile.guildPanelBaked);
+    if (tracer) tracer.enter('guild');
+    if (profile.turf) {
+      for (const [stat, values] of Object.entries(profile.turf)) {
+        if (!Array.isArray(values)) continue;
+        if (guildBaked && stat !== 'lme1Damage' && stat !== 'lme2Damage') continue;
+        for (let idx = 0; idx < values.length; idx++) {
+          const val = values[idx];
+          if (typeof val !== 'number' || !Number.isFinite(val) || val === 0) continue;
+          if (tracer) tracer.enter('turf', { stat: stat as TurfStatKey, idx });
+          add(stat as StatKey, val);
+          if (tracer) tracer.leave();
+        }
+      }
+    }
+    if (!guildBaked && profile.evoTree) {
+      for (const [nodeId, enabled] of Object.entries(profile.evoTree)) {
+        if (!enabled) continue;
+        const node = EVO_TREE_NODES[nodeId];
+        if (!node) continue;
+        if (tracer) tracer.enter('evoTree', { nodeId });
+        for (const [k, v] of Object.entries(node.stats)) {
+          if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
+            add(k as StatKey, v);
+          }
+        }
+        if (tracer) tracer.leave();
+      }
+    }
+    if (tracer) tracer.leave();
+  }
+
   // 叠加 AccountProfile 外部汇总属性（用户后续补基础数值表或导入 sio-tools 配置时自动生效）
   if (profile?.externalBaseStats) {
+    if (tracer) tracer.enter('externalBaseStats');
     for (const [k, v] of Object.entries(profile.externalBaseStats)) {
       if (typeof v === 'number' && Number.isFinite(v)) {
         add(k as StatKey, v);
       }
     }
+    if (tracer) tracer.leave();
   }
   if (profile?.lmeStatsOverrides) {
+    if (tracer) tracer.enter('lmeStatsOverrides', { gameMode });
     for (const [k, v] of Object.entries(profile.lmeStatsOverrides)) {
       if (typeof v === 'number' && Number.isFinite(v)) {
         add(k as StatKey, v);
       }
     }
+    if (tracer) tracer.leave();
+  }
+
+  // 叠加未来扩展子系统（通过 ExternalSubsystemContributor 注册的新分类）
+  const extraContributions = resolveExtraSubsystemContributions(ctx.extraContributors, {
+    profile,
+    gameMode,
+    accumulatedStats: baseStaticStats,
+  });
+  for (let i = 0; i < extraContributions.length; i++) {
+    const contrib = extraContributions[i];
+    if (tracer) tracer.enter('extraContributors', { id: contrib.id, labelZh: contrib.labelZh ?? contrib.id });
+    for (const [k, v] of Object.entries(contrib.stats)) {
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        add(k as StatKey, v);
+      }
+    }
+    if (tracer) tracer.leave();
   }
 
   const eeOmnipowerTwinLance =

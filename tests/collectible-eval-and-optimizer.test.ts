@@ -64,12 +64,12 @@ function makeZeroLoadout(): LoadoutMap {
 }
 
 describe('Collectibles Database & Assets Integrity', () => {
-  it('covers all 78 normal collectibles (2 Supreme + 36 Legend + 40 Epic) and 38 official sets with valid PNGs', () => {
+  it('covers all 78 normal collectibles (2 Supreme + 36 Legend + 40 Epic) and 39 official sets with valid PNGs', () => {
     expect(SUPREME_COLLECTIBLE_IDS).toHaveLength(2);
     expect(LEGEND_COLLECTIBLE_IDS).toHaveLength(36);
     expect(EPIC_COLLECTIBLE_IDS).toHaveLength(40);
     expect(NORMAL_COLLECTIBLE_IDS).toHaveLength(78);
-    expect(COLLECTIBLE_SET_IDS).toHaveLength(38);
+    expect(COLLECTIBLE_SET_IDS).toHaveLength(39);
     expect(CUSTOM_SET_DEFINITIONS).toHaveLength(4);
     expect(CUSTOM_SET_DEFINITIONS.map((d) => [d.size, d.maxLevel])).toEqual([
       [4, 4],

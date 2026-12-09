@@ -39,6 +39,7 @@ export interface DamageCalcCollapsedState {
   collectibleRoster?: boolean;
   pets?: boolean;
   mounts?: boolean;
+  guild?: boolean;
 }
 
 export interface TechOptConfigState {

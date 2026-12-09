@@ -23,6 +23,7 @@ import {
   type XenoSkillId,
 } from '../constants/pet-database';
 import type { StatKey } from '../constants/stat-keys';
+import type { StatTracer } from './stat-tracer';
 import type { HeroEntryConfig } from '../types/account-profile';
 
 export type XenoSkillTuple = [
@@ -156,12 +157,18 @@ export function calcXenoPetResourceSummary(
   return { cores, crystals, unlockedAssistSlots, nextUnlockAt };
 }
 
-function addStats(out: PartialPetStats, patch: PartialPetStats | undefined): void {
+function addStats(
+  out: PartialPetStats,
+  patch: PartialPetStats | undefined,
+  tracer?: StatTracer,
+  leaf?: string,
+): void {
   if (!patch) return;
   for (const [k, v] of Object.entries(patch)) {
     if (typeof v !== 'number' || !Number.isFinite(v) || v === 0) continue;
     const key = k as StatKey;
     out[key] = (out[key] ?? 0) + v;
+    if (tracer) tracer.add(key, v, leaf);
   }
 }
 
@@ -169,12 +176,14 @@ function addThresholdStats(
   out: PartialPetStats,
   table: Partial<Record<number, PartialPetStats>> | undefined,
   starVal: number,
+  tracer?: StatTracer,
+  useReqAsLeaf = false,
 ): void {
   if (!table) return;
   for (const [k, patch] of Object.entries(table)) {
     const req = Number(k);
     if (Number.isFinite(req) && req <= starVal) {
-      addStats(out, patch);
+      addStats(out, patch, tracer, useReqAsLeaf ? String(req) : undefined);
     }
   }
 }
@@ -193,7 +202,10 @@ export function calcElainePetAwakeningCap(
   return s >= 7 ? 2 : 0;
 }
 
-export function calcXenoPetAwakeningBonuses(stars: Record<XenoPetId, number>): PartialPetStats {
+export function calcXenoPetAwakeningBonuses(
+  stars: Record<XenoPetId, number>,
+  tracer?: StatTracer,
+): PartialPetStats {
   const out: PartialPetStats = {};
   for (const row of XENO_PET_AWAKENING_ROWS) {
     let count = 0;
@@ -203,6 +215,7 @@ export function calcXenoPetAwakeningBonuses(stars: Record<XenoPetId, number>): P
     const val = row.values[Math.min(count, row.values.length - 1)] ?? 0;
     if (val !== 0) {
       out[row.stat] = (out[row.stat] ?? 0) + val;
+      if (tracer) tracer.add(row.stat, val);
     }
   }
   return out;
@@ -313,34 +326,48 @@ export interface AggregateXenoPetsOptions {
 export function aggregateXenoPetStats(
   pets: XenoPetsConfigState | undefined,
   options: AggregateXenoPetsOptions = {},
+  tracer?: StatTracer,
 ): PartialPetStats {
-  if (!pets || !pets.active.petId) return {};
+  if (!pets) return {};
 
-  const activeId = pets.active.petId;
-  const activeDef = XENO_PET_DATABASE[activeId];
-  if (!activeDef) return {};
-
-  const activeStars = pets.stars[activeId] ?? 0;
   const out: PartialPetStats = {};
+  if (tracer) tracer.enter('xenoPets');
 
-  // 1. 出战异宠自身星级词条
-  addThresholdStats(out, activeDef.stars, activeStars);
-
-  // 2. 全员 7 只异宠 10 星全局光环
+  // 2. 全员 7 只异宠 10 星全局光环（即使未选出战宠，已升星异宠的全局光环与觉醒矩阵仍生效）
   for (const id of XENO_PET_IDS) {
-    addThresholdStats(out, XENO_PET_DATABASE[id].globalStars, pets.stars[id] ?? 0);
+    if (tracer) tracer.enter('global10', { petId: id });
+    addThresholdStats(out, XENO_PET_DATABASE[id].globalStars, pets.stars[id] ?? 0, tracer);
+    if (tracer) tracer.leave();
   }
 
   // 3. 全员 10 行觉醒星级联动矩阵
-  const awakening = calcXenoPetAwakeningBonuses(pets.stars);
+  if (tracer) tracer.enter('awakening');
+  const awakening = calcXenoPetAwakeningBonuses(pets.stars, tracer);
   addStats(out, awakening);
+  if (tracer) tracer.leave();
+
+  const activeId = pets.active.petId;
+  const activeDef = activeId ? XENO_PET_DATABASE[activeId] : undefined;
+  if (!activeId || !activeDef) {
+    if (tracer) tracer.leave();
+    return out;
+  }
+
+  const activeStars = pets.stars[activeId] ?? 0;
+
+  // 1. 出战异宠自身星级词条
+  if (tracer) tracer.enter('activeStar', { petId: activeId, stars: activeStars });
+  addThresholdStats(out, activeDef.stars, activeStars, tracer, true);
+  if (tracer) tracer.leave();
 
   // 4. 伊莲娜专属助战位 1 星级词条联动
   const elaineCap = calcElainePetAwakeningCap(options.mainHero, options.heroes, options.teamwork);
   const assist0Pet = elaineCap > 0 ? pets.assists[0]?.petId : null;
   if (assist0Pet && assist0Pet !== activeId) {
     const assistStars = Math.min(pets.stars[assist0Pet] ?? 0, elaineCap);
-    addThresholdStats(out, XENO_PET_DATABASE[assist0Pet].stars, assistStars);
+    if (tracer) tracer.enter('elaineAssistStar', { petId: assist0Pet, stars: assistStars });
+    addThresholdStats(out, XENO_PET_DATABASE[assist0Pet].stars, assistStars, tracer, true);
+    if (tracer) tracer.leave();
   }
 
   // 5. 出战 + 已解锁助战槽位的 4 技能动态汇总
@@ -353,6 +380,50 @@ export function aggregateXenoPetStats(
   out.weakened = (out.weakened ?? 0) + panel.weakened;
   out.chilled = (out.chilled ?? 0) + panel.chilled;
   out.atkPercent = (out.atkPercent ?? 0) + panel.atkPercent;
+
+  if (tracer) {
+    tracer.set('xenoSyncRate', panel.effectiveSyncRate, 'syncRate', undefined, 'current');
+    tracer.enter('panelBase', { petId: activeId });
+    tracer.add('xenoResChance', 10);
+    tracer.add('xenoResDamage', 10);
+    tracer.leave();
+
+    let rawPanelChance = 10;
+    const activeSkills = pets.active?.skills ?? [];
+    for (let i = 0; i < activeSkills.length; i++) {
+      const sk = activeSkills[i];
+      if (!sk) continue;
+      const val = getXenoSkillValue(sk, activeStars);
+      if (val > 0) {
+        if (sk === 'xenoResChance') rawPanelChance += val;
+        tracer.enter('activeSkill', { petId: activeId, skill: sk });
+        tracer.add(sk, val);
+        tracer.leave();
+      }
+    }
+    const resSummary = calcXenoPetResourceSummary(pets.stars);
+    const assistSlots = pets.assists.slice(0, resSummary.unlockedAssistSlots);
+    for (let sIdx = 0; sIdx < assistSlots.length; sIdx++) {
+      const slot = assistSlots[sIdx];
+      if (!slot?.petId || !isXenoPetId(slot.petId)) continue;
+      const aStars = Math.min(MAX_XENO_PET_STARS, Math.max(0, Math.floor(pets.stars[slot.petId] ?? 0)));
+      for (const sk of slot.skills ?? []) {
+        if (!sk) continue;
+        const val = getXenoSkillValue(sk, aStars);
+        if (val > 0) {
+          if (sk === 'xenoResChance') rawPanelChance += val;
+          tracer.enter('assistSkill', { petId: slot.petId, slotIdx: sIdx, skill: sk });
+          tracer.add(sk, val);
+          tracer.leave();
+        }
+      }
+    }
+    if (rawPanelChance > 100) {
+      tracer.enter('panelClamp', { petId: activeId });
+      tracer.clamp('xenoResChance', rawPanelChance, 100, 'panelChanceCap');
+      tracer.leave();
+    }
+  }
 
   // 6. 衍生核心乘区：xenoResMultiplier & xenoDamage & elainePetDamage
   const clampedChance = Math.max(0, Math.min(100, out.xenoResChance ?? 0));
@@ -372,6 +443,15 @@ export function aggregateXenoPetStats(
     const aDef = XENO_PET_DATABASE[assist0Pet];
     const aStars = Math.min(pets.stars[assist0Pet] ?? 0, elaineCap);
     out.elainePetDamage = (aDef.damage[aStars] ?? 0) * aDef.baseDamage;
+  }
+
+  if (tracer) {
+    tracer.enter('derived', { petId: activeId });
+    tracer.add('xenoResMultiplier', out.xenoResMultiplier);
+    tracer.add('xenoDamage', out.xenoDamage);
+    if (out.elainePetDamage) tracer.add('elainePetDamage', out.elainePetDamage);
+    tracer.leave();
+    tracer.leave();
   }
 
   return out;

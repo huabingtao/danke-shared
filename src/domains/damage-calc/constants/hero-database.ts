@@ -495,6 +495,11 @@ export const COMMON_HERO_IDS: readonly SurvivorHeroId[] = UI_VISIBLE_HERO_IDS.fi
   (id) => HERO_DATABASE[id].rarity === 'Common',
 );
 
+/** 海绵宝宝海底联动特工（4 人：海绵宝宝 / 派大星 / 珊迪 / 章鱼哥） */
+export const BIKINI_BOTTOM_HERO_IDS: readonly SurvivorHeroId[] = ALL_HERO_IDS.filter(
+  (id) => Boolean(HERO_DATABASE[id].isBikiniBottom),
+);
+
 /** 默认主战特工优化候选（维托尔、伊狑、塔洛西娅） */
 export const DEFAULT_SURVIVOR_OPT_MAIN_IDS: readonly SurvivorHeroId[] = [
   'Venato',
