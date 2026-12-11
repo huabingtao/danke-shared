@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DankePlatformAdapter } from '../../../platform';
 import {
   LEGEND_COLLECTIBLE_IDS,
@@ -20,6 +20,12 @@ import type {
   CollectibleOptConfigState,
   PersistedDamageCalcState,
 } from '../state/schema';
+import {
+  readOptimizeCache,
+  sliceFingerprint,
+  writeOptimizeCache,
+  type OptimizeCacheConfig,
+} from '../state/optimize-result-cache';
 import type { CollectibleEntryConfig } from '../types/account-profile';
 import { nowMs } from '../utils/now';
 
@@ -59,6 +65,23 @@ export interface UseCollectibleOptimizeControllerParams {
   closeSheet: () => void;
   runStarsOptimizer?: typeof runCollectibleStarsOptimizerAsync;
   runCustomSetsOptimizer?: typeof runCustomSetsOptimizerAsync;
+  cache?: OptimizeCacheConfig;
+}
+
+interface CollectibleOptCachePayload {
+  result: CollectibleOptimizeResult;
+  selectedIdx: number;
+  appliedIdx: number;
+  appliedFingerprint: string | null;
+  baselineCollectibles: PersistedDamageCalcState['collectibles'] | null;
+}
+
+function isCollectibleOptCachePayload(raw: unknown): raw is CollectibleOptCachePayload {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  if (!obj.result || typeof obj.result !== 'object') return false;
+  const r = obj.result as Record<string, unknown>;
+  return Array.isArray(r.candidates) && r.candidates.length > 0;
 }
 
 const INIT_PROGRESS: CollectibleOptimizeProgress = {
@@ -86,15 +109,60 @@ export function useCollectibleOptimizeController({
   closeSheet,
   runStarsOptimizer = runCollectibleStarsOptimizerAsync,
   runCustomSetsOptimizer = runCustomSetsOptimizerAsync,
+  cache,
 }: UseCollectibleOptimizeControllerParams) {
+  const [initialCache] = useState(() =>
+    readOptimizeCache(cache, 'collectible', isCollectibleOptCachePayload),
+  );
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState<CollectibleOptimizeProgress>(INIT_PROGRESS);
-  const [result, setResult] = useState<CollectibleOptimizeResult | null>(null);
-  const [selectedIdx, setSelectedIdx] = useState(0);
-  const [appliedIdx, setAppliedIdx] = useState(-1);
-  const [baselineCollectibles, setBaselineCollectibles] = useState<PersistedDamageCalcState['collectibles'] | null>(null);
+  const [result, setResult] = useState<CollectibleOptimizeResult | null>(
+    () => initialCache?.result ?? null,
+  );
+  const [selectedIdx, setSelectedIdx] = useState(() => {
+    if (!initialCache) return 0;
+    return Math.min(
+      Math.max(0, initialCache.selectedIdx),
+      initialCache.result.candidates.length - 1,
+    );
+  });
+  const [storedAppliedIdx, setStoredAppliedIdx] = useState(
+    () => initialCache?.appliedIdx ?? -1,
+  );
+  const [appliedFingerprint, setAppliedFingerprint] = useState<string | null>(
+    () => initialCache?.appliedFingerprint ?? null,
+  );
+  const [baselineCollectibles, setBaselineCollectibles] = useState<
+    PersistedDamageCalcState['collectibles'] | null
+  >(() => initialCache?.baselineCollectibles ?? null);
   const [errorText, setErrorText] = useState('');
+
+  const appliedIdx = useMemo(() => {
+    if (storedAppliedIdx < 0 || !appliedFingerprint) return -1;
+    return sliceFingerprint(state.collectibles) === appliedFingerprint ? storedAppliedIdx : -1;
+  }, [storedAppliedIdx, appliedFingerprint, state.collectibles]);
+
+  useEffect(() => {
+    if (!result || result.candidates.length === 0) {
+      writeOptimizeCache(cache, 'collectible', null);
+      return;
+    }
+    writeOptimizeCache<CollectibleOptCachePayload>(cache, 'collectible', {
+      result,
+      selectedIdx,
+      appliedIdx: storedAppliedIdx,
+      appliedFingerprint,
+      baselineCollectibles,
+    });
+  }, [
+    cache,
+    result,
+    selectedIdx,
+    storedAppliedIdx,
+    appliedFingerprint,
+    baselineCollectibles,
+  ]);
 
   const cancelledRef = useRef(false);
   const pausedRef = useRef(false);
@@ -136,10 +204,11 @@ export function useCollectibleOptimizeController({
   const clearResult = useCallback(() => {
     setResult(null);
     setSelectedIdx(0);
-    setAppliedIdx(-1);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     setBaselineCollectibles(state.collectibles);
     setErrorText('');
-  }, []);
+  }, [state.collectibles]);
 
   const startOptimize = useCallback(async () => {
     const opt = state.collectibleOpt;
@@ -164,7 +233,8 @@ export function useCollectibleOptimizeController({
     setErrorText('');
     setResult(null);
     setSelectedIdx(0);
-    setAppliedIdx(-1);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     setBaselineCollectibles(state.collectibles);
     setProgress({
       ...INIT_PROGRESS,
@@ -504,16 +574,18 @@ export function useCollectibleOptimizeController({
         ? { ...baseCols.stars, ...cand.nextLegendStars }
         : baseCols.stars;
 
+      const nextCollectibles = {
+        ...baseCols,
+        stars: nextStars,
+        customSets: cand.nextCustomSets ?? baseCols.customSets,
+      };
       persistState({
         ...state,
-        collectibles: {
-          ...baseCols,
-          stars: nextStars,
-          customSets: cand.nextCustomSets ?? baseCols.customSets,
-        },
+        collectibles: nextCollectibles,
       });
       setSelectedIdx(idx);
-      setAppliedIdx(idx);
+      setStoredAppliedIdx(idx);
+      setAppliedFingerprint(sliceFingerprint(nextCollectibles));
       closeSheet();
       platform.feedback.toast(`已应用收藏品方案 ${idx + 1}`, 'success');
     },
@@ -528,16 +600,18 @@ export function useCollectibleOptimizeController({
       const nextStars = cand.nextLegendStars
         ? { ...baseCols.stars, ...cand.nextLegendStars }
         : baseCols.stars;
+      const nextCollectibles = {
+        ...baseCols,
+        stars: nextStars,
+        customSets: cand.nextCustomSets ?? baseCols.customSets,
+      };
       persistState({
         ...state,
-        collectibles: {
-          ...baseCols,
-          stars: nextStars,
-          customSets: cand.nextCustomSets ?? baseCols.customSets,
-        },
+        collectibles: nextCollectibles,
       });
       setSelectedIdx(idx);
-      setAppliedIdx(idx);
+      setStoredAppliedIdx(idx);
+      setAppliedFingerprint(sliceFingerprint(nextCollectibles));
     },
     [result, baselineCollectibles, state, persistState],
   );
@@ -545,7 +619,8 @@ export function useCollectibleOptimizeController({
   const restoreBaseline = useCallback(() => {
     if (!baselineCollectibles) return;
     persistState({ ...state, collectibles: baselineCollectibles });
-    setAppliedIdx(-1);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     platform.feedback.toast('已还原至优化前收藏品配置');
   }, [baselineCollectibles, state, persistState, platform]);
 

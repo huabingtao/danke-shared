@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DankePlatformAdapter } from '../../../platform';
 import {
   BASE_TECHS,
@@ -10,7 +10,7 @@ import {
   type TechPartId,
   type TechSlotRarity,
 } from '../constants/tech-database';
-import { resolveAvailableActiveSkills } from '../engine/tech-eval';
+import { calcTechChipAndLegendCost, resolveAvailableActiveSkills } from '../engine/tech-eval';
 import {
   runTechResonanceOptimizerAsync,
   type TechOptimizeProgress,
@@ -20,24 +20,128 @@ import {
   applyTechOptimizeResultToState,
   type TechOptConfigState,
 } from '../presentation/tech-presets';
-import { buildCombatContextWithTechs, type PersistedDamageCalcState } from '../state/schema';
+import {
+  buildCombatContextWithTechs,
+  evaluateDamageSnapshot,
+  type PersistedDamageCalcState,
+} from '../state/schema';
+import {
+  readOptimizeCache,
+  sliceFingerprint,
+  writeOptimizeCache,
+  type OptimizeCacheConfig,
+} from '../state/optimize-result-cache';
 import type { TechEntryConfig } from '../types/account-profile';
 
 export interface UseTechOptimizeControllerParams {
   platform: DankePlatformAdapter;
   state: PersistedDamageCalcState;
+  activeSkillLimitCap?: number;
   persistState: (next: PersistedDamageCalcState) => void;
   closeSheet: () => void;
   runOptimizer?: typeof runTechResonanceOptimizerAsync;
+  cache?: OptimizeCacheConfig;
+}
+
+export function clampTechOptActiveSkillLimit(value: number, cap = 6): number {
+  const safeCap = Math.max(4, Math.min(6, Math.floor(cap)));
+  const raw = Number.isFinite(value) ? Math.floor(value) : safeCap;
+  return Math.max(4, Math.min(safeCap, raw));
+}
+
+export function resolveEffectiveTechOptInputs(
+  opt: TechOptConfigState,
+  currentTechs: Record<string, TechEntryConfig>,
+  activeSkillLimitCap = 6,
+): {
+  enabledModes: TechModeId[];
+  fodder: Record<Exclude<TechSlotRarity, 'None'>, number>;
+  chips: number;
+  activeSkillLimit: number;
+} {
+  const deployedSlotCounts: Partial<Record<Exclude<TechSlotRarity, 'None'>, number>> = {};
+  const deployedModes = new Set<TechModeId>();
+
+  for (const tw of TWINBORN_TECHS) {
+    const entry = currentTechs[tw];
+    if (!entry?.deployed) continue;
+    const meta = TECH_PART_META[tw];
+    if (entry.mode && meta.modes.includes(entry.mode)) {
+      deployedModes.add(entry.mode);
+    }
+    for (const slot of entry.slots ?? []) {
+      if (slot && slot !== 'None') {
+        deployedSlotCounts[slot] = (deployedSlotCounts[slot] ?? 0) + 1;
+      }
+    }
+  }
+
+  const deployedCost = calcTechChipAndLegendCost(currentTechs);
+  const fodder = { ...opt.fodder };
+  for (const tier of Object.keys(deployedSlotCounts) as Array<Exclude<TechSlotRarity, 'None'>>) {
+    fodder[tier] = Math.max(fodder[tier] ?? 0, deployedSlotCounts[tier] ?? 0);
+  }
+  fodder.Legend = Math.max(
+    fodder.Legend ?? 0,
+    (deployedSlotCounts.Legend ?? 0) + deployedCost.extraLegends,
+  );
+
+  const enabledModeSet = new Set<TechModeId>(
+    Object.entries(opt.enabledForms)
+      .filter(([, on]) => Boolean(on))
+      .map(([k]) => k as TechModeId),
+  );
+  for (const tw of TWINBORN_TECHS) {
+    const entry = currentTechs[tw];
+    if (!entry?.deployed) continue;
+    if (entry.mode && deployedModes.has(entry.mode)) {
+      enabledModeSet.add(entry.mode);
+    }
+  }
+
+  return {
+    enabledModes: Array.from(enabledModeSet),
+    fodder,
+    chips: Math.max(opt.chips, deployedCost.chips),
+    activeSkillLimit: clampTechOptActiveSkillLimit(opt.activeSkillLimit, activeSkillLimitCap),
+  };
+}
+
+interface TechOptCachePayload {
+  results: TechOptimizedBuildResult[];
+  selectedIdx: number;
+  appliedIdx: number;
+  appliedFingerprint: string | null;
+  baselineTechSnapshot: {
+    techs: PersistedDamageCalcState['techPresets']['A'];
+    skills: Record<string, boolean>;
+  } | null;
+  baselineScore?: number | null;
+}
+
+function isTechOptCachePayload(raw: unknown): raw is TechOptCachePayload {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  return (
+    Array.isArray(obj.results) &&
+    obj.results.length > 0 &&
+    typeof obj.selectedIdx === 'number' &&
+    typeof obj.appliedIdx === 'number'
+  );
 }
 
 export function useTechOptimizeController({
   platform,
   state,
+  activeSkillLimitCap = 6,
   persistState,
   closeSheet,
   runOptimizer = runTechResonanceOptimizerAsync,
+  cache,
 }: UseTechOptimizeControllerParams) {
+  const [initialCache] = useState(() =>
+    readOptimizeCache(cache, 'tech', isTechOptCachePayload),
+  );
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState<TechOptimizeProgress>({
@@ -46,15 +150,56 @@ export function useTechOptimizeController({
     phasePercent: 0,
   });
   const [previewResults, setPreviewResults] = useState<TechOptimizedBuildResult[]>(
-    () => (state.techOpt.lastResults ?? []).slice(0, 5),
+    () => (initialCache?.results ?? []).slice(0, 5),
   );
-  const [selectedIdx, setSelectedIdx] = useState(0);
-  const [appliedIdx, setAppliedIdx] = useState(-1);
+  const [selectedIdx, setSelectedIdx] = useState(() => {
+    if (!initialCache || previewResults.length === 0) return 0;
+    return Math.min(Math.max(0, initialCache.selectedIdx), previewResults.length - 1);
+  });
+  const [storedAppliedIdx, setStoredAppliedIdx] = useState(
+    () => initialCache?.appliedIdx ?? -1,
+  );
+  const [appliedFingerprint, setAppliedFingerprint] = useState<string | null>(
+    () => initialCache?.appliedFingerprint ?? null,
+  );
   const [baselineTechSnapshot, setBaselineTechSnapshot] = useState<{
     techs: typeof state.techPresets.A;
     skills: Record<string, boolean>;
-  } | null>(null);
+  } | null>(() => initialCache?.baselineTechSnapshot ?? null);
+  const [baselineScore, setBaselineScore] = useState<number | null>(
+    () => (typeof initialCache?.baselineScore === 'number' ? initialCache.baselineScore : null),
+  );
   const [errorText, setErrorText] = useState('');
+
+  const appliedIdx = useMemo(() => {
+    if (storedAppliedIdx < 0 || !appliedFingerprint) return -1;
+    const curTechs = state.techPresets[state.techPreset] ?? state.techPresets.A;
+    const curFp = sliceFingerprint({ techs: curTechs, skills: state.skills });
+    return curFp === appliedFingerprint ? storedAppliedIdx : -1;
+  }, [storedAppliedIdx, appliedFingerprint, state.techPresets, state.techPreset, state.skills]);
+
+  useEffect(() => {
+    if (previewResults.length === 0) {
+      writeOptimizeCache(cache, 'tech', null);
+      return;
+    }
+    writeOptimizeCache<TechOptCachePayload>(cache, 'tech', {
+      results: previewResults,
+      selectedIdx,
+      appliedIdx: storedAppliedIdx,
+      appliedFingerprint,
+      baselineTechSnapshot,
+      baselineScore,
+    });
+  }, [
+    cache,
+    previewResults,
+    selectedIdx,
+    storedAppliedIdx,
+    appliedFingerprint,
+    baselineTechSnapshot,
+    baselineScore,
+  ]);
 
   const runIdRef = useRef(0);
   const pausedRef = useRef(false);
@@ -163,15 +308,14 @@ export function useTechOptimizeController({
 
   const startOptimize = useCallback(async () => {
     const opt = state.techOpt;
-    const enabledModes = Object.entries(opt.enabledForms)
-      .filter(([, on]) => Boolean(on))
-      .map(([k]) => k as TechModeId);
+    const currentTechs = state.techPresets[state.techPreset] ?? state.techPresets.A;
+    const effective = resolveEffectiveTechOptInputs(opt, currentTechs, activeSkillLimitCap);
 
-    if (enabledModes.length === 0) {
+    if (effective.enabledModes.length === 0) {
       platform.feedback.toast('请至少开启 1 个双生配件形态');
       return;
     }
-    if (opt.chips <= 0) {
+    if (effective.chips <= 0) {
       platform.feedback.toast('请填写大于 0 的谐振芯片数量');
       return;
     }
@@ -184,18 +328,13 @@ export function useTechOptimizeController({
     setSelectedIdx(0);
     setProgress({ phase: 'resonance', percent: 0, phasePercent: 0 });
 
-    const currentTechs = state.techPresets[state.techPreset] ?? state.techPresets.A;
     const context = buildCombatContextWithTechs(state);
+    const baseSnap = evaluateDamageSnapshot(state.loadout, context);
+    const calcMode = state.context.calcMode === 'multiplier' ? 'multiplier' : 'damage';
+    const currentBaselineScore = calcMode === 'damage' ? baseSnap.damage : baseSnap.multiplier;
 
     // 仅保留已启用双生形态对应的技能约束（不再包含传统普通配件与普通技能）
-    const reachable = new Set<ActiveSkillId>();
-    for (const tw of TWINBORN_TECHS) {
-      for (const m of TECH_PART_META[tw].modes) {
-        if (opt.enabledForms[m]) {
-          reachable.add(m);
-        }
-      }
-    }
+    const reachable = new Set<ActiveSkillId>(effective.enabledModes);
     const filteredSkillsMap: Partial<Record<ActiveSkillId, 'enabled' | 'forced' | 'disabled'>> = {};
     for (const sk of reachable) {
       const st = opt.skillStates[sk];
@@ -212,17 +351,16 @@ export function useTechOptimizeController({
           context,
           currentTechs,
           currentSkills: state.skills,
-          enabledModes,
+          enabledModes: effective.enabledModes,
           limitMode: opt.limitMode,
           modeBounds: opt.limitMode === 'advanced' ? opt.bounds : undefined,
-          fodderInventory: opt.fodder,
-          chips: opt.chips,
-          activeSkillLimit: opt.activeSkillLimit,
+          fodderInventory: effective.fodder,
+          chips: effective.chips,
+          activeSkillLimit: effective.activeSkillLimit,
           skillsMap: filteredSkillsMap,
-          speedMode: opt.speedMode,
+          speedMode: 'normal',
           strategy: 'optimize',
-          fodderStrategy: opt.fodderStrategy,
-          reservedLegends: opt.reservedLegends,
+          fodderStrategy: 'smart',
           topN: 5,
           runtimeProfile: platform.runtimeProfile,
           onProgress: (p) => {
@@ -257,20 +395,28 @@ export function useTechOptimizeController({
         return;
       }
 
+      if (currentBaselineScore > 0 && results[0].score <= currentBaselineScore) {
+        setPreviewResults([]);
+        setStoredAppliedIdx(-1);
+        setAppliedFingerprint(null);
+        setErrorText('当前配置已是最优，未找到更好的方案');
+        return;
+      }
+
       const top5 = results.slice(0, 5);
-      const curTechs = state.techPresets[state.techPreset] ?? state.techPresets.A;
-      setBaselineTechSnapshot({ techs: curTechs, skills: { ...state.skills } });
+      setBaselineTechSnapshot({ techs: currentTechs, skills: { ...state.skills } });
+      setBaselineScore(currentBaselineScore);
       setPreviewResults(top5);
       setSelectedIdx(0);
-      setAppliedIdx(-1);
-      patchTechOpt({ lastResults: top5 });
+      setStoredAppliedIdx(-1);
+      setAppliedFingerprint(null);
     } catch {
       if (runIdRef.current === runId) {
         setRunning(false);
         setErrorText('计算异常中断，请检查参数后重试');
       }
     }
-  }, [state, patchTechOpt, platform, runOptimizer]);
+  }, [state, activeSkillLimitCap, platform, runOptimizer]);
 
   const applyResult = useCallback(
     (index = selectedIdx) => {
@@ -292,7 +438,8 @@ export function useTechOptimizeController({
         skills: applied.skills,
       });
       setSelectedIdx(index);
-      setAppliedIdx(index);
+      setStoredAppliedIdx(index);
+      setAppliedFingerprint(sliceFingerprint({ techs: applied.techs, skills: applied.skills }));
       closeSheet();
       platform.feedback.toast(`已将优化方案 ${index + 1} 应用至方案 ${state.techPreset}`, 'success');
     },
@@ -316,7 +463,8 @@ export function useTechOptimizeController({
         skills: applied.skills,
       });
       setSelectedIdx(index);
-      setAppliedIdx(index);
+      setStoredAppliedIdx(index);
+      setAppliedFingerprint(sliceFingerprint({ techs: applied.techs, skills: applied.skills }));
     },
     [previewResults, baselineTechSnapshot, state, persistState],
   );
@@ -331,7 +479,8 @@ export function useTechOptimizeController({
       },
       skills: baselineTechSnapshot.skills,
     });
-    setAppliedIdx(-1);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     platform.feedback.toast('已还原至优化前科技配件配置');
   }, [baselineTechSnapshot, state, persistState, platform]);
 
@@ -344,6 +493,7 @@ export function useTechOptimizeController({
     setSelectedIdx,
     appliedIdx,
     baselineTechSnapshot,
+    baselineScore,
     errorText,
     patchTechOpt,
     toggleEnabledForm,

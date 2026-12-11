@@ -271,13 +271,11 @@ export function createDefaultTechOptConfig(): TechOptConfigState {
       Epic: 0,
     },
     chips: 45,
-    activeSkillLimit: 4,
-    speedMode: 'fast',
-    fodderStrategy: 'excess',
+    activeSkillLimit: 5,
+    speedMode: 'normal',
+    fodderStrategy: 'smart',
     reservedLegends: 0,
-    skillStates: {
-      'Drill Shot Mode': 'disabled',
-    },
+    skillStates: {},
     lastResults: [],
   };
 }

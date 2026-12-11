@@ -12,6 +12,7 @@ import {
   parseEventCalendarPayload,
   parseStandaloneDetailBlocks,
   resolveScorePerTicket,
+  serializeStandaloneDetailBlocks,
   shiftYearMonth,
   sortExchangesByValue,
   summarizeStandalonePack,
@@ -264,6 +265,32 @@ describe('event-calendar domain', () => {
     expect(summarizeStandalonePack(bullets)).toBe('每日 2 档（¥128 ~ ¥798） · 共 2 天');
   });
 
+  it('supports free, diamond, and custom tier labels and round-trips cleanly', () => {
+    const text = [
+      '### 砍价礼包说明',
+      '2026-12-22',
+      '免费: 钻石×20、高级宠物箱钥匙×1',
+      '30000钻（原60000钻）: 特工觉醒与异世宠物核心自选宝箱×1、史诗宠物自选礼包×3',
+      '砍后特惠（原¥68）: 钻石×3000、矩阵能量×2',
+      '¥68（原¥128砍后 / $9.99）: 钻石×6250',
+    ].join('\n');
+
+    const parsed = parseStandaloneDetailBlocks(text);
+    expect(parsed.packDays).toHaveLength(1);
+    expect(parsed.packDays[0].tiers.map((t) => [t.price, t.usd])).toEqual([
+      ['免费', ''],
+      ['30000钻', '原60000钻'],
+      ['砍后特惠', '原¥68'],
+      ['¥68', '原¥128砍后 / $9.99'],
+    ]);
+    expect(parsed.rawMarkdownText).toBe('### 砍价礼包说明');
+
+    const serialized = serializeStandaloneDetailBlocks(parsed.packDays, parsed.rawMarkdownText);
+    const reparsed = parseStandaloneDetailBlocks(serialized);
+    expect(reparsed.packDays).toEqual(parsed.packDays);
+    expect(reparsed.markdownBlocks).toEqual(parsed.markdownBlocks);
+  });
+
   it('resolves minigame progress rates and estimates milestone gem costs', () => {
     expect(resolveScorePerTicket({ gameplayLabel: '海底探险', title: '秋日海底探险' }).rate).toBe(3);
     expect(resolveScorePerTicket({ gameplayLabel: '五卡组合探险', title: '冰雪世界探险' }).rate).toBe(1);
@@ -303,5 +330,14 @@ describe('event-calendar domain', () => {
       '能量精华',
       '特别行动券',
     ]);
+  });
+
+  it('resolves 1:1 scorePerTicket for 冬季幸运加倍 / 5消加倍抽奖', () => {
+    const res = resolveScorePerTicket({
+      title: '冬季幸运加倍',
+      gameplayLabel: '5消加倍抽奖',
+    });
+    expect(res.rate).toBe(1);
+    expect(res.isEstimated).toBe(false);
   });
 });

@@ -396,7 +396,7 @@ export function deriveMountInventory(state: MountsConfigState): MountPartInstanc
 }
 
 /**
- * 原子替换单辆载具的已确认实盘快照（保持其他车辆和背包不变，并更新面板攻击基线若此前为空）
+ * 原子替换单辆载具的已确认实盘快照（保持其他车辆、背包及已有伤害面板数据不变）
  */
 export function replaceMountBoardSnapshot(
   state: MountsConfigState,
@@ -410,6 +410,7 @@ export function replaceMountBoardSnapshot(
 ): MountsConfigState {
   const prev = state.mounts[mountId] ?? createEmptyMountVehicleState();
   const nextVehicle: MountVehicleState = {
+    ...prev,
     enabled: update.enabled ?? true,
     stars:
       update.stars !== undefined
@@ -429,6 +430,83 @@ export function replaceMountBoardSnapshot(
     mounts: nextMounts,
   };
   return nextState;
+}
+
+/**
+ * 写入单辆载具的伤害面板（零件随机属性汇总），若已有实盘棋盘则保留摆放并清空旧单件词条使新面板立即生效
+ */
+export function applyMountStatsSnapshot(
+  state: MountsConfigState,
+  mountId: MountId,
+  update: {
+    enabled?: boolean;
+    stars?: number;
+    stats: Partial<Record<MountPartStatKey, number>>;
+    setActive?: boolean;
+  },
+): MountsConfigState {
+  const prev = state.mounts[mountId] ?? createEmptyMountVehicleState();
+  const cleanStats: Partial<Record<MountPartStatKey, number>> = {};
+  for (const k of MOUNT_PART_STAT_KEYS) {
+    const v = update.stats[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+      cleanStats[k] = v;
+    }
+  }
+  const hasBoard = prev.source === 'board' && prev.placements.length > 0;
+  const nextVehicle: MountVehicleState = {
+    enabled: update.enabled ?? true,
+    stars:
+      update.stars !== undefined
+        ? Math.max(0, Math.min(MAX_MOUNT_STAR, Math.floor(update.stars)))
+        : prev.stars,
+    source: hasBoard ? 'board' : 'sio-summary',
+    ...(prev.sioLines !== undefined ? { sioLines: prev.sioLines } : {}),
+    ...(Object.keys(cleanStats).length > 0 ? { sioStats: cleanStats } : {}),
+    placements: hasBoard ? prev.placements.map((p) => ({ ...p, stat: null })) : [],
+  };
+  const nextMounts: Record<MountId, MountVehicleState> = {
+    ...state.mounts,
+    [mountId]: nextVehicle,
+  };
+  const nextActive = update.setActive ? mountId : state.activeMountId;
+  return {
+    ...state,
+    activeMountId: nextActive,
+    mounts: nextMounts,
+  };
+}
+
+/**
+ * 获取单辆载具用于展示的 8 项「零件随机属性（未乘同步率）」原值
+ */
+export function getMountRawPanelStats(
+  vehicle: MountVehicleState | undefined | null,
+): Record<MountPartStatKey, number> {
+  const out = {} as Record<MountPartStatKey, number>;
+  for (const k of MOUNT_PART_STAT_KEYS) {
+    out[k] = 0;
+  }
+  if (!vehicle) return out;
+  const hasPerPartStats =
+    vehicle.source === 'board' && vehicle.placements.some((p) => p.stat !== null);
+  if (hasPerPartStats) {
+    for (const p of vehicle.placements) {
+      if (p.stat) {
+        out[p.stat] += MOUNT_PART_QUALITY_DATABASE[p.quality].statValues[p.stat];
+      }
+    }
+    return out;
+  }
+  if (vehicle.sioStats) {
+    for (const k of MOUNT_PART_STAT_KEYS) {
+      const v = vehicle.sioStats[k];
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+        out[k] = v;
+      }
+    }
+  }
+  return out;
 }
 
 export interface AggregateMountOptions {
@@ -509,7 +587,11 @@ export function aggregateMountStats(
   let isEstimated = false;
 
   // 第一遍：先累加所有启用车辆的零件随机属性（乘以各自同步率）和固定属性，以便战马 8 线拿到完整中毒基线
-  for (const id of ALL_MOUNT_IDS) {
+  const orderedMountIds: MountId[] = activeId
+    ? [activeId, ...ALL_MOUNT_IDS.filter((id) => id !== activeId)]
+    : [...ALL_MOUNT_IDS];
+
+  for (const id of orderedMountIds) {
     const m = state.mounts[id];
     if (!m || !m.enabled) continue;
     const isActive = id === activeId;
@@ -521,6 +603,7 @@ export function aggregateMountStats(
     contrib.source = m.source;
     contrib.syncRate = syncRate;
 
+    if (tracer) tracer.enter('vehicle', { mountId: id, isActive });
     if (m.source === 'sio-summary') {
       summaryOnlyMounts.push(id);
       const rawStats = m.sioStats ?? {};
@@ -537,11 +620,13 @@ export function aggregateMountStats(
       const valRes = validateMountBoard(id, m.placements);
       contrib.actualFullLines = valRes.valid ? valRes.fullLines : 0;
       contrib.partCount = m.placements.length;
+      let knownPartCount = 0;
       for (const p of m.placements) {
         const qMeta = MOUNT_PART_QUALITY_DATABASE[p.quality];
         contrib.fixedAtk += qMeta.fixedAtk;
         contrib.fixedHp += qMeta.fixedHp;
         if (p.stat) {
+          knownPartCount += 1;
           const scaled = qMeta.statValues[p.stat] * syncRate;
           contrib.stats[p.stat] = (contrib.stats[p.stat] ?? 0) + scaled;
           addTotal(p.stat, scaled);
@@ -550,15 +635,28 @@ export function aggregateMountStats(
           totalUnknownParts += 1;
         }
       }
+      // 若实盘尚未指定单件洗练词条，但录入了伤害面板汇总属性，则按同步率计入面板随机属性
+      if (knownPartCount === 0 && m.sioStats) {
+        for (const k of MOUNT_PART_STAT_KEYS) {
+          const val = m.sioStats[k];
+          if (typeof val === 'number' && Number.isFinite(val) && val !== 0) {
+            const scaled = val * syncRate;
+            contrib.stats[k] = (contrib.stats[k] ?? 0) + scaled;
+            addTotal(k, scaled);
+          }
+        }
+      }
       totalFixedAtk += contrib.fixedAtk;
       totalFixedHp += contrib.fixedHp;
     }
+    if (tracer) tracer.leave();
   }
 
   // 第二遍：计算唯一出战载具的横线效果与主动技能直伤
   let activeActualFullLines = 0;
   let activeEffectiveLines = 0;
   if (activeId) {
+    if (tracer) tracer.enter('vehicle', { mountId: activeId, isActive: true });
     const m = state.mounts[activeId];
     const contrib = emptyPerMount[activeId];
     const starCap = getMountStarMaxLines(m.stars);
@@ -623,10 +721,10 @@ export function aggregateMountStats(
       totalMountDamage += lineRes.mountDamage;
       if (lineRes.isEstimated) isEstimated = true;
     }
-  }
-
-  if (totalMountDamage > 0) {
-    addTotal('mountDamage', totalMountDamage);
+    if (totalMountDamage > 0) {
+      addTotal('mountDamage', totalMountDamage);
+    }
+    if (tracer) tracer.leave();
   }
 
   // 固定攻击差值：面板 atkFinal 已含旧盘面时，仅叠加 (候选有效固定攻击 - 参考有效固定攻击)

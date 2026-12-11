@@ -356,22 +356,26 @@ function traceToCollector(
         const pDef = XENO_PET_DATABASE[pid];
         collector.addChild(
           entry.stat,
-          `pet_${pid}`,
+          'xenoAwakeningMatrix',
+          DAMAGE_CALC_ICONS.xenoPetCore,
+          '异宠觉醒之力',
+          `global_10_${pid}`,
           pDef.icon,
-          pDef.nameZh,
-          'global_10',
-          pDef.icon,
-          '全员 10★ 光环',
+          `${pDef.nameZh} (10★)`,
           entry.value,
         );
       } else if (sub === 'awakening') {
         if (SKIP_PET_AWAKENING_KEYS.has(entry.stat)) continue;
-        collector.addFlat(
+        collector.addChild(
           entry.stat,
           'xenoAwakeningMatrix',
           DAMAGE_CALC_ICONS.xenoPetCore,
           '异宠觉醒之力',
+          'awakening_matrix',
+          DAMAGE_CALC_ICONS.xenoPetCore,
+          '异宠觉醒之力',
           entry.value,
+          { pinFirst: true },
         );
       } else if (sub === 'activeStar') {
         if (entry.stat === 'xenoSyncRate') continue;
@@ -558,8 +562,21 @@ function traceToCollector(
 
     if (domain === 'mounts') {
       const activeMountId = entry.meta?.activeMountId ? String(entry.meta.activeMountId) : undefined;
-      const mountDisplay = getMountDisplay(activeMountId);
-      collector.addFlat(entry.stat, 'mounts', mountDisplay.icon, mountDisplay.label, entry.value);
+      const mountId = entry.meta?.mountId ? String(entry.meta.mountId) : activeMountId;
+      const groupDisplay = getMountDisplay(activeMountId);
+      const childDisplay = getMountDisplay(mountId);
+      const childKey = mountId ?? 'mounts';
+      collector.addChild(
+        entry.stat,
+        'mounts',
+        groupDisplay.icon,
+        groupDisplay.label,
+        childKey,
+        childDisplay.icon,
+        childDisplay.label,
+        entry.value,
+        { pinFirst: Boolean(entry.meta?.isActive) },
+      );
       continue;
     }
 
@@ -1102,6 +1119,7 @@ interface MutableGroupBucket {
   icon: string;
   label: string;
   digits: number;
+  pinnedFirstKey?: string;
   children: Map<string, StatSourceItem>;
 }
 
@@ -1117,7 +1135,7 @@ class GroupedSourceCollector {
     childIcon: string,
     childLabel: string,
     value: number | undefined,
-    opts?: { digits?: number; detailText?: string },
+    opts?: { digits?: number; detailText?: string; pinFirst?: boolean },
   ): void {
     if (value === undefined || !Number.isFinite(value) || Math.abs(value) < EPS) return;
     const digits = opts?.digits ?? 2;
@@ -1136,6 +1154,9 @@ class GroupedSourceCollector {
         children: new Map<string, StatSourceItem>(),
       };
       statMap.set(groupKey, group);
+    }
+    if (opts?.pinFirst) {
+      group.pinnedFirstKey = childKey;
     }
     const existing = group.children.get(childKey);
     if (existing) {
@@ -1229,6 +1250,13 @@ class GroupedSourceCollector {
           (c) => Math.abs(c.value) >= EPS || (c.children && c.children.length > 0),
         );
         if (children.length === 0) continue;
+        if (group.pinnedFirstKey) {
+          const pinIdx = children.findIndex((c) => c.key === group.pinnedFirstKey);
+          if (pinIdx > 0) {
+            const [pinned] = children.splice(pinIdx, 1);
+            children.unshift(pinned);
+          }
+        }
         // 折叠子项保持自然进阶顺序（过载 1→18、谐振 100→15000、永→破→混→神炼），不再按数值大小重排
         if (children.length === 1 && !(children[0].children && children[0].children.length > 0)) {
           const only = children[0];

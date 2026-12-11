@@ -8,7 +8,9 @@ import {
   MOUNT_SHAPE_ORIENTATIONS,
   MOUNT_STAR_MAX_LINES,
   aggregateMountStats,
+  applyMountStatsSnapshot,
   buildCombatContextWithTechs,
+  buildStatAttributionMap,
   calcDoomsteedLine8BossBonus,
   computeMountTotalFixedAtk,
   createDefaultLoadout,
@@ -16,6 +18,7 @@ import {
   createInitialDamageCalcState,
   evaluateDamageSnapshot,
   evaluateLoadout,
+  getMountRawPanelStats,
   getMountSyncRate,
   parseSioConfigString,
   replaceMountBoardSnapshot,
@@ -241,5 +244,73 @@ describe('实盘棋盘评分独立回归', () => {
     expect(agg.missingAtkBaseline).toBe(true);
     expect(agg.appliedFixedAtkDelta).toBe(0);
     expect(agg.totalFixedAtk).toBe(12 * 1500);
+  });
+
+  it('属性明细将其他载具同步率贡献按载具总量折叠在主载具下方，不展示同步率', () => {
+    const mounts = createEmptyMountsState();
+    mounts.activeMountId = 'Doomsteed';
+    mounts.mounts.Doomsteed = {
+      enabled: true,
+      stars: 5,
+      source: 'sio-summary',
+      sioStats: { shieldDamage: 20 },
+      sioLines: 4,
+      placements: [],
+    };
+    mounts.mounts['Netherflame Stalker'] = {
+      enabled: true,
+      stars: 4,
+      source: 'sio-summary',
+      sioStats: { shieldDamage: 10 },
+      placements: [],
+    };
+    const baseState = createInitialDamageCalcState();
+    const ctx = buildCombatContextWithTechs({ ...baseState, mounts });
+    const attr = buildStatAttributionMap(baseState.loadout, ctx);
+    const mountEntry = (attr.shieldDamage ?? []).find((item) => item.key === 'mounts');
+    expect(mountEntry).toBeDefined();
+    expect(mountEntry?.label).toBe(MOUNT_DATABASE.Doomsteed.nameZh);
+    expect(mountEntry?.children).toHaveLength(2);
+    expect(mountEntry?.children?.[0].key).toBe('Doomsteed');
+    expect(mountEntry?.children?.[0].label).toBe(MOUNT_DATABASE.Doomsteed.nameZh);
+    expect(mountEntry?.children?.[1].key).toBe('Netherflame Stalker');
+    expect(mountEntry?.children?.[1].label).toBe(MOUNT_DATABASE['Netherflame Stalker'].nameZh);
+    const expectedSub = 10 * getMountSyncRate('Netherflame Stalker', 4, false);
+    expect(mountEntry?.children?.[1].value).toBeCloseTo(expectedSub, 6);
+    expect(mountEntry?.children?.[1].detailText).toBeUndefined();
+    expect(mountEntry?.label).not.toContain('同步');
+    expect(mountEntry?.children?.every((c) => !c.label.includes('同步'))).toBe(true);
+  });
+
+  it('实盘棋盘与伤害面板双数据互不覆盖，且无单件词条时自动计入伤害面板×同步率', () => {
+    const empty = createEmptyMountsState();
+    const placements = fillFullRowsWithI('Doomsteed', 2, 'red', null);
+    let next = replaceMountBoardSnapshot(empty, 'Doomsteed', {
+      enabled: true,
+      stars: 1,
+      placements,
+      setActive: true,
+    });
+    next = applyMountStatsSnapshot(next, 'Doomsteed', {
+      enabled: true,
+      stars: 1,
+      stats: { skillDamage: 81, chilled: 108 },
+    });
+    expect(next.mounts.Doomsteed.source).toBe('board');
+    expect(next.mounts.Doomsteed.placements).toHaveLength(placements.length);
+    expect(getMountRawPanelStats(next.mounts.Doomsteed).skillDamage).toBe(81);
+
+    // 再次扫描棋盘时保留已有伤害面板数值
+    next = replaceMountBoardSnapshot(next, 'Doomsteed', {
+      enabled: true,
+      stars: 2,
+      placements,
+    });
+    expect(next.mounts.Doomsteed.sioStats?.chilled).toBe(108);
+
+    const agg = aggregateMountStats(next);
+    expect(agg.totalFixedAtk).toBe(placements.length * 1500);
+    expect(agg.stats.skillDamage).toBe(81);
+    expect(agg.stats.chilled).toBe(108);
   });
 });

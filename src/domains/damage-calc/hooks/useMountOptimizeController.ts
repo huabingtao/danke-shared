@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DankePlatformAdapter } from '../../../platform';
 import type { MountId } from '../constants/mount-database';
 import {
@@ -13,6 +13,12 @@ import {
   type VehicleOptimizeResult,
 } from '../optimizer/vehicle-optimizer';
 import type { PersistedDamageCalcState } from '../state/schema';
+import {
+  readOptimizeCache,
+  sliceFingerprint,
+  writeOptimizeCache,
+  type OptimizeCacheConfig,
+} from '../state/optimize-result-cache';
 
 export interface MountOptimizeControllerOptions {
   platform: DankePlatformAdapter;
@@ -22,6 +28,36 @@ export interface MountOptimizeControllerOptions {
   persistState: (next: PersistedDamageCalcState) => void;
   closeSheet: () => void;
   runOptimizer?: typeof runVehicleOptimizerAsync;
+  cache?: OptimizeCacheConfig;
+}
+
+type CachedVehiclePlan = Omit<VehicleOptimizePlan, 'physicalMounts'>;
+
+interface MountOptCachePayload {
+  result: Omit<VehicleOptimizeResult, 'plans'> & { plans: CachedVehiclePlan[] };
+  selectedIdx: number;
+  appliedIdx: number;
+  appliedFingerprint: string | null;
+  baselineMounts: MountsConfigState | null;
+  lockedActiveMountId: MountId | null;
+}
+
+function isMountOptCachePayload(raw: unknown): raw is MountOptCachePayload {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  if (!obj.result || typeof obj.result !== 'object') return false;
+  const r = obj.result as Record<string, unknown>;
+  return Array.isArray(r.plans) && r.plans.length > 0;
+}
+
+function hydrateMountResult(cached: MountOptCachePayload): VehicleOptimizeResult {
+  return {
+    ...cached.result,
+    plans: cached.result.plans.map((p) => ({
+      ...p,
+      physicalMounts: p.idealMounts,
+    })),
+  };
 }
 
 const INIT_PROGRESS: VehicleOptimizeProgress = {
@@ -39,16 +75,65 @@ export function useMountOptimizeController({
   persistState,
   closeSheet,
   runOptimizer = runVehicleOptimizerAsync,
+  cache,
 }: MountOptimizeControllerOptions) {
+  const [initialCache] = useState(() =>
+    readOptimizeCache(cache, 'mount', isMountOptCachePayload),
+  );
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState<VehicleOptimizeProgress>(INIT_PROGRESS);
-  const [result, setResult] = useState<VehicleOptimizeResult | null>(null);
-  const [selectedIdx, setSelectedIdx] = useState(0);
-  const [appliedIdx, setAppliedIdx] = useState(-1);
-  const [baselineMounts, setBaselineMounts] = useState<MountsConfigState | null>(null);
-  const [lockedActiveMountId, setLockedActiveMountId] = useState<MountId | null>(null);
+  const [result, setResult] = useState<VehicleOptimizeResult | null>(() =>
+    initialCache ? hydrateMountResult(initialCache) : null,
+  );
+  const [selectedIdx, setSelectedIdx] = useState(() => {
+    if (!initialCache) return 0;
+    return Math.min(Math.max(0, initialCache.selectedIdx), initialCache.result.plans.length - 1);
+  });
+  const [storedAppliedIdx, setStoredAppliedIdx] = useState(
+    () => initialCache?.appliedIdx ?? -1,
+  );
+  const [appliedFingerprint, setAppliedFingerprint] = useState<string | null>(
+    () => initialCache?.appliedFingerprint ?? null,
+  );
+  const [baselineMounts, setBaselineMounts] = useState<MountsConfigState | null>(
+    () => initialCache?.baselineMounts ?? null,
+  );
+  const [lockedActiveMountId, setLockedActiveMountId] = useState<MountId | null>(
+    () => initialCache?.lockedActiveMountId ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
+
+  const appliedIdx = useMemo(() => {
+    if (storedAppliedIdx < 0 || !appliedFingerprint) return -1;
+    return sliceFingerprint(state.mounts) === appliedFingerprint ? storedAppliedIdx : -1;
+  }, [storedAppliedIdx, appliedFingerprint, state.mounts]);
+
+  useEffect(() => {
+    if (!result || result.plans.length === 0) {
+      writeOptimizeCache(cache, 'mount', null);
+      return;
+    }
+    writeOptimizeCache<MountOptCachePayload>(cache, 'mount', {
+      result: {
+        ...result,
+        plans: result.plans.map(({ physicalMounts: _omit, ...rest }) => rest),
+      },
+      selectedIdx,
+      appliedIdx: storedAppliedIdx,
+      appliedFingerprint,
+      baselineMounts,
+      lockedActiveMountId,
+    });
+  }, [
+    cache,
+    result,
+    selectedIdx,
+    storedAppliedIdx,
+    appliedFingerprint,
+    baselineMounts,
+    lockedActiveMountId,
+  ]);
 
   const cancelledRef = useRef(false);
   const pausedRef = useRef(false);
@@ -63,7 +148,8 @@ export function useMountOptimizeController({
   const invalidateResult = useCallback(() => {
     setResult(null);
     setSelectedIdx(0);
-    setAppliedIdx(-1);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     setBaselineMounts(null);
     setError(null);
   }, []);
@@ -133,6 +219,8 @@ export function useMountOptimizeController({
       setBaselineMounts(snapBefore);
       setResult(res);
       setSelectedIdx(0);
+      setStoredAppliedIdx(-1);
+      setAppliedFingerprint(null);
       setRunning(false);
     } catch (err) {
       if (seq === runSeqRef.current) {
@@ -150,7 +238,8 @@ export function useMountOptimizeController({
       if (!result || index < 0 || index >= result.plans.length) return;
       const plan: VehicleOptimizePlan = result.plans[index];
       setSelectedIdx(index);
-      setAppliedIdx(index);
+      setStoredAppliedIdx(index);
+      setAppliedFingerprint(sliceFingerprint(plan.idealMounts));
       persistState({
         ...state,
         mounts: plan.idealMounts,
@@ -163,6 +252,8 @@ export function useMountOptimizeController({
   const clearResult = useCallback(() => {
     setResult(null);
     setSelectedIdx(0);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     setError(null);
   }, []);
 
@@ -174,7 +265,8 @@ export function useMountOptimizeController({
       if (!result || index < 0 || index >= result.plans.length) return;
       const plan: VehicleOptimizePlan = result.plans[index];
       setSelectedIdx(index);
-      setAppliedIdx(index);
+      setStoredAppliedIdx(index);
+      setAppliedFingerprint(sliceFingerprint(plan.idealMounts));
       persistState({
         ...state,
         mounts: plan.idealMounts,
@@ -197,7 +289,8 @@ export function useMountOptimizeController({
         mounts: plan.idealMounts,
       });
       setBaselineMounts(null);
-      setAppliedIdx(-1);
+      setStoredAppliedIdx(-1);
+      setAppliedFingerprint(null);
       setResult(null);
       closeSheet();
       platform.feedback.toast('已更新实际载具盘面与洗练词条');
@@ -210,7 +303,8 @@ export function useMountOptimizeController({
    */
   const restoreOriginalMounts = useCallback(() => {
     if (!baselineMounts) return;
-    setAppliedIdx(-1);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     persistState({
       ...state,
       mounts: baselineMounts,

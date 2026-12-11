@@ -9,6 +9,8 @@
  *    BFS 聚合为 4 格连通块并严格按禁止镜像的 O/I/T/L/J 15 朝向匹配。
  */
 
+import { CORE_DIGIT_TEMPLATES } from '../../cores/coreDigitTemplates';
+import { matchGameDigit, normalizeMask } from '../../tidemyst/recognition/glyph';
 import type { Pixels } from '../../tidemyst/recognition/pixels';
 import {
   ALL_MOUNT_IDS,
@@ -20,8 +22,16 @@ import {
   type MountPartQuality,
   type MountPartRotation,
   type MountPartShape,
+  type MountPartStatKey,
 } from '../constants/mount-database';
 import type { MountBoardPlacement } from '../engine/mount-eval';
+import {
+  MOUNT_SKILL_ICON_TEMPLATES,
+  MOUNT_SKILL_TEMPLATE_SIZE,
+  MOUNT_STAT_PREFIX_H,
+  MOUNT_STAT_PREFIX_TEMPLATES,
+  MOUNT_STAT_PREFIX_W,
+} from './vehicle-templates';
 
 export interface VehicleBoardRect {
   x: number;
@@ -76,6 +86,32 @@ export interface VehicleScreenshotHints {
   mountId?: MountId;
   stars?: number;
 }
+
+export interface VehicleStatsRowResult {
+  stat: MountPartStatKey;
+  value: number;
+  confidence: number;
+}
+
+export interface VehicleStatsRecognitionResult {
+  kind: 'stats';
+  mountId: MountId;
+  mountConfidence: number;
+  stars: number;
+  starsConfidence: number;
+  stats: Partial<Record<MountPartStatKey, number>>;
+  rows: VehicleStatsRowResult[];
+  overallConfidence: number;
+  needsReview: boolean;
+}
+
+export interface VehicleBoardRecognitionWithKind extends VehicleScreenshotRecognitionResult {
+  kind: 'board';
+}
+
+export type VehicleUnifiedRecognitionResult =
+  | VehicleBoardRecognitionWithKind
+  | VehicleStatsRecognitionResult;
 
 function rgbToHsv(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255;
@@ -289,8 +325,114 @@ function detectMountStars(pixels: Pixels): { stars: number; confidence: number }
   return { stars: yellowCount, confidence: 0.92 };
 }
 
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const clean = b64.replace(/=+$/, '');
+  const outLen = Math.floor((clean.length * 3) / 4);
+  const out = new Uint8Array(outLen);
+  let p = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const a = BASE64_CHARS.indexOf(clean[i]);
+    const b = BASE64_CHARS.indexOf(clean[i + 1]);
+    const c = i + 2 < clean.length ? BASE64_CHARS.indexOf(clean[i + 2]) : 0;
+    const d = i + 3 < clean.length ? BASE64_CHARS.indexOf(clean[i + 3]) : 0;
+    const triple = (a << 18) | (b << 12) | (c << 6) | d;
+    if (p < outLen) out[p++] = (triple >> 16) & 255;
+    if (p < outLen) out[p++] = (triple >> 8) & 255;
+    if (p < outLen) out[p++] = triple & 255;
+  }
+  return out;
+}
+
+let cachedSkillTemplates: Array<{ mountId: MountId; rgb: Uint8Array }> | null = null;
+let cachedPrefixTemplates: Array<{ stat: MountPartStatKey; bits: Uint8Array }> | null = null;
+
+function getMountSkillTemplates(): Array<{ mountId: MountId; rgb: Uint8Array }> {
+  if (cachedSkillTemplates) return cachedSkillTemplates;
+  cachedSkillTemplates = MOUNT_SKILL_ICON_TEMPLATES.map(([mountId, b64]) => ({
+    mountId,
+    rgb: decodeBase64Bytes(b64),
+  }));
+  return cachedSkillTemplates;
+}
+
+function getMountPrefixTemplates(): Array<{ stat: MountPartStatKey; bits: Uint8Array }> {
+  if (cachedPrefixTemplates) return cachedPrefixTemplates;
+  const total = MOUNT_STAT_PREFIX_W * MOUNT_STAT_PREFIX_H;
+  cachedPrefixTemplates = MOUNT_STAT_PREFIX_TEMPLATES.map(([stat, b64]) => {
+    const raw = decodeBase64Bytes(b64);
+    const bits = new Uint8Array(total);
+    for (let i = 0; i < total; i++) {
+      bits[i] = (raw[i >> 3] >> (7 - (i & 7))) & 1;
+    }
+    return { stat, bits };
+  });
+  return cachedPrefixTemplates;
+}
+
 /**
- * 结合棋盘宽高比与顶部载具栏高亮绿勾精准推断车型
+ * 复用顶部载具信息卡右侧技能图标模板匹配车型（支持 5 辆载具，不受顶部头像栏绿勾影响）
+ */
+export function detectMountIdFromSkillIcon(
+  pixels: Pixels,
+  candidateIds?: readonly MountId[],
+): { mountId: MountId; confidence: number } {
+  const { width, height } = pixels;
+  // 定位技能图标内框（基于实测：x ∈ [0.636W, 0.719W], y ∈ [0.238H, 0.277H]）
+  const boxX0 = Math.round(width * 0.647);
+  const boxY0 = Math.round(height * 0.243);
+  const boxX1 = Math.round(width * 0.71);
+  const boxY1 = Math.round(height * 0.272);
+  const boxW = Math.max(8, boxX1 - boxX0);
+  const boxH = Math.max(8, boxY1 - boxY0);
+
+  const templates = getMountSkillTemplates().filter(
+    (t) => !candidateIds || candidateIds.includes(t.mountId),
+  );
+  const N = MOUNT_SKILL_TEMPLATE_SIZE;
+  let bestMount: MountId = templates[0]?.mountId ?? 'Doomsteed';
+  let bestL1 = Number.POSITIVE_INFINITY;
+  let secondL1 = Number.POSITIVE_INFINITY;
+
+  for (const tpl of templates) {
+    let minTplL1 = Number.POSITIVE_INFINITY;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        let sumL1 = 0;
+        for (let ty = 0; ty < N; ty++) {
+          const sy = boxY0 + dy + ((ty + 0.5) * boxH) / N;
+          for (let tx = 0; tx < N; tx++) {
+            const sx = boxX0 + dx + ((tx + 0.5) * boxW) / N;
+            const [r, g, b] = getPixelRgb(pixels, sx, sy);
+            const ti = (ty * N + tx) * 3;
+            sumL1 +=
+              Math.abs(r - tpl.rgb[ti]) +
+              Math.abs(g - tpl.rgb[ti + 1]) +
+              Math.abs(b - tpl.rgb[ti + 2]);
+          }
+        }
+        const meanL1 = sumL1 / (N * N * 3);
+        if (meanL1 < minTplL1) minTplL1 = meanL1;
+      }
+    }
+    if (minTplL1 < bestL1) {
+      secondL1 = bestL1;
+      bestL1 = minTplL1;
+      bestMount = tpl.mountId;
+    } else if (minTplL1 < secondL1) {
+      secondL1 = minTplL1;
+    }
+  }
+
+  const margin = Number.isFinite(secondL1) ? secondL1 - bestL1 : 30;
+  const confidence =
+    bestL1 < 62 && margin >= 8 ? Math.min(0.98, 0.78 + margin / 80) : bestL1 < 80 ? 0.72 : 0.5;
+  return { mountId: bestMount, confidence };
+}
+
+/**
+ * 结合棋盘宽高比、技能图标模板与顶部载具栏高亮绿勾精准推断车型
  */
 function inferMountIdFromBoardAndStrip(
   pixels: Pixels,
@@ -307,11 +449,16 @@ function inferMountIdFromBoardAndStrip(
     return { mountId: 'Tech Hoverboard', confidence: 0.9 };
   }
 
-  // 12 列传奇红车三选一：统计顶部载具栏各槽位右下角亮绿色对勾像素数
+  const legendIds: MountId[] = ['Doomsteed', 'Netherflame Stalker', 'Ruinous Warskitter'];
+  const bySkill = detectMountIdFromSkillIcon(pixels, legendIds);
+  if (bySkill.confidence >= 0.75) {
+    return bySkill;
+  }
+
+  // 兜底：统计顶部载具栏各槽位右下角亮绿色对勾像素数
   const { width, height } = pixels;
   const y0 = Math.floor(height * 0.33);
   const y1 = Math.floor(height * 0.39);
-  const legendIds: MountId[] = ['Doomsteed', 'Netherflame Stalker', 'Ruinous Warskitter'];
   const slotCenterRatios = [0.28, 0.44, 0.61];
   let bestIdx = 0;
   let bestGreenPx = 0;
@@ -606,6 +753,443 @@ export function recognizedPartsToPlacements(
     col: p.col,
     rotation: p.rotation,
   }));
+}
+
+interface StatBarRect {
+  y0: number;
+  y1: number;
+}
+
+interface MountTextSpan {
+  startX: number;
+  endX: number;
+  minY: number;
+  maxY: number;
+  pixelCount: number;
+}
+
+function isPlusSignSpan(
+  data: Uint8Array,
+  patchW: number,
+  sp: MountTextSpan,
+  digitH: number,
+  digitMidY: number,
+): boolean {
+  const sw = sp.endX - sp.startX + 1;
+  const sh = sp.maxY - sp.minY + 1;
+  if (sw < 5 || sh < 5) return false;
+  // '+' 号通常比数字矮（或等高但略矮），且宽高比接近 1:1
+  if (sh > digitH * 0.92 || sw > digitH * 1.15 || sw / sh < 0.7) return false;
+  const midY = (sp.minY + sp.maxY) * 0.5;
+  if (Math.abs(midY - digitMidY) > digitH * 0.35) return false;
+
+  // 十字特征：中心行与中心列像素高覆盖，且四角偏暗
+  const cx = Math.floor((sp.startX + sp.endX) * 0.5);
+  const cy = Math.floor((sp.minY + sp.maxY) * 0.5);
+  let rowOn = 0;
+  for (let x = sp.startX; x <= sp.endX; x++) {
+    if (data[cy * patchW + x] || data[Math.max(0, cy - 1) * patchW + x]) rowOn++;
+  }
+  let colOn = 0;
+  for (let y = sp.minY; y <= sp.maxY; y++) {
+    if (data[y * patchW + cx] || data[y * patchW + Math.max(0, cx - 1)]) colOn++;
+  }
+  const corners =
+    data[sp.minY * patchW + sp.startX] +
+    data[sp.minY * patchW + sp.endX] +
+    data[sp.maxY * patchW + sp.startX] +
+    data[sp.maxY * patchW + sp.endX];
+  return rowOn / sw >= 0.72 && colOn / sh >= 0.72 && corners <= 1;
+}
+
+function isSlateStatBarPixel(r: number, g: number, b: number): boolean {
+  return r >= 75 && r <= 135 && g >= 85 && g <= 145 && b >= 100 && b <= 165 && b - r >= 6;
+}
+
+function isBrightWhiteTextPixel(r: number, g: number, b: number): boolean {
+  return r > 190 && g > 190 && b > 190 && Math.abs(r - b) < 42;
+}
+
+function locateMountStatBars(pixels: Pixels): StatBarRect[] {
+  const { width, height } = pixels;
+  const yStart = Math.floor(height * 0.42);
+  const yEnd = Math.floor(height * 0.92);
+  const xStart = Math.floor(width * 0.62);
+  const xEnd = Math.floor(width * 0.86);
+  const minBarH = Math.max(12, Math.round(height * 0.015));
+
+  const raw: StatBarRect[] = [];
+  let segStart = -1;
+  for (let y = yStart; y <= yEnd; y++) {
+    let hit = 0;
+    let total = 0;
+    for (let x = xStart; x <= xEnd; x += 2) {
+      const [r, g, b] = getPixelRgb(pixels, x, y);
+      if (isSlateStatBarPixel(r, g, b)) hit++;
+      total++;
+    }
+    const isBar = hit / Math.max(1, total) > 0.72;
+    if (isBar) {
+      if (segStart < 0) segStart = y;
+    } else if (segStart >= 0) {
+      if (y - segStart >= minBarH) raw.push({ y0: segStart, y1: y - 1 });
+      segStart = -1;
+    }
+  }
+  if (segStart >= 0 && yEnd + 1 - segStart >= minBarH) {
+    raw.push({ y0: segStart, y1: yEnd });
+  }
+  if (raw.length === 0) return [];
+  const heights = raw.map((b) => b.y1 - b.y0 + 1).sort((a, b) => a - b);
+  const medianH = heights[Math.floor(heights.length / 2)];
+  return raw.filter((b) => {
+    const h = b.y1 - b.y0 + 1;
+    return h >= medianH * 0.65 && h <= medianH * 1.35;
+  });
+}
+
+function hasVehicleBoardRegion(pixels: Pixels): boolean {
+  const { width, height } = pixels;
+  const searchY0 = Math.floor(height * 0.39);
+  const searchY1 = Math.floor(height * 0.74);
+  const searchX0 = Math.floor(width * 0.03);
+  const searchX1 = Math.floor(width * 0.97);
+  let activeRows = 0;
+  for (let y = searchY0; y <= searchY1; y += 2) {
+    let activeCols = 0;
+    let total = 0;
+    for (let x = searchX0; x <= searchX1; x += 3) {
+      const [r, g, b] = getPixelRgb(pixels, x, y);
+      const max = Math.max(r, g, b);
+      const min = Math.min(r, g, b);
+      const sat = max > 0 ? (max - min) / max : 0;
+      if (sat > 0.35 && max > 90) activeCols++;
+      total++;
+    }
+    if (activeCols / Math.max(1, total) > 0.45) activeRows++;
+  }
+  return activeRows * 2 >= height * 0.14;
+}
+
+function extractBarWhiteSpans(
+  pixels: Pixels,
+  x0: number,
+  x1: number,
+  y0: number,
+  y1: number,
+): { spans: MountTextSpan[]; patchW: number; patchH: number; data: Uint8Array } {
+  const patchW = Math.max(1, x1 - x0 + 1);
+  const patchH = Math.max(1, y1 - y0 + 1);
+  const data = new Uint8Array(patchW * patchH);
+  for (let y = 0; y < patchH; y++) {
+    for (let x = 0; x < patchW; x++) {
+      const [r, g, b] = getPixelRgb(pixels, x0 + x, y0 + y);
+      if (isBrightWhiteTextPixel(r, g, b)) {
+        data[y * patchW + x] = 1;
+      }
+    }
+  }
+
+  const spans: MountTextSpan[] = [];
+  let startX = -1;
+  for (let x = 0; x < patchW; x++) {
+    let hasOn = false;
+    for (let y = 0; y < patchH; y++) {
+      if (data[y * patchW + x]) {
+        hasOn = true;
+        break;
+      }
+    }
+    if (hasOn) {
+      if (startX < 0) startX = x;
+    } else if (startX >= 0) {
+      let minY = patchH;
+      let maxY = -1;
+      let pixelCount = 0;
+      for (let y = 0; y < patchH; y++) {
+        for (let sx = startX; sx < x; sx++) {
+          if (data[y * patchW + sx]) {
+            pixelCount++;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      if (pixelCount >= 2) {
+        spans.push({ startX, endX: x - 1, minY, maxY, pixelCount });
+      }
+      startX = -1;
+    }
+  }
+  return { spans, patchW, patchH, data };
+}
+
+function matchStatLabelByPrefix(
+  data: Uint8Array,
+  patchW: number,
+  patchH: number,
+  labelSpans: readonly MountTextSpan[],
+): { stat: MountPartStatKey; confidence: number } {
+  let fullMinY = Number.POSITIVE_INFINITY;
+  let fullMaxY = -1;
+  for (const s of labelSpans) {
+    if (s.minY < fullMinY) fullMinY = s.minY;
+    if (s.maxY > fullMaxY) fullMaxY = s.maxY;
+  }
+  const fullCharH = Math.max(6, fullMaxY - fullMinY + 1);
+  const labelStartX = labelSpans[0].startX;
+  const labelEndX = labelSpans[labelSpans.length - 1].endX;
+  const labelW = labelEndX - labelStartX + 1;
+  const ratio = labelW / fullCharH;
+
+  // 12字超长词条：对精英/首领敌人伤害增加
+  if (ratio > 9.5) {
+    return { stat: 'damageBoss', confidence: 0.96 };
+  }
+
+  const candidates: MountPartStatKey[] =
+    ratio >= 6.0
+      ? ['laceration', 'chilled', 'poisoned', 'weakened']
+      : ['skillDamage', 'shieldDamage', 'critDamage'];
+
+  // 仅取前 2 字局部 bbox 高度以对齐模板提取时的局部采样框
+  const prefixSpans = labelSpans.slice(0, Math.min(4, labelSpans.length));
+  let minY = Number.POSITIVE_INFINITY;
+  let maxY = -1;
+  for (const s of prefixSpans) {
+    if (s.minY < minY) minY = s.minY;
+    if (s.maxY > maxY) maxY = s.maxY;
+  }
+  const charH = Math.max(6, maxY - minY + 1);
+  const px0 = labelStartX;
+  const px1 = Math.min(patchW - 1, px0 + Math.round(charH * 2.05));
+  const pw = Math.max(1, px1 - px0 + 1);
+  const ph = charH;
+
+  const templates = getMountPrefixTemplates().filter((t) => candidates.includes(t.stat));
+  let bestStat: MountPartStatKey = candidates[0];
+  let bestScore = -1;
+  let secondScore = -1;
+
+  for (const tpl of templates) {
+    let maxTplScore = -1;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        let both = 0;
+        let either = 0;
+        for (let ny = 0; ny < MOUNT_STAT_PREFIX_H; ny++) {
+          const sy = Math.max(
+            0,
+            Math.min(patchH - 1, minY + dy + Math.floor(((ny + 0.5) * ph) / MOUNT_STAT_PREFIX_H)),
+          );
+          for (let nx = 0; nx < MOUNT_STAT_PREFIX_W; nx++) {
+            const sx = Math.max(
+              0,
+              Math.min(patchW - 1, px0 + dx + Math.floor(((nx + 0.5) * pw) / MOUNT_STAT_PREFIX_W)),
+            );
+            const a = data[sy * patchW + sx];
+            const b = tpl.bits[ny * MOUNT_STAT_PREFIX_W + nx];
+            if (a && b) both++;
+            if (a || b) either++;
+          }
+        }
+        const iou = either > 0 ? both / either : 0;
+        if (iou > maxTplScore) maxTplScore = iou;
+      }
+    }
+    if (maxTplScore > bestScore) {
+      secondScore = bestScore;
+      bestScore = maxTplScore;
+      bestStat = tpl.stat;
+    } else if (maxTplScore > secondScore) {
+      secondScore = maxTplScore;
+    }
+  }
+
+  const margin = secondScore >= 0 ? bestScore - secondScore : 0.2;
+  const confidence = Math.max(0.55, Math.min(0.97, bestScore * 0.8 + margin * 0.6));
+  return { stat: bestStat, confidence };
+}
+
+function parseMountStatValueSpans(
+  data: Uint8Array,
+  patchW: number,
+  spans: readonly MountTextSpan[],
+  charH: number,
+  digitMinY: number,
+  digitMaxY: number,
+): { value: number; confidence: number } | null {
+  if (spans.length === 0) return null;
+  let working = spans.slice();
+  const last = working[working.length - 1];
+  const lastW = last.endX - last.startX + 1;
+  const lastH = last.maxY - last.minY + 1;
+  // 去掉末尾 '%'
+  if (working.length >= 2 && lastH >= charH * 0.55 && lastW / Math.max(1, lastH) >= 0.82) {
+    working = working.slice(0, -1);
+  }
+
+  let text = '';
+  let minConf = 1;
+  let hasDot = false;
+
+  for (const span of working) {
+    const sw = span.endX - span.startX + 1;
+    const sh = span.maxY - span.minY + 1;
+
+    // 小数点检测
+    if (sh <= charH * 0.45 && sw <= charH * 0.45) {
+      const midY = (span.minY + span.maxY) * 0.5;
+      const relY = (midY - digitMinY) / Math.max(1, digitMaxY - digitMinY);
+      if (relY >= 0.55 && !hasDot && text.length > 0) {
+        text += '.';
+        hasDot = true;
+      }
+      continue;
+    }
+    if (sh < charH * 0.52) continue;
+
+    const sub: number[] = [];
+    for (let y = span.minY; y <= span.maxY; y++) {
+      for (let x = span.startX; x <= span.endX; x++) {
+        sub.push(data[y * patchW + x]);
+      }
+    }
+    const norm = normalizeMask(sub, sw, sh);
+    const match = matchGameDigit(norm, CORE_DIGIT_TEMPLATES);
+    if (match.score < 0.3) return null;
+
+    let digit = match.digit;
+    if (digit === 0) {
+      let centerOn = 0;
+      for (let ny = 11; ny <= 16; ny++) {
+        for (let nx = 7; nx <= 12; nx++) {
+          if (norm[ny * 20 + nx]) centerOn++;
+        }
+      }
+      if (centerOn / 36 >= 0.55) digit = 8;
+    }
+    minConf = Math.min(minConf, match.score);
+    text += String(digit);
+  }
+
+  const parsed = Number(text);
+  if (!text || !Number.isFinite(parsed) || parsed < 0) return null;
+  return { value: parsed, confidence: minConf };
+}
+
+/**
+ * 识别游戏内载具「零件随机属性（伤害面板）」截图
+ */
+export function recognizeVehicleStatsScreenshot(
+  pixels: Pixels,
+  hints: VehicleScreenshotHints = {},
+): VehicleStatsRecognitionResult {
+  const bars = locateMountStatBars(pixels);
+  if (bars.length === 0) {
+    throw new Error('未识别到「零件随机属性」面板，请上传完整载具伤害界面截图');
+  }
+
+  const mountInfo = hints.mountId
+    ? { mountId: hints.mountId, confidence: 1.0 }
+    : detectMountIdFromSkillIcon(pixels);
+  const starInfo =
+    hints.stars !== undefined
+      ? { stars: Math.max(0, Math.min(8, Math.floor(hints.stars))), confidence: 1.0 }
+      : detectMountStars(pixels);
+
+  const x0 = Math.floor(pixels.width * 0.09);
+  const x1 = Math.floor(pixels.width * 0.91);
+  const stats: Partial<Record<MountPartStatKey, number>> = {};
+  const rows: VehicleStatsRowResult[] = [];
+
+  for (const bar of bars) {
+    const { spans, patchW, patchH, data } = extractBarWhiteSpans(
+      pixels,
+      x0,
+      x1,
+      bar.y0 + 3,
+      bar.y1 - 3,
+    );
+    if (spans.length < 4) continue;
+
+    // 末尾跨度为 '%'，从倒数第 2 个跨度（即数字末尾）估计数字高度与垂直位置
+    const tailDigitRef = spans[spans.length - 2];
+    const digitMinY = tailDigitRef.minY;
+    const digitMaxY = tailDigitRef.maxY;
+    const digitH = Math.max(6, digitMaxY - digitMinY + 1);
+    const digitMidY = (digitMinY + digitMaxY) * 0.5;
+
+    let plusIdx = -1;
+    for (let i = spans.length - 3; i >= 2; i--) {
+      if (isPlusSignSpan(data, patchW, spans[i], digitH, digitMidY)) {
+        plusIdx = i;
+        break;
+      }
+    }
+    if (plusIdx < 1 || plusIdx >= spans.length - 2) continue;
+
+    const labelSpans = spans.slice(0, plusIdx);
+    const valueSpans = spans.slice(plusIdx + 1);
+    const labelRes = matchStatLabelByPrefix(data, patchW, patchH, labelSpans);
+    const valRes = parseMountStatValueSpans(
+      data,
+      patchW,
+      valueSpans,
+      digitH,
+      digitMinY,
+      digitMaxY,
+    );
+    if (!valRes) continue;
+
+    const conf = Math.min(labelRes.confidence, valRes.confidence);
+    stats[labelRes.stat] = valRes.value;
+    rows.push({
+      stat: labelRes.stat,
+      value: valRes.value,
+      confidence: conf,
+    });
+  }
+
+  if (rows.length === 0) {
+    throw new Error('未能解析出有效的零件随机属性数值，请上传清晰载具截图');
+  }
+
+  const minRowConf = rows.reduce((acc, r) => Math.min(acc, r.confidence), 1);
+  const overallConfidence = Math.min(mountInfo.confidence, starInfo.confidence, minRowConf);
+
+  return {
+    kind: 'stats',
+    mountId: mountInfo.mountId,
+    mountConfidence: mountInfo.confidence,
+    stars: starInfo.stars,
+    starsConfidence: starInfo.confidence,
+    stats,
+    rows,
+    overallConfidence,
+    needsReview: overallConfidence < 0.72,
+  };
+}
+
+/**
+ * 统一载具截图识别入口：自动区分「载具摆放棋盘图」与「零件随机属性（伤害面板）图」
+ */
+export function recognizeVehicleScreenshot(
+  pixels: Pixels,
+  hints: VehicleScreenshotHints = {},
+): VehicleUnifiedRecognitionResult {
+  const hasBoard = hasVehicleBoardRegion(pixels);
+  const statBars = locateMountStatBars(pixels);
+  if (!hasBoard && statBars.length >= 1) {
+    return recognizeVehicleStatsScreenshot(pixels, hints);
+  }
+  if (hasBoard) {
+    return {
+      kind: 'board',
+      ...recognizeVehicleBoardScreenshot(pixels, hints),
+    };
+  }
+  throw new Error('未识别到载具棋盘或「零件随机属性」面板，请上传完整载具界面截图');
 }
 
 export { ALL_MOUNT_IDS };

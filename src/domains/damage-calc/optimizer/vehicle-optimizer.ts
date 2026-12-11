@@ -701,10 +701,15 @@ function optimizeRerollForCandidate(
   // 8. 构建 idealMounts 与洗练分组摘要
   const idealVehicles = {} as Record<MountId, MountVehicleState>;
   for (const id of ALL_MOUNT_IDS) {
-    idealVehicles[id] = {
-      ...physicalMounts.mounts[id],
-      placements: physicalMounts.mounts[id].placements.map((p) => ({ ...p })),
+    const srcVehicle = physicalMounts.mounts[id];
+    const cleanVehicle: MountVehicleState = {
+      ...srcVehicle,
+      placements: srcVehicle.placements.map((p) => ({ ...p })),
     };
+    if (cleanVehicle.source === 'board') {
+      delete cleanVehicle.sioStats;
+    }
+    idealVehicles[id] = cleanVehicle;
   }
 
   const groupMap = new Map<string, VehicleRerollGroup>();

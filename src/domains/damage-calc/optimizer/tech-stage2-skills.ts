@@ -52,6 +52,7 @@ export interface TechOptimizedBuildResult {
   score: number;
   chipsUsed: number;
   extraLegendsUsed: number;
+  reservedLegends?: number;
   parts: TechOptimizedPartResult[];
   activeSkills: ActiveSkillId[];
   passives: Record<PassiveSkillId, boolean>;

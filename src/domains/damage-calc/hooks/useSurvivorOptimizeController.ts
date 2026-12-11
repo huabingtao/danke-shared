@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DankePlatformAdapter } from '../../../platform';
 import {
   COMMON_HERO_IDS,
@@ -16,6 +16,12 @@ import type {
   SurvivorOptConfigState,
   TeamworkTuple,
 } from '../state/schema';
+import {
+  readOptimizeCache,
+  sliceFingerprint,
+  writeOptimizeCache,
+  type OptimizeCacheConfig,
+} from '../state/optimize-result-cache';
 
 export interface UseSurvivorOptimizeControllerParams {
   platform: DankePlatformAdapter;
@@ -24,6 +30,23 @@ export interface UseSurvivorOptimizeControllerParams {
   persistState: (next: PersistedDamageCalcState) => void;
   closeSheet: () => void;
   runOptimizer?: typeof runSurvivorOptimizerAsync;
+  cache?: OptimizeCacheConfig;
+}
+
+interface SurvivorOptCachePayload {
+  result: SurvivorOptimizeResult;
+  selectedIdx: number;
+  appliedIdx: number;
+  appliedFingerprint: string | null;
+  baselineSurvivors: PersistedDamageCalcState['survivors'] | null;
+}
+
+function isSurvivorOptCachePayload(raw: unknown): raw is SurvivorOptCachePayload {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  if (!obj.result || typeof obj.result !== 'object') return false;
+  const r = obj.result as Record<string, unknown>;
+  return Array.isArray(r.topBuilds) && r.topBuilds.length > 0;
 }
 
 const INITIAL_PROGRESS: SurvivorOptimizeProgress = {
@@ -40,15 +63,60 @@ export function useSurvivorOptimizeController({
   persistState,
   closeSheet,
   runOptimizer = runSurvivorOptimizerAsync,
+  cache,
 }: UseSurvivorOptimizeControllerParams) {
+  const [initialCache] = useState(() =>
+    readOptimizeCache(cache, 'survivor', isSurvivorOptCachePayload),
+  );
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState<SurvivorOptimizeProgress>(INITIAL_PROGRESS);
-  const [result, setResult] = useState<SurvivorOptimizeResult | null>(null);
-  const [selectedIdx, setSelectedIdx] = useState(0);
-  const [appliedIdx, setAppliedIdx] = useState(-1);
-  const [baselineSurvivors, setBaselineSurvivors] = useState<PersistedDamageCalcState['survivors'] | null>(null);
+  const [result, setResult] = useState<SurvivorOptimizeResult | null>(
+    () => initialCache?.result ?? null,
+  );
+  const [selectedIdx, setSelectedIdx] = useState(() => {
+    if (!initialCache) return 0;
+    return Math.min(
+      Math.max(0, initialCache.selectedIdx),
+      initialCache.result.topBuilds.length - 1,
+    );
+  });
+  const [storedAppliedIdx, setStoredAppliedIdx] = useState(
+    () => initialCache?.appliedIdx ?? -1,
+  );
+  const [appliedFingerprint, setAppliedFingerprint] = useState<string | null>(
+    () => initialCache?.appliedFingerprint ?? null,
+  );
+  const [baselineSurvivors, setBaselineSurvivors] = useState<
+    PersistedDamageCalcState['survivors'] | null
+  >(() => initialCache?.baselineSurvivors ?? null);
   const [errorText, setErrorText] = useState('');
+
+  const appliedIdx = useMemo(() => {
+    if (storedAppliedIdx < 0 || !appliedFingerprint) return -1;
+    return sliceFingerprint(state.survivors) === appliedFingerprint ? storedAppliedIdx : -1;
+  }, [storedAppliedIdx, appliedFingerprint, state.survivors]);
+
+  useEffect(() => {
+    if (!result || result.topBuilds.length === 0) {
+      writeOptimizeCache(cache, 'survivor', null);
+      return;
+    }
+    writeOptimizeCache<SurvivorOptCachePayload>(cache, 'survivor', {
+      result,
+      selectedIdx,
+      appliedIdx: storedAppliedIdx,
+      appliedFingerprint,
+      baselineSurvivors,
+    });
+  }, [
+    cache,
+    result,
+    selectedIdx,
+    storedAppliedIdx,
+    appliedFingerprint,
+    baselineSurvivors,
+  ]);
 
   const cancelledRef = useRef(false);
   const pausedRef = useRef(false);
@@ -140,6 +208,8 @@ export function useSurvivorOptimizeController({
   const clearResult = useCallback(() => {
     setResult(null);
     setSelectedIdx(0);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     setErrorText('');
   }, []);
 
@@ -211,7 +281,8 @@ export function useSurvivorOptimizeController({
       setBaselineSurvivors(state.survivors);
       setResult({ ...res, topBuilds: res.topBuilds.slice(0, 5) });
       setSelectedIdx(0);
-      setAppliedIdx(-1);
+      setStoredAppliedIdx(-1);
+      setAppliedFingerprint(null);
     } catch (err) {
       if (runSeqRef.current !== seq) return;
       setRunning(false);
@@ -262,7 +333,8 @@ export function useSurvivorOptimizeController({
       if (!nextSv) return;
       persistState({ ...state, survivors: nextSv });
       setSelectedIdx(idx);
-      setAppliedIdx(idx);
+      setStoredAppliedIdx(idx);
+      setAppliedFingerprint(sliceFingerprint(nextSv));
       closeSheet();
       platform.feedback.toast(`已应用推荐特工方案 ${idx + 1}`, 'success');
     },
@@ -275,7 +347,8 @@ export function useSurvivorOptimizeController({
       if (!nextSv) return;
       persistState({ ...state, survivors: nextSv });
       setSelectedIdx(idx);
-      setAppliedIdx(idx);
+      setStoredAppliedIdx(idx);
+      setAppliedFingerprint(sliceFingerprint(nextSv));
     },
     [buildNextSurvivors, state, persistState],
   );
@@ -283,7 +356,8 @@ export function useSurvivorOptimizeController({
   const restoreBaseline = useCallback(() => {
     if (!baselineSurvivors) return;
     persistState({ ...state, survivors: baselineSurvivors });
-    setAppliedIdx(-1);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     platform.feedback.toast('已还原至优化前特工配置');
   }, [baselineSurvivors, state, persistState, platform]);
 

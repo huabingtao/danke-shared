@@ -116,13 +116,15 @@ import { useGearOptimizeController } from './useGearOptimizeController';
 import { usePetOptimizeController } from './usePetOptimizeController';
 import { useMountOptimizeController } from './useMountOptimizeController';
 import {
+  applyMountStatsSnapshot,
   createEmptyMountsState,
+  getMountRawPanelStats,
   replaceMountBoardSnapshot,
   type MountBoardPlacement,
   type MountPartInstance,
   type MountsConfigState,
 } from '../engine/mount-eval';
-import type { MountId } from '../constants/mount-database';
+import type { MountId, MountPartStatKey } from '../constants/mount-database';
 import { useSurvivorOptimizeController } from './useSurvivorOptimizeController';
 import { useTechOptimizeController } from './useTechOptimizeController';
 
@@ -177,6 +179,7 @@ export interface OptimizeResultPreview {
 export interface DamageCalcControllerOptions {
   platform: DankePlatformAdapter;
   storageKey: string;
+  optimizeCacheKey?: string;
   legacyWebStorageKey?: string;
   runGearOptimizer?: typeof runGearCoreOptimizerAsync;
   runTechOptimizer?: typeof runTechResonanceOptimizerAsync;
@@ -189,6 +192,7 @@ export interface DamageCalcControllerOptions {
 export function useDamageCalcController({
   platform,
   storageKey,
+  optimizeCacheKey,
   legacyWebStorageKey,
   runGearOptimizer,
   runTechOptimizer,
@@ -302,11 +306,28 @@ export function useDamageCalcController({
     const dreamsGold3 = colMap
       ? dreamsMembers.every((id) => (colMap[id]?.stars ?? 0) >= 3)
       : false;
-    const svSyncRate =
-      aggregateSurvivors(evalContext.accountProfile, effectiveSkills, evalContext.gameMode).stats
-        .xenoSyncRate ?? 0;
-    return calcXenoPetSkillPanelSummary(state.pets, (dreamsGold3 ? 10 : 0) + svSyncRate);
-  }, [state.pets, evalContext.accountProfile, evalContext.gameMode, effectiveSkills]);
+    const svStats = aggregateSurvivors(
+      evalContext.accountProfile,
+      effectiveSkills,
+      evalContext.gameMode,
+    ).stats;
+    const svSyncRate = svStats.xenoSyncRate ?? 0;
+    const hasJudgmentNeck = state.loadout.Necklace?.gearId === 'Judgment Necklace';
+    const heroXenoResDamage =
+      (svStats.xenoResDamage ?? 0) +
+      (svStats.elaineXenoResDamage ?? 0) * (hasJudgmentNeck ? 1.2 : 1);
+    return calcXenoPetSkillPanelSummary(
+      state.pets,
+      (dreamsGold3 ? 10 : 0) + svSyncRate,
+      heroXenoResDamage,
+    );
+  }, [
+    state.pets,
+    state.loadout.Necklace?.gearId,
+    evalContext.accountProfile,
+    evalContext.gameMode,
+    effectiveSkills,
+  ]);
 
   const gameMode: 'lme1' | 'lme2' | 'ee' =
     state.context.gameMode === 'ee'
@@ -518,6 +539,14 @@ export function useDamageCalcController({
     return evaluateSkillMarginalDeltas(state.loadout, evalContext, keys);
   }, [state.loadout, evalContext, availableActiveSkills]);
 
+  const optCache = useMemo(
+    () => ({
+      storage: platform.storage,
+      baseKey: optimizeCacheKey ?? `${storageKey}:opt-cache`,
+    }),
+    [platform.storage, optimizeCacheKey, storageKey],
+  );
+
   const opt = useGearOptimizeController({
     platform,
     state,
@@ -526,6 +555,7 @@ export function useDamageCalcController({
     persistState,
     setActiveSheet,
     runOptimizer: runGearOptimizer,
+    cache: optCache,
   });
 
   const closeSheet = useCallback(() => {
@@ -536,9 +566,11 @@ export function useDamageCalcController({
   const techOptFlow = useTechOptimizeController({
     platform,
     state,
+    activeSkillLimitCap: activeSkillLimit,
     persistState,
     closeSheet,
     runOptimizer: runTechOptimizer,
+    cache: optCache,
   });
 
   const survivorOptFlow = useSurvivorOptimizeController({
@@ -548,6 +580,7 @@ export function useDamageCalcController({
     persistState,
     closeSheet,
     runOptimizer: runSurvivorOptimizer,
+    cache: optCache,
   });
 
   const collectibleOptFlow = useCollectibleOptimizeController({
@@ -558,6 +591,7 @@ export function useDamageCalcController({
     closeSheet,
     runStarsOptimizer: runCollectibleStarsOptimizer,
     runCustomSetsOptimizer: runCustomSetsOptimizer,
+    cache: optCache,
   });
 
   const petOptFlow = usePetOptimizeController({
@@ -566,6 +600,7 @@ export function useDamageCalcController({
     evalContext,
     persistState,
     closeSheet,
+    cache: optCache,
   });
 
   const closeAllSheets = useCallback(() => {
@@ -1105,9 +1140,6 @@ export function useDamageCalcController({
   }, []);
 
   const openPetOptSheet = useCallback(() => {
-    if (!petOptFlow.running) {
-      petOptFlow.clearResult();
-    }
     petOptFlow.syncBudgetWithCurrentPets();
     setActiveSheet('pet-opt');
   }, [petOptFlow]);
@@ -1457,6 +1489,7 @@ export function useDamageCalcController({
     evalContext,
     persistState,
     closeSheet: closeMountSheet,
+    cache: optCache,
   });
 
   const guildState: GuildConfigState = useMemo(
@@ -1585,23 +1618,33 @@ export function useDamageCalcController({
     (mountId: MountId) => {
       const prev = mountsState.mounts[mountId];
       const nextEnabled = !prev.enabled;
+      const nextMountsMap = {
+        ...mountsState.mounts,
+        [mountId]: {
+          ...prev,
+          enabled: nextEnabled,
+        },
+      };
+      let nextActive = mountsState.activeMountId;
       if (!nextEnabled && mountsState.activeMountId === mountId) {
-        platform.feedback.toast('请先切换其他载具出战，再标记为未解锁');
-        return;
+        const displayOrder: MountId[] = [
+          'Doomsteed',
+          'Netherflame Stalker',
+          'Ruinous Warskitter',
+          'Tech Hoverboard',
+          'Electric Scooter',
+        ];
+        nextActive = displayOrder.find((id) => id !== mountId && nextMountsMap[id]?.enabled) ?? null;
+      } else if (nextEnabled && mountsState.activeMountId == null) {
+        nextActive = mountId;
       }
       updateMountsState({
         ...mountsState,
-        mounts: {
-          ...mountsState.mounts,
-          [mountId]: {
-            ...prev,
-            enabled: nextEnabled,
-            stars: nextEnabled ? 0 : prev.stars,
-          },
-        },
+        activeMountId: nextActive,
+        mounts: nextMountsMap,
       });
     },
-    [mountsState, updateMountsState, platform.feedback],
+    [mountsState, updateMountsState],
   );
 
   const applyRecognizedMountBoard = useCallback(
@@ -1625,6 +1668,64 @@ export function useDamageCalcController({
       platform.feedback.toast('已更新载具实盘快照', 'success');
     },
     [mountsState, updateMountsState, platform.feedback],
+  );
+
+  const applyRecognizedMountBatch = useCallback(
+    (
+      items: readonly {
+        mountId: MountId;
+        stars: number;
+        placements?: MountBoardPlacement[];
+        stats?: Partial<Record<MountPartStatKey, number>>;
+      }[],
+    ) => {
+      let next = mountsState;
+      for (const item of items) {
+        const shouldSetActive = next.activeMountId === null;
+        if (item.placements && item.placements.length > 0) {
+          next = replaceMountBoardSnapshot(next, item.mountId, {
+            enabled: true,
+            stars: item.stars,
+            placements: item.placements,
+            setActive: shouldSetActive,
+          });
+          if (next.referenceFixedAtk == null) {
+            next = { ...next, referenceFixedAtk: 0 };
+          }
+        }
+        if (item.stats && Object.keys(item.stats).length > 0) {
+          next = applyMountStatsSnapshot(next, item.mountId, {
+            enabled: true,
+            stars: item.stars,
+            stats: item.stats,
+            setActive: next.activeMountId === null,
+          });
+        }
+      }
+      updateMountsState(next);
+      setActiveSheet('closed');
+      platform.feedback.toast('已更新载具数据', 'success');
+    },
+    [mountsState, updateMountsState, platform.feedback],
+  );
+
+  const setMountPanelStat = useCallback(
+    (mountId: MountId, statKey: MountPartStatKey, value: number) => {
+      const prev = mountsState.mounts[mountId];
+      const baseRaw = getMountRawPanelStats(prev);
+      const clamped = Number.isFinite(value) ? Math.max(0, Math.min(999, value)) : 0;
+      const nextStats: Partial<Record<MountPartStatKey, number>> = {
+        ...baseRaw,
+        [statKey]: clamped,
+      };
+      const next = applyMountStatsSnapshot(mountsState, mountId, {
+        enabled: prev.enabled,
+        stars: prev.stars,
+        stats: nextStats,
+      });
+      updateMountsState(next);
+    },
+    [mountsState, updateMountsState],
   );
 
   const addBagPart = useCallback(
@@ -1777,6 +1878,8 @@ export function useDamageCalcController({
     setMountStars,
     toggleMountEnabled,
     applyRecognizedMountBoard,
+    applyRecognizedMountBatch,
+    setMountPanelStat,
     addBagPart,
     removeBagPart,
     openMountScanSheet,

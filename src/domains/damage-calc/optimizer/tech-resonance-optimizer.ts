@@ -93,9 +93,9 @@ function computeOverloadReserveBounds(
     sumMinOvChips += Number.isFinite(twinMin) ? twinMin : 0;
   }
 
-  // 对齐 mod 586607 ix：内置 50% 芯片预留上限启发式（除非 minOverload 强制需要更多）
+  // 取消 50% 芯片预留启发式上限，允许单核极限过载（如 18 级过载消耗 63 芯片）分配更多芯片
   const maxReserve = Math.floor(
-    Math.min(chips, Math.max(Math.min(0.5 * chips, n * maxSingleChip, sumMaxOvChips), sumMinOvChips)),
+    Math.min(chips, Math.max(Math.min(n * maxSingleChip, sumMaxOvChips), sumMinOvChips)),
   );
   const minReserve = Math.min(sumMinOvChips, maxReserve);
   return { minReserve, maxReserve };
@@ -242,7 +242,7 @@ function* runSingleReservePass(
     }
   }
 
-  return yield* runStage2SkillsGenerator({
+  const stage2Res = yield* runStage2SkillsGenerator({
     loadout: req.loadout,
     context: req.context,
     currentTechs: req.currentTechs,
@@ -276,6 +276,8 @@ function* runSingleReservePass(
     onPartial:
       progressRange.isProbe || runtimeProfile === 'miniapp' ? undefined : req.onPartial,
   });
+
+  return stage2Res.map((item) => ({ ...item, reservedLegends: reservedTarget }));
 }
 
 /**
@@ -348,10 +350,17 @@ export function* createTechResonanceOptimizerGenerator(
       },
     );
     tested.set(r, res);
-    if (res.length > 0 && res[0].score > bestProbeScore) {
-      bestProbeScore = res[0].score;
-      bestReserve = r;
-      bestProbeResults = res;
+    if (res.length > 0) {
+      const topScore = res[0].score;
+      const isBetter =
+        topScore > bestProbeScore * (1 + 1e-9) ||
+        (Math.abs(topScore - bestProbeScore) <= Math.max(Math.abs(topScore), Math.abs(bestProbeScore)) * 1e-9 &&
+          r < bestReserve);
+      if (isBetter) {
+        bestProbeScore = topScore;
+        bestReserve = r;
+        bestProbeResults = res;
+      }
     }
   }
 
@@ -374,23 +383,47 @@ export function* createTechResonanceOptimizerGenerator(
       },
     );
     tested.set(neighbor, res);
-    if (res.length > 0 && res[0].score > bestProbeScore) {
-      bestProbeScore = res[0].score;
-      bestReserve = neighbor;
-      bestProbeResults = res;
+    if (res.length > 0) {
+      const topScore = res[0].score;
+      const isBetter =
+        topScore > bestProbeScore * (1 + 1e-9) ||
+        (Math.abs(topScore - bestProbeScore) <= Math.max(Math.abs(topScore), Math.abs(bestProbeScore)) * 1e-9 &&
+          neighbor < bestReserve);
+      if (isBetter) {
+        bestProbeScore = topScore;
+        bestReserve = neighbor;
+        bestProbeResults = res;
+      }
     }
   }
 
   // 最终以用户所选速度模式对最优点精算 1 遍
-  const finalResults = yield* runSingleReservePass(
+  let finalResults = yield* runSingleReservePass(
     req,
     prepared,
     bestReserve,
     req.speedMode,
     runtimeProfile,
     startTimeMs,
-    { base: 65, span: 35 },
+    { base: 65, span: 25 },
   );
+
+  // 若最优方案实际消耗的额外红0少于预留量，把没用完的红0退回给槽位重排
+  if (finalResults.length > 0 && finalResults[0].extraLegendsUsed < bestReserve) {
+    const trimmedReserve = Math.max(0, finalResults[0].extraLegendsUsed);
+    const trimmedResults = yield* runSingleReservePass(
+      req,
+      prepared,
+      trimmedReserve,
+      req.speedMode,
+      runtimeProfile,
+      startTimeMs,
+      { base: 90, span: 10 },
+    );
+    if (trimmedResults.length > 0 && trimmedResults[0].score >= finalResults[0].score * (1 - 1e-9)) {
+      finalResults = trimmedResults;
+    }
+  }
 
   if (finalResults.length === 0 || (bestProbeResults.length > 0 && bestProbeResults[0].score > finalResults[0].score)) {
     return bestProbeResults;

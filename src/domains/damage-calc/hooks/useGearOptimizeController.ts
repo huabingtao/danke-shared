@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DankePlatformAdapter } from '../../../platform';
 import {
   GEAR_SLOT_LABELS_ZH,
@@ -23,6 +23,12 @@ import {
   type OptimizeBudgetInput,
   type PersistedDamageCalcState,
 } from '../state/schema';
+import {
+  readOptimizeCache,
+  sliceFingerprint,
+  writeOptimizeCache,
+  type OptimizeCacheConfig,
+} from '../state/optimize-result-cache';
 import { nowMs } from '../utils/now';
 import type {
   DamageSheetKind,
@@ -44,6 +50,24 @@ export interface UseGearOptimizeControllerParams {
   persistState: (next: PersistedDamageCalcState) => void;
   setActiveSheet: (sheet: DamageSheetKind) => void;
   runOptimizer?: typeof runGearCoreOptimizerAsync;
+  cache?: OptimizeCacheConfig;
+}
+
+interface GearOptCachePayload {
+  loadouts: LoadoutMap[];
+  budget: OptimizeBudgetInput;
+  selectedIdx: number;
+  baselineLoadout: LoadoutMap | null;
+  isUnderBudget: boolean;
+}
+
+function isGearOptCachePayload(raw: unknown): raw is GearOptCachePayload {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  if (!Array.isArray(obj.loadouts) || obj.loadouts.length === 0) return false;
+  if (!obj.budget || typeof obj.budget !== 'object') return false;
+  const b = obj.budget as Record<string, unknown>;
+  return typeof b.relicCores === 'number' && typeof b.transmuteCores === 'number';
 }
 
 function createDefaultOptimizeMapWithS3(): ItemOptimizeMap {
@@ -65,7 +89,11 @@ export function useGearOptimizeController({
   persistState,
   setActiveSheet,
   runOptimizer = runGearCoreOptimizerAsync,
+  cache,
 }: UseGearOptimizeControllerParams) {
+  const [initialCache] = useState(() =>
+    readOptimizeCache(cache, 'gear', isGearOptCachePayload),
+  );
   const [optSide, setOptSide] = useState<OptimizeEditSide>('max');
   const [optEntries, setOptEntries] = useState<ItemOptimizeMap>(() =>
     createDefaultOptimizeMapWithS3(),
@@ -75,15 +103,62 @@ export function useGearOptimizeController({
   const [optProgress, setOptProgress] = useState(0);
   const [optElapsedMs, setOptElapsedMs] = useState(0);
   const [optPaused, setOptPaused] = useState(false);
-  const [optPlans, setOptPlans] = useState<OptimizeResultPreview[]>([]);
-  const [optSelectedIdx, setOptSelectedIdx] = useState(0);
-  const [optAppliedIdx, setOptAppliedIdx] = useState(-1);
-  const [optBaselineLoadout, setOptBaselineLoadout] = useState<LoadoutMap | null>(null);
-  const [optIsUnderBudget, setOptIsUnderBudget] = useState(false);
+  const [optPlanLoadouts, setOptPlanLoadouts] = useState<LoadoutMap[]>(
+    () => initialCache?.loadouts ?? [],
+  );
+  const [optPlanBudget, setOptPlanBudget] = useState<OptimizeBudgetInput | null>(
+    () => initialCache?.budget ?? null,
+  );
+  const [optSelectedIdx, setOptSelectedIdx] = useState(() => {
+    if (!initialCache) return 0;
+    return Math.min(Math.max(0, initialCache.selectedIdx), initialCache.loadouts.length - 1);
+  });
+  const [optBaselineLoadout, setOptBaselineLoadout] = useState<LoadoutMap | null>(
+    () => initialCache?.baselineLoadout ?? null,
+  );
+  const [optIsUnderBudget, setOptIsUnderBudget] = useState(
+    () => initialCache?.isUnderBudget ?? false,
+  );
   const optRunIdRef = useRef(0);
   const optPausedRef = useRef(false);
 
+  const optPlans = useMemo<OptimizeResultPreview[]>(() => {
+    if (!optPlanBudget || optPlanLoadouts.length === 0) return [];
+    return optPlanLoadouts.map((loadout) => ({
+      loadout,
+      snapshot: evaluateDamageSnapshot(loadout, evalContext),
+      budget: optPlanBudget,
+    }));
+  }, [optPlanLoadouts, optPlanBudget, evalContext]);
+
+  const optAppliedIdx = useMemo(() => {
+    if (optPlanLoadouts.length === 0) return -1;
+    const curFp = sliceFingerprint(state.loadout);
+    return optPlanLoadouts.findIndex((l) => sliceFingerprint(l) === curFp);
+  }, [optPlanLoadouts, state.loadout]);
+
   const optResult = optPlans[optSelectedIdx] ?? optPlans[0] ?? null;
+
+  useEffect(() => {
+    if (optPlanLoadouts.length === 0 || !optPlanBudget) {
+      writeOptimizeCache(cache, 'gear', null);
+      return;
+    }
+    writeOptimizeCache<GearOptCachePayload>(cache, 'gear', {
+      loadouts: optPlanLoadouts,
+      budget: optPlanBudget,
+      selectedIdx: optSelectedIdx,
+      baselineLoadout: optBaselineLoadout,
+      isUnderBudget: optIsUnderBudget,
+    });
+  }, [
+    cache,
+    optPlanLoadouts,
+    optPlanBudget,
+    optSelectedIdx,
+    optBaselineLoadout,
+    optIsUnderBudget,
+  ]);
 
   useEffect(() => {
     return () => {
@@ -165,8 +240,8 @@ export function useGearOptimizeController({
     setOptRelicInput(String(budget.relicCores));
     setOptTransmuteInput(String(budget.transmuteCores));
     setOptSide('max');
-    setActiveSheet('opt-config');
-  }, [state.optimization, state.loadout, snapshot.totalCores, setActiveSheet]);
+    setActiveSheet(optPlanLoadouts.length > 0 ? 'opt-result' : 'opt-config');
+  }, [state.optimization, state.loadout, snapshot.totalCores, setActiveSheet, optPlanLoadouts.length]);
 
   const reopenOptimizeConfig = useCallback(() => {
     optPausedRef.current = false;
@@ -294,9 +369,9 @@ export function useGearOptimizeController({
         return;
       }
 
-      setOptPlans(validPlans);
+      setOptPlanLoadouts(validPlans.map((p) => p.loadout));
+      setOptPlanBudget(budget);
       setOptSelectedIdx(0);
-      setOptAppliedIdx(-1);
       setOptBaselineLoadout(baselineLoadoutSnapshot);
       setOptIsUnderBudget(
         budget.relicCores < res.baseline.totalCores.cores ||
@@ -328,7 +403,6 @@ export function useGearOptimizeController({
       if (!plan) return;
       persistState({ ...state, loadout: plan.loadout });
       setOptSelectedIdx(targetIdx);
-      setOptAppliedIdx(targetIdx);
       setActiveSheet('closed');
       platform.feedback.toast(`已应用配装方案 ${targetIdx + 1}`, 'success');
     },
@@ -341,7 +415,6 @@ export function useGearOptimizeController({
       if (!plan) return;
       persistState({ ...state, loadout: plan.loadout });
       setOptSelectedIdx(idx);
-      setOptAppliedIdx(idx);
     },
     [optPlans, state, persistState],
   );
@@ -349,7 +422,6 @@ export function useGearOptimizeController({
   const restoreBaselineLoadout = useCallback(() => {
     if (!optBaselineLoadout) return;
     persistState({ ...state, loadout: optBaselineLoadout });
-    setOptAppliedIdx(-1);
     platform.feedback.toast('已还原至优化前配装');
   }, [optBaselineLoadout, state, persistState, platform]);
 

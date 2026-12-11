@@ -32,6 +32,8 @@ import {
 } from '../constants/hero-database';
 import {
   ALL_TECH_PARTS,
+  RESONANCE_CHIP_STEPS_NORMAL,
+  RESONANCE_CHIP_STEPS_TWIN,
   TECH_PART_META,
   type TechMainRarity,
   type TechModeId,
@@ -39,12 +41,15 @@ import {
   type TechSlotRarity,
 } from '../constants/tech-database';
 import { COLLECTIBLE_NONE } from '../engine/collectible-eval';
+import { aggregateSurvivors } from '../engine/hero-eval';
 import {
+  calcXenoPetAwakeningBonuses,
   createEmptySkillTuple,
   sanitizeXenoPetsState,
   type XenoPetSlotConfig,
   type XenoSkillTuple,
 } from '../engine/pet-eval';
+import { calcTechChipAndLegendCost } from '../engine/tech-eval';
 import {
   XENO_ASSIST_SLOT_COUNT,
   XENO_PET_IDS,
@@ -75,7 +80,7 @@ import {
   sanitizeSurvivorState,
   type PersistedDamageCalcState,
 } from '../state/schema';
-import type { TechEntryConfig } from '../types/account-profile';
+import { createEmptyAccountProfile, type TechEntryConfig } from '../types/account-profile';
 import { decodeSioJsonUrlLzma } from './sio-lzma-decoder';
 
 // ==================== SIO mod 30094 精确键表与顺序字典 ====================
@@ -495,6 +500,27 @@ function resolveCollectibleId(rawId: string): CollectibleId | null {
   return mapEventLimitedId(rawId);
 }
 
+function resolveMultChipsFromSio(
+  isTwin: boolean,
+  rawTech: Record<string, unknown>,
+): number {
+  const steps = isTwin ? RESONANCE_CHIP_STEPS_TWIN : RESONANCE_CHIP_STEPS_NORMAL;
+  if (typeof rawTech.mult === 'number' && Number.isFinite(rawTech.mult)) {
+    const target = rawTech.mult;
+    let matched = steps[0];
+    for (let i = 0; i < steps.length; i++) {
+      if (Math.abs(steps[i].mult - target) < 1e-6) {
+        return steps[i].chips;
+      }
+      if (steps[i].mult <= target + 1e-6) {
+        matched = steps[i];
+      }
+    }
+    return matched.chips;
+  }
+  return toInt(rawTech.chips, 0, steps[steps.length - 1].chips, 0);
+}
+
 export function mapSioConfigToDamageCalcState(
   rawConfig: Record<string, unknown>,
   baseState: PersistedDamageCalcState,
@@ -552,9 +578,24 @@ export function mapSioConfigToDamageCalcState(
 
   // 3. 科技配件（写入当前选中方案）
   const curPreset = baseState.techPresets[baseState.techPreset] ?? baseState.techPresets.A;
+  const hasTechsKey = Object.prototype.hasOwnProperty.call(rawConfig, 'techs');
   const nextPreset = { ...curPreset };
+  if (hasTechsKey) {
+    for (const partId of ALL_TECH_PARTS) {
+      const partMeta = TECH_PART_META[partId];
+      nextPreset[partId] = {
+        deployed: false,
+        mode: partMeta.defaultMode,
+        rarity: 'Legend',
+        resonance: 0,
+        overload: 0,
+        slots: ['None', 'None', 'None'],
+        multChips: 0,
+        manualAssist: false,
+      };
+    }
+  }
   let deployedTechCount = 0;
-  let totalTechChips = 0;
   for (const partId of ALL_TECH_PARTS) {
     const rawTech = asRecord(techsObj[partId]);
     if (Object.keys(rawTech).length === 0) continue;
@@ -572,29 +613,82 @@ export function mapSioConfigToDamageCalcState(
       (SIO_TECH_RARITIES.includes(String(rawParts[1])) ? String(rawParts[1]) : 'None') as TechSlotRarity,
       (SIO_TECH_RARITIES.includes(String(rawParts[2])) ? String(rawParts[2]) : 'None') as TechSlotRarity,
     ];
+    const multChips = resolveMultChipsFromSio(partMeta.isTwinborn, rawTech);
+    const manualAssist =
+      typeof rawTech.supportParts === 'boolean'
+        ? rawTech.supportParts
+        : rawParts.length > 0 || multChips > 0;
     const entry: TechEntryConfig = {
       deployed,
       mode,
       rarity,
       resonance: toInt(rawTech.resonance, 0, 20000, 0),
-      overload: toInt(rawTech.overload, 0, 10, 0),
+      overload: partMeta.isTwinborn ? toInt(rawTech.overload, 0, 18, 0) : 0,
       slots,
-      multChips: toInt(rawTech.chips, 0, 99, 0),
+      multChips,
+      manualAssist,
     };
     nextPreset[partId as TechPartId] = entry;
-    totalTechChips += entry.multChips ?? 0;
     if (deployed) deployedTechCount++;
   }
+  const techCostFromPreset = calcTechChipAndLegendCost(nextPreset);
   const techsOptObj = asRecord(rawConfig.techsOptimizer);
   const importedTechOptChips =
     typeof techsOptObj.chips === 'number' && Number.isFinite(techsOptObj.chips)
       ? toInt(techsOptObj.chips, 0, 999, baseState.techOpt.chips)
-      : totalTechChips > 0
-        ? totalTechChips
+      : techCostFromPreset.chips > 0
+        ? techCostFromPreset.chips
         : baseState.techOpt.chips;
+  const rawOptInputs = asRecord(techsOptObj.inputs);
+  const nextFodder = { ...baseState.techOpt.fodder };
+  if (Object.keys(rawOptInputs).length > 0) {
+    const fodderKeys = Object.keys(nextFodder) as Array<keyof typeof nextFodder>;
+    for (const fk of fodderKeys) {
+      if (typeof rawOptInputs[fk] === 'number' && Number.isFinite(rawOptInputs[fk])) {
+        nextFodder[fk] = toInt(rawOptInputs[fk], 0, 999, nextFodder[fk]);
+      }
+    }
+  } else {
+    const deployedSlots: Partial<Record<Exclude<TechSlotRarity, 'None'>, number>> = {};
+    for (const partId of Object.keys(nextPreset) as TechPartId[]) {
+      const entry = nextPreset[partId];
+      if (!entry?.deployed || !TECH_PART_META[partId]?.isTwinborn) continue;
+      for (const slot of entry.slots ?? []) {
+        if (slot && slot !== 'None') {
+          deployedSlots[slot] = (deployedSlots[slot] ?? 0) + 1;
+        }
+      }
+    }
+    for (const tier of Object.keys(deployedSlots) as Array<Exclude<TechSlotRarity, 'None'>>) {
+      nextFodder[tier] = Math.max(nextFodder[tier] ?? 0, deployedSlots[tier] ?? 0);
+    }
+    nextFodder.Legend = Math.max(
+      nextFodder.Legend ?? 0,
+      (deployedSlots.Legend ?? 0) + techCostFromPreset.extraLegends,
+    );
+  }
+  const nextEnabledForms = { ...baseState.techOpt.enabledForms };
+  for (const partId of Object.keys(nextPreset) as TechPartId[]) {
+    const entry = nextPreset[partId];
+    if (entry?.deployed && TECH_PART_META[partId]?.isTwinborn && entry.mode) {
+      nextEnabledForms[entry.mode] = true;
+    }
+  }
   const nextTechOpt = {
     ...baseState.techOpt,
+    enabledForms: nextEnabledForms,
     chips: importedTechOptChips,
+    fodder: nextFodder,
+    speedMode: 'normal' as const,
+    fodderStrategy: 'smart' as const,
+    reservedLegends:
+      typeof techsOptObj.reservedLegends === 'number' && Number.isFinite(techsOptObj.reservedLegends)
+        ? toInt(techsOptObj.reservedLegends, 0, 999, baseState.techOpt.reservedLegends)
+        : baseState.techOpt.reservedLegends,
+    activeSkillLimit:
+      typeof techsOptObj.skills === 'number' && Number.isFinite(techsOptObj.skills)
+        ? toInt(techsOptObj.skills, 4, 6, Math.max(4, baseState.techOpt.activeSkillLimit))
+        : Math.max(4, baseState.techOpt.activeSkillLimit),
   };
   const nextTechPresets = {
     ...baseState.techPresets,
@@ -608,21 +702,41 @@ export function mapSioConfigToDamageCalcState(
   }
 
   // 5. 特工与同调/矩阵
+  const hasHeroesKey =
+    Object.prototype.hasOwnProperty.call(rawConfig, 'heroes') &&
+    Object.keys(heroesObj).length > 0;
   const heroStars = { ...baseState.survivors.stars };
   let heroUnlockedCount = 0;
   for (const id of ALL_HERO_IDS) {
-    const h = asRecord(heroesObj[id]);
-    const st = toInt(h.stars, 0, HERO_DATABASE[id].starsLimit, 0);
-    heroStars[id] = st;
-    if (st > 0) heroUnlockedCount++;
+    if (hasHeroesKey) {
+      const h = asRecord(heroesObj[id]);
+      const st = toInt(h.stars, 0, HERO_DATABASE[id].starsLimit, 0);
+      heroStars[id] = st;
+    }
+    if (heroStars[id] > 0) heroUnlockedCount++;
   }
-  const rawTw = asRecord(meta.teamwork);
-  const twArr: SurvivorHeroId[] = [0, 1, 2, 3].map((i) => {
-    const v = rawTw[String(i)];
-    return typeof v === 'string' && v in HERO_DATABASE
-      ? (v as SurvivorHeroId)
-      : baseState.survivors.teamworkIds[i];
-  });
+  const resolvedMainId =
+    typeof meta.mainHero === 'string' && meta.mainHero in HERO_DATABASE
+      ? (meta.mainHero as SurvivorHeroId)
+      : baseState.survivors.mainId;
+  const rawTwList: unknown[] = Array.isArray(meta.teamwork)
+    ? meta.teamwork
+    : [0, 1, 2, 3].map((i) => asRecord(meta.teamwork)[String(i)]);
+  const parsedTwArr: SurvivorHeroId[] = [];
+  for (const v of rawTwList) {
+    if (
+      typeof v === 'string' &&
+      v !== 'None' &&
+      v in HERO_DATABASE &&
+      v !== resolvedMainId &&
+      !parsedTwArr.includes(v as SurvivorHeroId)
+    ) {
+      parsedTwArr.push(v as SurvivorHeroId);
+    }
+  }
+  const twArr = (
+    parsedTwArr.length > 0 ? parsedTwArr : baseState.survivors.teamworkIds
+  ) as SurvivorHeroId[];
   const rawMatrixLv = toInt(meta.matrixLevel, 0, MATRIX_CORES_COUNT_CUMULATED.length - 1, 0);
   const derivedMatrixCores =
     typeof meta.matrixCores === 'number' && Number.isFinite(meta.matrixCores)
@@ -632,7 +746,7 @@ export function mapSioConfigToDamageCalcState(
   const nextSurvivors = sanitizeSurvivorState({
     harmonyEnabled: typeof meta.synergy === 'boolean' ? meta.synergy : baseState.survivors.harmonyEnabled,
     harmonyLevel: toInt(meta.synergyLevel, 0, 100, baseState.survivors.harmonyLevel),
-    mainId: typeof meta.mainHero === 'string' && meta.mainHero in HERO_DATABASE ? meta.mainHero : baseState.survivors.mainId,
+    mainId: resolvedMainId,
     leftSynergyId:
       typeof meta.harmonyL === 'string' && meta.harmonyL in HERO_DATABASE
         ? meta.harmonyL
@@ -641,7 +755,7 @@ export function mapSioConfigToDamageCalcState(
       typeof meta.harmonyR === 'string' && meta.harmonyR in HERO_DATABASE
         ? meta.harmonyR
         : baseState.survivors.rightSynergyId,
-    teamworkIds: twArr,
+    teamworkIds: twArr as PersistedDamageCalcState['survivors']['teamworkIds'],
     stars: heroStars,
     matrixCores: derivedMatrixCores,
   });
@@ -720,10 +834,48 @@ export function mapSioConfigToDamageCalcState(
       };
     });
     const syncRateObj = asRecord(petSkillsObj['Sync Rate']);
-    const syncRateVal =
-      typeof syncRateObj.value === 'number' && Number.isFinite(syncRateObj.value)
-        ? Math.max(0, Math.round(syncRateObj.value))
-        : baseState.pets.syncRateOverride;
+    let syncRateVal = baseState.pets.syncRateOverride;
+    if (typeof syncRateObj.value === 'number' && Number.isFinite(syncRateObj.value)) {
+      const awakeningSync = calcXenoPetAwakeningBonuses(petStars).xenoSyncRate ?? 0;
+      const dreamsMembers = [
+        'Memory Editor',
+        'Temporal Rewinder',
+        'Spatial Rewinder',
+        'Holodream Fluid',
+      ] as const;
+      const dreamsSync = dreamsMembers.every((id) => (nextCollectibles.stars[id] ?? 0) >= 3) ? 10 : 0;
+      const heroEntries: Record<string, { stars: number; level: number }> = {};
+      for (const hid of ALL_HERO_IDS) {
+        const st = nextSurvivors.stars[hid] ?? 0;
+        if (st > 0) heroEntries[hid] = { stars: st, level: 120 };
+      }
+      const heroSync =
+        aggregateSurvivors(
+          createEmptyAccountProfile({
+            meta: {
+              gameMode: 'lme1',
+              atkBase: 0,
+              atkFinal: 0,
+              maxGear: 230,
+              mainHero: nextSurvivors.mainId,
+              synergy: nextSurvivors.harmonyEnabled,
+              synergyLevel: nextSurvivors.harmonyEnabled ? nextSurvivors.harmonyLevel : 0,
+              harmonyL: nextSurvivors.leftSynergyId,
+              harmonyR: nextSurvivors.rightSynergyId,
+              teamwork: {
+                '0': nextSurvivors.teamworkIds[0],
+                '1': nextSurvivors.teamworkIds[1],
+                '2': nextSurvivors.teamworkIds[2],
+                '3': nextSurvivors.teamworkIds[3],
+              },
+            },
+            heroes: heroEntries,
+          }),
+          nextSkills,
+          'lme1',
+        ).stats.xenoSyncRate ?? 0;
+      syncRateVal = Math.max(0, Math.round(syncRateObj.value + awakeningSync + dreamsSync + heroSync));
+    }
 
     nextPets = sanitizeXenoPetsState({
       active: activeSlot,

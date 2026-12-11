@@ -15,6 +15,7 @@ import {
   type TechOptimizeProgress,
   type TechOptimizeRequest,
 } from '../src/domains/damage-calc';
+import { resolveEffectiveTechOptInputs } from '../src/domains/damage-calc/hooks/useTechOptimizeController';
 
 function makeBaseReq(overrides?: Partial<TechOptimizeRequest>): TechOptimizeRequest {
   const loadout = createDefaultLoadout();
@@ -276,11 +277,11 @@ describe('damage-calc two-stage tech resonance optimizer', () => {
       modeBounds: optCfg.bounds,
       fodderInventory: optCfg.fodder,
       chips: optCfg.chips,
-      activeSkillLimit: optCfg.activeSkillLimit,
-      skillsMap: optCfg.skillStates,
-      speedMode: optCfg.speedMode,
+      activeSkillLimit: 4,
+      skillsMap: { 'Drill Shot Mode': 'disabled' },
+      speedMode: 'fast',
       strategy: 'optimize',
-      fodderStrategy: optCfg.fodderStrategy,
+      fodderStrategy: 'excess',
       reservedLegends: optCfg.reservedLegends,
       topN: 5,
       runtimeProfile: 'miniapp',
@@ -309,5 +310,81 @@ describe('damage-calc two-stage tech resonance optimizer', () => {
     }).multiplier;
 
     expect(Math.abs(verified - best.score) / best.score).toBeLessThan(1e-6);
+  });
+
+  it('returns reservedLegends in smart mode and never regresses high-investment loadout via baseline fallback', () => {
+    const loadout = createDefaultLoadout();
+    const highPreset = createDefaultTechPreset('A');
+    highPreset['Phase Driver'] = {
+      ...highPreset['Phase Driver'],
+      deployed: true,
+      mode: 'Lightning Mode',
+      rarity: 'Eternal',
+      slots: ['Eternal', 'Eternal', 'Eternal'],
+      multChips: 90,
+      resonance: 15000,
+      overload: 18,
+    };
+    highPreset['Exo-radicator'] = {
+      ...highPreset['Exo-radicator'],
+      deployed: true,
+      mode: 'Laser Mode',
+      rarity: 'Eternal',
+      slots: ['Eternal', 'Eternal', 'Eternal'],
+      multChips: 0,
+      resonance: 3000,
+      overload: 0,
+    };
+    const currentSkills = createDefaultSkillsState(highPreset);
+    const smallOpt = createDefaultTechOptConfig();
+
+    const effective = resolveEffectiveTechOptInputs(smallOpt, highPreset, 5);
+    expect(effective.enabledModes).toContain('Laser Mode');
+    expect(effective.fodder.Eternal).toBeGreaterThanOrEqual(6);
+    expect(effective.fodder.Legend).toBeGreaterThanOrEqual(16);
+    expect(effective.chips).toBeGreaterThanOrEqual(90 + 63);
+
+    // 用 3 个高配双生验证 normal + smart 能在百毫秒级返回 reservedLegends 且不低于基线
+    const threeTwinPreset: Record<string, TechEntryConfig> = {
+      'Energy Guidance System': highPreset['Energy Guidance System'],
+      'Phase Driver': highPreset['Phase Driver'],
+      'Exo-radicator': highPreset['Exo-radicator'],
+    };
+    const threeEffective = resolveEffectiveTechOptInputs(smallOpt, threeTwinPreset, 5);
+    const threeSkills = createDefaultSkillsState(threeTwinPreset as ReturnType<typeof createDefaultTechPreset>);
+    const context = {
+      ...DEFAULT_COMBAT_CONTEXT,
+      calcMode: 'damage' as const,
+      accountProfile: createEmptyAccountProfile({
+        meta: { gameMode: 'lme', atkBase: 120000, atkFinal: 10000, maxGear: 230 },
+        settings: { calcMode: 'damage', revives: [0, 0, 0] },
+        techs: threeTwinPreset,
+        skills: threeSkills,
+      }),
+    };
+    const baselineScore = evaluateLoadout(loadout, context).multiplier;
+
+    const results = optimizeTechResonanceSync({
+      loadout,
+      context,
+      currentTechs: threeTwinPreset,
+      currentSkills: threeSkills,
+      enabledModes: ['Drone Mode', 'Lightning Mode', 'Laser Mode'],
+      limitMode: 'basic',
+      fodderInventory: threeEffective.fodder,
+      chips: threeEffective.chips,
+      activeSkillLimit: 4,
+      skillsMap: {},
+      speedMode: 'normal',
+      strategy: 'optimize',
+      fodderStrategy: 'smart',
+      topN: 3,
+      runtimeProfile: 'miniapp',
+    });
+
+    expect(results.length).toBeGreaterThanOrEqual(1);
+    expect(typeof results[0].reservedLegends).toBe('number');
+    expect(results[0].reservedLegends).toBeLessThanOrEqual(results[0].extraLegendsUsed);
+    expect(results[0].score).toBeGreaterThanOrEqual(baselineScore * 0.999999);
   });
 });

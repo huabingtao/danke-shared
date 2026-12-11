@@ -871,20 +871,23 @@ export function sanitizeSurvivorState(raw: unknown): SurvivorConfigState {
     : defaults.rightSynergyId;
 
   const rawTw = Array.isArray(data.teamworkIds) ? data.teamworkIds : defaults.teamworkIds;
-  const twFallbacks: SurvivorHeroId[] = [
-    ...defaults.teamworkIds,
-    'Nezha',
-    'Michelangelo',
-    'Master Yang',
-    'Metalia',
-  ];
+  const twFallbacks: SurvivorHeroId[] = (
+    [
+      ...defaults.teamworkIds,
+      'Nezha',
+      'Michelangelo',
+      'Master Yang',
+      'Metalia',
+      'Raphael',
+    ] as SurvivorHeroId[]
+  ).filter((id, idx, arr) => id !== mainId && arr.indexOf(id) === idx);
   const pickedTw: SurvivorHeroId[] = [];
   for (let i = 0; i < 4; i++) {
     const candidate = rawTw[i];
-    if (validHero(candidate, true) && !pickedTw.includes(candidate)) {
+    if (validHero(candidate, true) && candidate !== mainId && !pickedTw.includes(candidate)) {
       pickedTw.push(candidate);
     } else {
-      const fb = twFallbacks.find((id) => !pickedTw.includes(id)) ?? defaults.teamworkIds[i];
+      const fb = twFallbacks.find((id) => !pickedTw.includes(id)) ?? twFallbacks[0] ?? defaults.teamworkIds[i];
       pickedTw.push(fb);
     }
   }

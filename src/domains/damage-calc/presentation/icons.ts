@@ -148,6 +148,8 @@ export const DAMAGE_CALC_ICONS = {
 
   // 科技配件与谐振芯片图标（全量 PNG 真源）
   resonanceChip: '/game-assets/accessories/chips/resonance-chip.png',
+  techResonanceEnergy: '/game-assets/accessories/icon-resonance.png',
+  techOverload: '/game-assets/accessories/icon-overload.png',
   techLegendPart: '/game-assets/items/chests/legend-part-choice-pack.png',
   // 载具核心、传奇载具碎片与传奇零件图标
   mountCore: '/game-assets/items/cores/mount-core.png',

@@ -93,7 +93,74 @@ describe('useDamageCalcController', () => {
     });
 
     expect(mockRunTechOpt).toHaveBeenCalledTimes(1);
-    const firstArg = (mockRunTechOpt.mock.calls[0] as unknown as [{ runtimeProfile: string }])[0];
+    const firstArg = (
+      mockRunTechOpt.mock.calls[0] as unknown as [
+        {
+          runtimeProfile: string;
+          speedMode: string;
+          strategy: string;
+          fodderStrategy: string;
+          activeSkillLimit: number;
+        },
+      ]
+    )[0];
     expect(firstArg.runtimeProfile).toBe('web');
+    expect(firstArg.speedMode).toBe('normal');
+    expect(firstArg.strategy).toBe('optimize');
+    expect(firstArg.fodderStrategy).toBe('smart');
+    expect(firstArg.activeSkillLimit).toBeGreaterThanOrEqual(4);
+    expect(firstArg.activeSkillLimit).toBeLessThanOrEqual(result.current.activeSkillLimit);
+  });
+
+  it('clamps activeSkillLimit to [4, cap] and blocks negative-gain tech optimization results', async () => {
+    const { platform } = createTestPlatform();
+    const mockRunTechOpt = vi.fn(async () => [
+      {
+        score: 1,
+        chipsUsed: 10,
+        extraLegendsUsed: 0,
+        reservedLegends: 0,
+        parts: [],
+        activeSkills: [],
+        passives: {
+          'Energy Cube': true,
+          'HP Bullet': true,
+          'Exo Bracer': false,
+          'Ammo Thruster': false,
+          'HE Fuel': true,
+        },
+        elapsedMs: 5,
+      },
+    ]);
+    const { result } = renderHook(() =>
+      useDamageCalcController({
+        platform,
+        storageKey: 'dc-opt-guard-test',
+        runTechOptimizer: mockRunTechOpt as never,
+      }),
+    );
+
+    act(() => {
+      result.current.techOptFlow.patchTechOpt({
+        speedMode: 'fast',
+        fodderStrategy: 'excess',
+        activeSkillLimit: 2,
+      });
+    });
+
+    await act(async () => {
+      await result.current.techOptFlow.startOptimize();
+    });
+
+    const firstArg = (
+      mockRunTechOpt.mock.calls[0] as unknown as [
+        { speedMode: string; fodderStrategy: string; activeSkillLimit: number },
+      ]
+    )[0];
+    expect(firstArg.speedMode).toBe('normal');
+    expect(firstArg.fodderStrategy).toBe('smart');
+    expect(firstArg.activeSkillLimit).toBe(4);
+    expect(result.current.techOptFlow.results).toHaveLength(0);
+    expect(result.current.techOptFlow.errorText).toContain('当前配置已是最优');
   });
 });

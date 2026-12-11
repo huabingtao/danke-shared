@@ -46,21 +46,29 @@ describe('Xeno Pets evaluation engine', () => {
     expect(res.unlockedAssistSlots).toBe(5);
     expect(res.nextUnlockAt).toBe(150);
 
-    const panel = calcXenoPetSkillPanelSummary(pets, 10);
-    // base 100 + 2 pets at 9★+ (+10) + external 10 = 120
-    expect(panel.autoMinSyncRate).toBe(120);
-    expect(panel.effectiveSyncRate).toBe(120); // clamped up from 50
+    const panel = calcXenoPetSkillPanelSummary(pets, 10, 25);
+    // base 100 + 2 pets at 9★+ (5+10=15) + external 10 = 125
+    expect(panel.autoMinSyncRate).toBe(125);
+    expect(panel.effectiveSyncRate).toBe(125); // clamped up from 50
     expect(panel.xenoResChance).toBe(10 + 30 + 30);
-    expect(panel.xenoResDamage).toBe(10 + 30 + 30);
-    expect(panel.shieldDamage).toBe(40);
-    expect(panel.poisoned).toBe(50);
-    expect(panel.weakened).toBe(50);
+    // 10 base + 30 + 30 skills + 18 awakening ((1+2)+(2+4)+(3+6)) + 25 heroXenoResDamage = 113
+    expect(panel.xenoResDamage).toBe(10 + 30 + 30 + 18 + 25);
+    expect(panel.shieldDamage).toBe(40 + 6);
+    expect(panel.poisoned).toBe(50 + 6);
+    expect(panel.weakened).toBe(50 + 6);
+    expect(panel.chilled).toBe(6);
     expect(panel.atkPercent).toBe(40);
 
-    const agg = aggregateXenoPetStats(pets, { externalSyncRate: 10 });
+    const agg = aggregateXenoPetStats(pets, { externalSyncRate: 10, heroXenoResDamage: 25 });
     expect(agg.xenoResMultiplier).toBeGreaterThan(0);
     expect(agg.xenoDamage).toBeGreaterThan(0);
     expect(agg.vulnerability).toBe(120); // Umbral Soul 4★ + 10★
+    // 防双算验证：aggregateXenoPetStats 不重复叠加觉醒之力，且不把 heroXenoResDamage 混入 out.xenoResDamage
+    expect(agg.xenoResDamage).toBe(10 + 30 + 30 + 18);
+    expect(agg.shieldDamage).toBe(46);
+    expect(agg.poisoned).toBe(56);
+    expect(agg.weakened).toBe(56);
+    expect(agg.chilled).toBe(6);
   });
 
   it('integrates Xeno Pets into main damage multiplier', () => {
@@ -124,7 +132,8 @@ describe('Xeno Pets optimizer', () => {
     expect(parsed.nextState.pets.stars.Capy).toBe(10);
     expect(parsed.nextState.pets.assists[0].petId).toBe('Capy');
     expect(parsed.nextState.pets.active.skills[0]).toBe('xenoResChance');
-    expect(parsed.nextState.pets.syncRateOverride).toBe(240);
+    // 240 + 2 pets at 9★+ (5+10=15) = 255
+    expect(parsed.nextState.pets.syncRateOverride).toBe(255);
   });
 
   it('supports placing duplicate species across all 6 assist slots and optimizes asynchronously with Top-5 plans', async () => {
@@ -145,10 +154,10 @@ describe('Xeno Pets optimizer', () => {
     state.pets.stars.Capy = 10; // 150 核解锁全部 6 助战槽
 
     const panel = calcXenoPetSkillPanelSummary(state.pets, 10);
-    // 出战1只 + 6只同名坚果探员 = 7只，全部吃满 10★ 技能倍率
-    expect(panel.shieldDamage).toBe(40 * 7);
-    expect(panel.poisoned).toBe(50 * 6);
-    expect(panel.weakened).toBe(50 * 6);
+    // 出战1只 + 6只同名坚果探员 = 7只技能 + 3只10★觉醒之力 (2+4+6=12)
+    expect(panel.shieldDamage).toBe(40 * 7 + 12);
+    expect(panel.poisoned).toBe(50 * 6 + 12);
+    expect(panel.weakened).toBe(50 * 6 + 12);
 
     const ctx = buildCombatContextWithTechs(state);
     const seenPercents: number[] = [];
@@ -200,9 +209,9 @@ describe('Xeno Pets optimizer', () => {
     expect(rSame.plans[0].activePetId).toBe('Umbral Soul');
     expect(rSame.plans[0].pets.assists.every((a) => a.petId === 'Nutjob')).toBe(true);
     expect(rSame.plans[0].gainPercent).toBeGreaterThanOrEqual(-1e-6);
-    expect(rSame.plans[0].pets.syncRateOverride).toBe(200);
+    expect(rSame.plans[0].pets.syncRateOverride).toBe(240);
 
-    // 2) 预算增加至 170核/2000水晶：仅非出战宠升星时，同步率绝不虚增（仍为 200）
+    // 2) 预算增加至 170核/2000水晶：仅非出战宠升星时，同步率绝不虚增（仍为 240）
     const rMore = runPetOptimizer({
       loadout: st.loadout,
       context: ctx,
@@ -215,7 +224,7 @@ describe('Xeno Pets optimizer', () => {
     });
     expect(rMore.plans[0].activePetId).toBe('Umbral Soul');
     expect(rMore.plans[0].activeStars).toBe(10);
-    expect(rMore.plans[0].pets.syncRateOverride).toBe(200);
+    expect(rMore.plans[0].pets.syncRateOverride).toBe(240);
     expect(rMore.plans[0].gainPercent).toBeGreaterThanOrEqual(0);
 
     // 3) 取消勾选部分宠物（如未勾 Capy）：Capy 保持 10★ 锁定不被清零

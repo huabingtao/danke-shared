@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   SioImportError,
+  calcTechChipAndLegendCost,
   computeDamageCalcStateHash,
   createInitialDamageCalcState,
   decodeSioJsonUrlLzma,
@@ -77,6 +78,22 @@ describe('SIO config importer & LZMA1 decoder', () => {
     expect(res.nextState.loadout.Belt.stashChaos).toBe(true);
     expect(res.nextState.loadout.Belt.c).toBe(3);
     expect(res.nextState.survivors.mainId).toBe('Elaine');
+    expect(res.nextState.survivors.teamworkIds).toEqual([
+      'Taloxa',
+      'Raphael',
+      'Leonardo',
+      'Michelangelo',
+    ]);
+    const preset = res.nextState.techPresets[res.nextState.techPreset];
+    expect(preset['Phase Driver'].overload).toBe(18);
+    expect(preset['Phase Driver'].multChips).toBe(90);
+    expect(preset['Hi-Gravity Pulser'].multChips).toBe(6);
+    expect(preset['Energy Guidance System'].multChips).toBe(1);
+    expect(calcTechChipAndLegendCost(preset)).toEqual({ chips: 166, extraLegends: 16 });
+    expect(res.nextState.techOpt.chips).toBe(166);
+    expect(res.nextState.techOpt.fodder.Eternal).toBe(12);
+    expect(res.nextState.techOpt.fodder.Legend).toBe(22);
+    expect(res.nextState.techOpt.reservedLegends).toBe(16);
     expect(res.nextState.collectibles.customSets[0]).toEqual({
       level: 4,
       collectibles: ['Memory Editor', 'Holodream Fluid', 'Taurus Starlight', 'Aquarius Starlight'],
@@ -90,7 +107,25 @@ describe('SIO config importer & LZMA1 decoder', () => {
       petId: 'Nutjob',
       skills: ['poisoned', 'xenoResDamage', 'xenoResChance', 'weakened'],
     });
-    expect(res.nextState.pets.syncRateOverride).toBe(200);
+    // 200 (SIO net) + 30 (3 pets at 9★+: 5+10+15) + 10 (Realizing Childhood Dreams gold3) = 240
+    expect(res.nextState.pets.syncRateOverride).toBe(240);
+  });
+
+  it('avoids duplicating mainId into teamworkIds when SIO teamwork has < 4 slots or None', () => {
+    const base = makeDefaultState();
+    const res = parseSioConfigString(
+      JSON.stringify({
+        meta: {
+          mainHero: 'Elaine',
+          teamwork: ['Taloxa', 'None', 'Elaine', 'Raphael'],
+        },
+      }),
+      base,
+    );
+    expect(res.nextState.survivors.mainId).toBe('Elaine');
+    expect(res.nextState.survivors.teamworkIds.slice(0, 2)).toEqual(['Taloxa', 'Raphael']);
+    expect(res.nextState.survivors.teamworkIds).not.toContain('Elaine');
+    expect(new Set(res.nextState.survivors.teamworkIds).size).toBe(4);
   });
 
   it('maps SIO mounts (5 mount indices, 0★ unlocked, disabled, no active, missing vs explicit empty, save & reload)', () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DankePlatformAdapter } from '../../../platform';
 import { XENO_PET_IDS, type XenoPetId } from '../constants/pet-database';
 import { calcXenoPetResourceSummary, type XenoPetsConfigState } from '../engine/pet-eval';
@@ -10,6 +10,12 @@ import {
   type PetOptimizeResult,
 } from '../optimizer/pet-optimizer';
 import type { PersistedDamageCalcState } from '../state/schema';
+import {
+  readOptimizeCache,
+  sliceFingerprint,
+  writeOptimizeCache,
+  type OptimizeCacheConfig,
+} from '../state/optimize-result-cache';
 
 export interface PetOptimizeControllerOptions {
   platform: DankePlatformAdapter;
@@ -18,6 +24,23 @@ export interface PetOptimizeControllerOptions {
   persistState: (next: PersistedDamageCalcState) => void;
   closeSheet: () => void;
   runOptimizer?: typeof runPetOptimizerAsync;
+  cache?: OptimizeCacheConfig;
+}
+
+interface PetOptCachePayload {
+  result: PetOptimizeResult;
+  selectedIdx: number;
+  appliedIdx: number;
+  appliedFingerprint: string | null;
+  baselinePets: XenoPetsConfigState | null;
+}
+
+function isPetOptCachePayload(raw: unknown): raw is PetOptCachePayload {
+  if (!raw || typeof raw !== 'object') return false;
+  const obj = raw as Record<string, unknown>;
+  if (!obj.result || typeof obj.result !== 'object') return false;
+  const r = obj.result as Record<string, unknown>;
+  return Array.isArray(r.plans) && r.plans.length > 0;
 }
 
 const INIT_PROGRESS: PetOptimizeProgress = {
@@ -34,15 +57,50 @@ export function usePetOptimizeController({
   persistState,
   closeSheet,
   runOptimizer = runPetOptimizerAsync,
+  cache,
 }: PetOptimizeControllerOptions) {
+  const [initialCache] = useState(() =>
+    readOptimizeCache(cache, 'pet', isPetOptCachePayload),
+  );
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
   const [progress, setProgress] = useState<PetOptimizeProgress>(INIT_PROGRESS);
-  const [result, setResult] = useState<PetOptimizeResult | null>(null);
-  const [selectedIdx, setSelectedIdx] = useState(0);
-  const [appliedIdx, setAppliedIdx] = useState(-1);
-  const [baselinePets, setBaselinePets] = useState<XenoPetsConfigState | null>(null);
+  const [result, setResult] = useState<PetOptimizeResult | null>(
+    () => initialCache?.result ?? null,
+  );
+  const [selectedIdx, setSelectedIdx] = useState(() => {
+    if (!initialCache) return 0;
+    return Math.min(Math.max(0, initialCache.selectedIdx), initialCache.result.plans.length - 1);
+  });
+  const [storedAppliedIdx, setStoredAppliedIdx] = useState(
+    () => initialCache?.appliedIdx ?? -1,
+  );
+  const [appliedFingerprint, setAppliedFingerprint] = useState<string | null>(
+    () => initialCache?.appliedFingerprint ?? null,
+  );
+  const [baselinePets, setBaselinePets] = useState<XenoPetsConfigState | null>(
+    () => initialCache?.baselinePets ?? null,
+  );
   const [error, setError] = useState<string | null>(null);
+
+  const appliedIdx = useMemo(() => {
+    if (storedAppliedIdx < 0 || !appliedFingerprint) return -1;
+    return sliceFingerprint(state.pets) === appliedFingerprint ? storedAppliedIdx : -1;
+  }, [storedAppliedIdx, appliedFingerprint, state.pets]);
+
+  useEffect(() => {
+    if (!result || result.plans.length === 0) {
+      writeOptimizeCache(cache, 'pet', null);
+      return;
+    }
+    writeOptimizeCache<PetOptCachePayload>(cache, 'pet', {
+      result,
+      selectedIdx,
+      appliedIdx: storedAppliedIdx,
+      appliedFingerprint,
+      baselinePets,
+    });
+  }, [cache, result, selectedIdx, storedAppliedIdx, appliedFingerprint, baselinePets]);
 
   const cancelledRef = useRef(false);
   const pausedRef = useRef(false);
@@ -105,6 +163,8 @@ export function usePetOptimizeController({
   const clearResult = useCallback(() => {
     setResult(null);
     setSelectedIdx(0);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     setError(null);
   }, []);
 
@@ -123,7 +183,8 @@ export function usePetOptimizeController({
     setError(null);
     setResult(null);
     setSelectedIdx(0);
-    setAppliedIdx(-1);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
 
     const basePetsSnapshot = state.pets;
     setBaselinePets(basePetsSnapshot);
@@ -201,7 +262,8 @@ export function usePetOptimizeController({
         pets: plan.pets,
       });
       setSelectedIdx(idx);
-      setAppliedIdx(idx);
+      setStoredAppliedIdx(idx);
+      setAppliedFingerprint(sliceFingerprint(plan.pets));
       closeSheet();
       platform.feedback.toast(`已应用异宠方案 ${idx + 1}`, 'success');
     },
@@ -217,7 +279,8 @@ export function usePetOptimizeController({
         pets: plan.pets,
       });
       setSelectedIdx(idx);
-      setAppliedIdx(idx);
+      setStoredAppliedIdx(idx);
+      setAppliedFingerprint(sliceFingerprint(plan.pets));
     },
     [result, state, persistState],
   );
@@ -228,7 +291,8 @@ export function usePetOptimizeController({
       ...state,
       pets: baselinePets,
     });
-    setAppliedIdx(-1);
+    setStoredAppliedIdx(-1);
+    setAppliedFingerprint(null);
     platform.feedback.toast('已还原至优化前异宠配置');
   }, [baselinePets, state, persistState, platform]);
 

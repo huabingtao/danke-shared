@@ -212,7 +212,12 @@ export function calcXenoPetAwakeningBonuses(
     for (const id of XENO_PET_IDS) {
       if ((stars[id] ?? 0) >= row.starThreshold) count++;
     }
-    const val = row.values[Math.min(count, row.values.length - 1)] ?? 0;
+    // 1:1 对齐 SIO buildIndexes: xenoPetAwakening.values 为单只增量，生效值为 1..count 的前缀累加
+    const capped = Math.min(count, row.values.length - 1);
+    let val = 0;
+    for (let k = 1; k <= capped; k++) {
+      val += row.values[k] ?? 0;
+    }
     if (val !== 0) {
       out[row.stat] = (out[row.stat] ?? 0) + val;
       if (tracer) tracer.add(row.stat, val);
@@ -248,16 +253,16 @@ export function calcXenoStarSyncTotal(stars: Record<XenoPetId, number>): number 
   return total;
 }
 
-/**
- * 汇总界面展示用的 8 项技能/面板数值（对应图3）：
- * 异宠同步率（含最低值限制）、共鸣增幅、共鸣伤害、护盾增伤、中毒增伤、虚弱增伤、冰缓增伤、攻击加成
- */
-export function calcXenoPetSkillPanelSummary(
-  pets: XenoPetsConfigState,
-  externalSyncRate = 0,
-): XenoPetSkillPanelSummary {
+function calcXenoPetSlotSkillsRaw(pets: XenoPetsConfigState): {
+  xenoResChance: number;
+  xenoResDamage: number;
+  shieldDamage: number;
+  poisoned: number;
+  weakened: number;
+  chilled: number;
+  atkPercent: number;
+} {
   const resSummary = calcXenoPetResourceSummary(pets.stars);
-  const awakening = calcXenoPetAwakeningBonuses(pets.stars);
 
   let xenoResChance = 10;
   let xenoResDamage = 10;
@@ -289,6 +294,29 @@ export function calcXenoPetSkillPanelSummary(
     }
   }
 
+  return {
+    xenoResChance: Math.min(100, xenoResChance),
+    xenoResDamage,
+    shieldDamage,
+    poisoned,
+    weakened,
+    chilled,
+    atkPercent,
+  };
+}
+
+/**
+ * 汇总界面展示用的 8 项技能/面板数值（1:1 对齐 SIO 宠物技能面板）：
+ * 异宠同步率（含最低值限制）、共鸣增幅、共鸣伤害（含觉醒之力 + 特工共鸣伤害）、护盾/中毒/虚弱/冰缓增伤（含觉醒之力）、攻击加成
+ */
+export function calcXenoPetSkillPanelSummary(
+  pets: XenoPetsConfigState,
+  externalSyncRate = 0,
+  heroXenoResDamage = 0,
+): XenoPetSkillPanelSummary {
+  const slotSkills = calcXenoPetSlotSkillsRaw(pets);
+  const awakening = calcXenoPetAwakeningBonuses(pets.stars);
+
   // 自动计算最低异宠同步率 = 基础 100% + 全员9星觉醒同步率 + 外部(特工/收藏品)同步率
   const autoMinSyncRate = Math.round(
     100 + (awakening.xenoSyncRate ?? 0) + Math.max(0, externalSyncRate),
@@ -301,13 +329,16 @@ export function calcXenoPetSkillPanelSummary(
   return {
     autoMinSyncRate,
     effectiveSyncRate,
-    xenoResChance: Math.min(100, xenoResChance),
-    xenoResDamage,
-    shieldDamage,
-    poisoned,
-    weakened,
-    chilled,
-    atkPercent,
+    xenoResChance: slotSkills.xenoResChance,
+    xenoResDamage:
+      slotSkills.xenoResDamage +
+      (awakening.xenoResDamage ?? 0) +
+      Math.max(0, heroXenoResDamage),
+    shieldDamage: slotSkills.shieldDamage + (awakening.shieldDamage ?? 0),
+    poisoned: slotSkills.poisoned + (awakening.poisoned ?? 0),
+    weakened: slotSkills.weakened + (awakening.weakened ?? 0),
+    chilled: slotSkills.chilled + (awakening.chilled ?? 0),
+    atkPercent: slotSkills.atkPercent + (awakening.atkPercent ?? 0),
   };
 }
 
@@ -370,16 +401,17 @@ export function aggregateXenoPetStats(
     if (tracer) tracer.leave();
   }
 
-  // 5. 出战 + 已解锁助战槽位的 4 技能动态汇总
+  // 5. 出战 + 已解锁助战槽位的 4 技能动态汇总（仅累加纯技能格数值，避免与第 3 步觉醒之力重复计算）
+  const slotSkills = calcXenoPetSlotSkillsRaw(pets);
   const panel = calcXenoPetSkillPanelSummary(pets, options.externalSyncRate ?? 0);
   out.xenoSyncRate = panel.effectiveSyncRate;
-  out.xenoResChance = (out.xenoResChance ?? 0) + panel.xenoResChance;
-  out.xenoResDamage = (out.xenoResDamage ?? 0) + panel.xenoResDamage;
-  out.shieldDamage = (out.shieldDamage ?? 0) + panel.shieldDamage;
-  out.poisoned = (out.poisoned ?? 0) + panel.poisoned;
-  out.weakened = (out.weakened ?? 0) + panel.weakened;
-  out.chilled = (out.chilled ?? 0) + panel.chilled;
-  out.atkPercent = (out.atkPercent ?? 0) + panel.atkPercent;
+  out.xenoResChance = (out.xenoResChance ?? 0) + slotSkills.xenoResChance;
+  out.xenoResDamage = (out.xenoResDamage ?? 0) + slotSkills.xenoResDamage;
+  out.shieldDamage = (out.shieldDamage ?? 0) + slotSkills.shieldDamage;
+  out.poisoned = (out.poisoned ?? 0) + slotSkills.poisoned;
+  out.weakened = (out.weakened ?? 0) + slotSkills.weakened;
+  out.chilled = (out.chilled ?? 0) + slotSkills.chilled;
+  out.atkPercent = (out.atkPercent ?? 0) + slotSkills.atkPercent;
 
   if (tracer) {
     tracer.set('xenoSyncRate', panel.effectiveSyncRate, 'syncRate', undefined, 'current');
