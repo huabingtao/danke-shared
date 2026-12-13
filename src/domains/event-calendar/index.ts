@@ -82,6 +82,7 @@ export interface EventSubItem {
   title: string;
   icon: string;
   desc: string;
+  cardDesc?: string;
   startDate: string;
   endDate: string | null;
   placement: 'card' | 'timeline' | string;
@@ -143,6 +144,7 @@ export interface StandaloneScheduleItem {
   categoryLabel: string;
   highlights: EventHighlightItem[];
   detailBullets: string[];
+  cardDesc?: string;
   enableExpandToggle?: boolean;
   clickable?: boolean;
   itemIcons?: Record<string, string>;
@@ -231,6 +233,7 @@ export interface CalendarRecord {
   subId?: string;
   title: string;
   desc: string;
+  cardDesc?: string;
   startDate: string;
   endDate: string;
   hasExplicitEnd: boolean;
@@ -1789,6 +1792,7 @@ export function parseEventCalendarPayload(
             title: formatSubItemTitle(asString(si.title)),
             icon: resolveUrl(si.icon),
             desc: asString(si.desc),
+            ...(asString(si.cardDesc).trim() ? { cardDesc: asString(si.cardDesc).trim() } : {}),
             startDate: asString(si.startDate),
             endDate: asString(si.endDate).trim() || null,
             placement: asString(si.placement, 'card'),
@@ -1890,6 +1894,7 @@ export function parseEventCalendarPayload(
         detailBullets: Array.isArray(item.detailBullets)
           ? item.detailBullets.map((b) => asString(b)).filter(Boolean)
           : [],
+        ...(asString(item.cardDesc).trim() ? { cardDesc: asString(item.cardDesc).trim() } : {}),
         enableExpandToggle:
           item.enableExpandToggle === undefined ? true : Boolean(item.enableExpandToggle),
         clickable: item.clickable === undefined ? true : Boolean(item.clickable),

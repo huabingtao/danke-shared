@@ -10,6 +10,11 @@ import {
   type EventSubItem,
   type StandaloneScheduleItem,
 } from './index';
+import {
+  buildPastTimelineGroups,
+  buildTimelineGroups,
+  type TimelineGroup,
+} from './timeline-groups';
 
 export type EventThemeFilter = 'all' | Exclude<EventCategory, 'other'>;
 
@@ -38,6 +43,8 @@ export interface EventCalendarViewModel {
   carryoverSubItems: EventSubItem[];
   carryoverSubIdSet: Set<string>;
   timelineEntries: TimelineEntry[];
+  timelineGroups: TimelineGroup[];
+  pastTimelineGroups: TimelineGroup[];
   pastList: EventScheduleItem[];
   calendarRecords: CalendarRecord[];
 }
@@ -138,6 +145,13 @@ export function buildEventCalendarViewModel(
     .sort((a, b) => b.startDate.localeCompare(a.startDate));
 
   const calendarRecords = payload ? buildCalendarRecords(payload) : [];
+  const timelineInput = {
+    events: allEvents,
+    standaloneItems: payload?.standaloneItems ?? [],
+    heroMainId: activeEv?.mainId ?? null,
+  };
+  const timelineGroups = buildTimelineGroups(timelineInput, todayIso);
+  const pastTimelineGroups = buildPastTimelineGroups(timelineInput, todayIso);
 
   return {
     allEvents,
@@ -145,6 +159,8 @@ export function buildEventCalendarViewModel(
     carryoverSubItems,
     carryoverSubIdSet,
     timelineEntries,
+    timelineGroups,
+    pastTimelineGroups,
     pastList,
     calendarRecords,
   };

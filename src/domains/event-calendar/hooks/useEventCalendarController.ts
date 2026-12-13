@@ -292,6 +292,8 @@ export function useEventCalendarController({
     carryoverSubItems: viewModel.carryoverSubItems,
     carryoverSubIdSet: viewModel.carryoverSubIdSet,
     timelineEntries: viewModel.timelineEntries,
+    timelineGroups: viewModel.timelineGroups,
+    pastTimelineGroups: viewModel.pastTimelineGroups,
     pastList: viewModel.pastList,
     calendarRecords: viewModel.calendarRecords,
     // Overlays
