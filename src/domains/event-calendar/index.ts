@@ -85,6 +85,8 @@ export interface EventSubItem {
   startDate: string;
   endDate: string | null;
   placement: 'card' | 'timeline' | string;
+  enableExpandToggle?: boolean;
+  clickable?: boolean;
   itemIcons?: Record<string, string>;
 }
 
@@ -127,6 +129,7 @@ export interface EventScheduleItem {
   media: EventMediaInfo;
   scorePerTicket?: number;
   hasDetailData?: boolean;
+  clickable?: boolean;
   isPublished?: boolean;
 }
 
@@ -140,6 +143,8 @@ export interface StandaloneScheduleItem {
   categoryLabel: string;
   highlights: EventHighlightItem[];
   detailBullets: string[];
+  enableExpandToggle?: boolean;
+  clickable?: boolean;
   itemIcons?: Record<string, string>;
   isPublished?: boolean;
 }
@@ -168,6 +173,8 @@ export interface MarkdownInlineSpan {
   text: string;
   bold?: boolean;
   code?: boolean;
+  image?: string;
+  color?: string;
 }
 
 export type MarkdownBlock =
@@ -175,12 +182,39 @@ export type MarkdownBlock =
   | { kind: 'bullet'; spans: MarkdownInlineSpan[] }
   | { kind: 'quote'; spans: MarkdownInlineSpan[] }
   | { kind: 'divider' }
-  | { kind: 'paragraph'; spans: MarkdownInlineSpan[] };
+  | { kind: 'paragraph'; spans: MarkdownInlineSpan[] }
+  | {
+      kind: 'table';
+      headers: MarkdownInlineSpan[][];
+      rows: MarkdownInlineSpan[][][];
+      colWidths?: Array<number | null>;
+      tableIndex?: number;
+    };
+
+export type StandaloneDetailSection =
+  | {
+      kind: 'markdown';
+      blocks: MarkdownBlock[];
+      rawText: string;
+      displayAsButton?: boolean;
+      buttonLabel?: string;
+    }
+  | {
+      kind: 'packs';
+      packDays: StandalonePackDay[];
+      displayAsButton?: boolean;
+      buttonLabel?: string;
+    };
 
 export interface ParsedStandaloneDetail {
   packDays: StandalonePackDay[];
   markdownBlocks: MarkdownBlock[];
   rawMarkdownText: string;
+  sections: StandaloneDetailSection[];
+  beforePackMarkdownText: string;
+  afterPackMarkdownText: string;
+  packDisplayAsButton: boolean;
+  packButtonLabel: string;
 }
 
 export interface EventCalendarPayload {
@@ -206,6 +240,8 @@ export interface CalendarRecord {
   highlightLabel?: string;
   icon: string;
   hasDetailData?: boolean;
+  clickable?: boolean;
+  enableExpandToggle?: boolean;
   itemIcons?: Record<string, string>;
 }
 
@@ -538,9 +574,46 @@ export function shortenPackItemName(name: string): string {
   return clean.length > 5 ? clean.slice(0, 5) : clean;
 }
 
+const MARKDOWN_COLOR_ALIASES: Record<string, string> = {
+  red: 'red',
+  红: 'red',
+  红色: 'red',
+  orange: 'orange',
+  橙: 'orange',
+  橙色: 'orange',
+  gold: 'gold',
+  yellow: 'gold',
+  金: 'gold',
+  金色: 'gold',
+  黄: 'gold',
+  黄色: 'gold',
+  green: 'green',
+  绿: 'green',
+  绿色: 'green',
+  blue: 'blue',
+  蓝: 'blue',
+  蓝色: 'blue',
+  purple: 'purple',
+  紫: 'purple',
+  紫色: 'purple',
+  gray: 'gray',
+  grey: 'gray',
+  灰: 'gray',
+  灰色: 'gray',
+};
+
+function normalizeMarkdownColor(raw: string): string | null {
+  const key = raw.trim().toLowerCase();
+  if (!key) return null;
+  if (MARKDOWN_COLOR_ALIASES[key]) return MARKDOWN_COLOR_ALIASES[key];
+  if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(key)) return key;
+  return null;
+}
+
 export function parseMarkdownInline(text: string): MarkdownInlineSpan[] {
   const spans: MarkdownInlineSpan[] = [];
-  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`)/g;
+  const tokenRe =
+    /(!\[[^\]]*\]\([^)]+\)|\{(?:#[0-9a-fA-F]{3,6}|[a-zA-Z\u4e00-\u9fa5]{1,8})[:：][^}]+\}|<color=(?:#[0-9a-fA-F]{3,6}|[a-zA-Z\u4e00-\u9fa5]{1,8})>[^<]+<\/color>|\*\*[^*]+\*\*|`[^`]+`)/g;
   let lastIndex = 0;
   let match: RegExpExecArray | null;
 
@@ -549,7 +622,42 @@ export function parseMarkdownInline(text: string): MarkdownInlineSpan[] {
       spans.push({ text: text.slice(lastIndex, match.index) });
     }
     const token = match[0];
-    if (token.startsWith('**') && token.endsWith('**')) {
+    if (token.startsWith('![')) {
+      const imgMatch = token.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+      if (imgMatch) {
+        spans.push({ text: imgMatch[1].trim(), image: imgMatch[2].trim() });
+      } else {
+        spans.push({ text: token });
+      }
+    } else if (token.startsWith('{') && token.endsWith('}')) {
+      const colorMatch = token.match(/^\{([^:：]+)[:：](.+)\}$/);
+      const color = colorMatch ? normalizeMarkdownColor(colorMatch[1]) : null;
+      if (colorMatch && color) {
+        let inner = colorMatch[2];
+        let bold = false;
+        if (inner.startsWith('**') && inner.endsWith('**') && inner.length > 4) {
+          inner = inner.slice(2, -2);
+          bold = true;
+        }
+        spans.push({ text: inner, color, ...(bold ? { bold: true } : {}) });
+      } else {
+        spans.push({ text: token });
+      }
+    } else if (token.startsWith('<color=') && token.endsWith('</color>')) {
+      const tagMatch = token.match(/^<color=([^>]+)>(.+)<\/color>$/);
+      const color = tagMatch ? normalizeMarkdownColor(tagMatch[1]) : null;
+      if (tagMatch && color) {
+        let inner = tagMatch[2];
+        let bold = false;
+        if (inner.startsWith('**') && inner.endsWith('**') && inner.length > 4) {
+          inner = inner.slice(2, -2);
+          bold = true;
+        }
+        spans.push({ text: inner, color, ...(bold ? { bold: true } : {}) });
+      } else {
+        spans.push({ text: token });
+      }
+    } else if (token.startsWith('**') && token.endsWith('**')) {
       spans.push({ text: token.slice(2, -2), bold: true });
     } else if (token.startsWith('`') && token.endsWith('`')) {
       spans.push({ text: token.slice(1, -1), code: true });
@@ -561,6 +669,26 @@ export function parseMarkdownInline(text: string): MarkdownInlineSpan[] {
     spans.push({ text: text.slice(lastIndex) });
   }
   return spans.length > 0 ? spans : [{ text }];
+}
+
+function isMarkdownTableRow(line: string): boolean {
+  return line.startsWith('|') && line.endsWith('|') && line.length >= 3;
+}
+
+function isMarkdownTableSeparator(line: string): boolean {
+  if (!isMarkdownTableRow(line)) return false;
+  const cells = line
+    .slice(1, -1)
+    .split('|')
+    .map((c) => c.trim());
+  return cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+}
+
+function splitMarkdownTableCells(line: string): string[] {
+  return line
+    .slice(1, -1)
+    .split('|')
+    .map((c) => c.trim());
 }
 
 const EXPLICIT_PACK_PRICE_RE =
@@ -612,14 +740,125 @@ export function parseStandaloneDetailBlocks(
   const packDays: StandalonePackDay[] = [];
   const markdownBlocks: MarkdownBlock[] = [];
   const rawMarkdownLines: string[] = [];
+  const rawSections: StandaloneDetailSection[] = [];
   let currentDay: StandalonePackDay | null = null;
+  let currentMdSection: {
+    kind: 'markdown';
+    blocks: MarkdownBlock[];
+    rawLines: string[];
+    displayAsButton?: boolean;
+    buttonLabel?: string;
+  } | null = null;
+  let currentPacksSection: {
+    kind: 'packs';
+    packDays: StandalonePackDay[];
+    displayAsButton?: boolean;
+    buttonLabel?: string;
+  } | null = null;
+  let inButtonDirective = false;
+  let buttonDirectiveLabel = '';
+  let inPackButtonDirective = false;
+  let packButtonDirectiveLabel = '';
+  let pendingTableColWidths: Array<number | null> | null = null;
+  let pendingTableColWidthsLine: string | null = null;
+  let tableCounter = 0;
 
-  for (const rawLine of rawLines) {
+  const TABLE_COLS_COMMENT_RE = /^<!--\s*table-cols:\s*([0-9,\s]+?)\s*-->$/i;
+
+  const flushMdSection = () => {
+    if (currentMdSection && currentMdSection.blocks.length > 0) {
+      // 去掉末尾仅作块间分隔的空行，保留内部空行
+      const trimmedEndLines = [...currentMdSection.rawLines];
+      while (trimmedEndLines.length > 0 && trimmedEndLines[trimmedEndLines.length - 1] === '') {
+        trimmedEndLines.pop();
+      }
+      while (trimmedEndLines.length > 0 && trimmedEndLines[0] === '') {
+        trimmedEndLines.shift();
+      }
+      rawSections.push({
+        kind: 'markdown',
+        blocks: currentMdSection.blocks,
+        rawText: trimmedEndLines.join('\n'),
+        ...(currentMdSection.displayAsButton
+          ? { displayAsButton: true, buttonLabel: currentMdSection.buttonLabel }
+          : {}),
+      });
+    }
+    currentMdSection = null;
+  };
+
+  const flushPacksSection = () => {
+    if (currentPacksSection && currentPacksSection.packDays.length > 0) {
+      rawSections.push(currentPacksSection);
+    }
+    currentPacksSection = null;
+  };
+
+  const pushMdBlock = (block: MarkdownBlock, rawLine: string) => {
+    flushPacksSection();
+    if (!currentMdSection) {
+      currentMdSection = {
+        kind: 'markdown',
+        blocks: [],
+        rawLines: [],
+        ...(inButtonDirective ? { displayAsButton: true, buttonLabel: buttonDirectiveLabel } : {}),
+      };
+    }
+    currentMdSection.blocks.push(block);
+    currentMdSection.rawLines.push(rawLine);
+    markdownBlocks.push(block);
+    rawMarkdownLines.push(rawLine);
+  };
+
+  for (let lineIdx = 0; lineIdx < rawLines.length; lineIdx++) {
+    const rawLine = rawLines[lineIdx];
     const line = rawLine.trim();
-    if (!line) continue;
+
+    if (!inButtonDirective && !inPackButtonDirective) {
+      const btnStartMatch = line.match(/^:::button(?:\[(.*?)\])?\s*$/);
+      if (btnStartMatch) {
+        flushPacksSection();
+        flushMdSection();
+        currentDay = null;
+        inButtonDirective = true;
+        buttonDirectiveLabel = (btnStartMatch[1] || '').trim();
+        continue;
+      }
+      const packBtnStartMatch = line.match(/^:::pack-button(?:\[(.*?)\])?\s*$/);
+      if (packBtnStartMatch) {
+        flushPacksSection();
+        flushMdSection();
+        currentDay = null;
+        inPackButtonDirective = true;
+        packButtonDirectiveLabel = (packBtnStartMatch[1] || '').trim();
+        continue;
+      }
+    } else if (line === ':::') {
+      if (inButtonDirective) {
+        flushMdSection();
+        inButtonDirective = false;
+        buttonDirectiveLabel = '';
+      }
+      if (inPackButtonDirective) {
+        flushPacksSection();
+        currentDay = null;
+        inPackButtonDirective = false;
+        packButtonDirectiveLabel = '';
+      }
+      continue;
+    }
+
+    if (!line) {
+      if (currentMdSection && currentMdSection.blocks.length > 0) {
+        currentMdSection.rawLines.push('');
+        rawMarkdownLines.push('');
+      }
+      continue;
+    }
 
     const dateHeadingMatch = line.match(/^(?:#{1,3}\s*)?(\d{4}-\d{2}-\d{2})$/);
     if (dateHeadingMatch) {
+      flushMdSection();
       const date = dateHeadingMatch[1];
       currentDay = {
         date,
@@ -628,15 +867,36 @@ export function parseStandaloneDetailBlocks(
         tiers: [],
       };
       packDays.push(currentDay);
+      if (!currentPacksSection) {
+        currentPacksSection = {
+          kind: 'packs',
+          packDays: [],
+          ...(inPackButtonDirective
+            ? { displayAsButton: true, buttonLabel: packButtonDirectiveLabel }
+            : {}),
+        };
+      }
+      currentPacksSection.packDays.push(currentDay);
       continue;
     }
 
     const cleanedTierLine = line.replace(/^[-*]\s+/, '').replace(/\*\*/g, '');
     const tierMatch = matchPackTierLine(cleanedTierLine, Boolean(currentDay));
     if (tierMatch) {
+      flushMdSection();
       if (!currentDay) {
         currentDay = { date: '', shortDate: '礼包档位', weekdayLabel: '', tiers: [] };
         packDays.push(currentDay);
+        if (!currentPacksSection) {
+          currentPacksSection = {
+            kind: 'packs',
+            packDays: [],
+            ...(inPackButtonDirective
+              ? { displayAsButton: true, buttonLabel: packButtonDirectiveLabel }
+              : {}),
+          };
+        }
+        currentPacksSection.packDays.push(currentDay);
       }
       const { price, usd, itemsRaw } = tierMatch;
       const items: StandalonePackItem[] = itemsRaw
@@ -667,29 +927,94 @@ export function parseStandaloneDetailBlocks(
     }
 
     currentDay = null;
-    rawMarkdownLines.push(rawLine);
+    const tableColsMatch = line.match(TABLE_COLS_COMMENT_RE);
+    if (tableColsMatch) {
+      const parsedWidths = tableColsMatch[1].split(',').map((seg) => {
+        const n = Number(seg.trim());
+        return Number.isFinite(n) && n > 0 ? Math.round(n) : null;
+      });
+      pendingTableColWidths = parsedWidths.some((w) => w !== null) ? parsedWidths : null;
+      pendingTableColWidthsLine = rawLine;
+      continue;
+    }
+
+    if (
+      isMarkdownTableRow(line) &&
+      lineIdx + 1 < rawLines.length &&
+      isMarkdownTableSeparator(rawLines[lineIdx + 1].trim())
+    ) {
+      const headerCells = splitMarkdownTableCells(line).map((cell) => parseMarkdownInline(cell));
+      const tableRawLines = pendingTableColWidthsLine
+        ? [pendingTableColWidthsLine, rawLine, rawLines[lineIdx + 1]]
+        : [rawLine, rawLines[lineIdx + 1]];
+      const rows: MarkdownInlineSpan[][][] = [];
+      let nextIdx = lineIdx + 2;
+      while (nextIdx < rawLines.length) {
+        const candidateRaw = rawLines[nextIdx];
+        const candidate = candidateRaw.trim();
+        if (!isMarkdownTableRow(candidate)) break;
+        tableRawLines.push(candidateRaw);
+        rows.push(splitMarkdownTableCells(candidate).map((cell) => parseMarkdownInline(cell)));
+        nextIdx += 1;
+      }
+      flushPacksSection();
+      if (!currentMdSection) {
+        currentMdSection = {
+          kind: 'markdown',
+          blocks: [],
+          rawLines: [],
+          ...(inButtonDirective
+            ? { displayAsButton: true, buttonLabel: buttonDirectiveLabel }
+            : {}),
+        };
+      }
+      const tableBlock: MarkdownBlock = {
+        kind: 'table',
+        headers: headerCells,
+        rows,
+        tableIndex: tableCounter,
+        ...(pendingTableColWidths ? { colWidths: pendingTableColWidths } : {}),
+      };
+      tableCounter += 1;
+      pendingTableColWidths = null;
+      pendingTableColWidthsLine = null;
+      currentMdSection.blocks.push(tableBlock);
+      currentMdSection.rawLines.push(...tableRawLines);
+      markdownBlocks.push(tableBlock);
+      rawMarkdownLines.push(...tableRawLines);
+      lineIdx = nextIdx - 1;
+      continue;
+    }
+    pendingTableColWidths = null;
+    pendingTableColWidthsLine = null;
     if (/^[-*_]{3,}$/.test(line)) {
-      markdownBlocks.push({ kind: 'divider' });
+      pushMdBlock({ kind: 'divider' }, rawLine);
       continue;
     }
     const headingMatch = line.match(/^(#{1,3})\s+(.+)$/);
     if (headingMatch) {
       const level = Math.min(3, headingMatch[1].length) as 1 | 2 | 3;
-      markdownBlocks.push({ kind: 'heading', level, spans: parseMarkdownInline(headingMatch[2].trim()) });
+      pushMdBlock(
+        { kind: 'heading', level, spans: parseMarkdownInline(headingMatch[2].trim()) },
+        rawLine,
+      );
       continue;
     }
     const quoteMatch = line.match(/^>\s*(.+)$/);
     if (quoteMatch) {
-      markdownBlocks.push({ kind: 'quote', spans: parseMarkdownInline(quoteMatch[1].trim()) });
+      pushMdBlock({ kind: 'quote', spans: parseMarkdownInline(quoteMatch[1].trim()) }, rawLine);
       continue;
     }
     const bulletMatch = line.match(/^(?:[-*•]|\d+\.)\s+(.+)$/);
     if (bulletMatch) {
-      markdownBlocks.push({ kind: 'bullet', spans: parseMarkdownInline(bulletMatch[1].trim()) });
+      pushMdBlock({ kind: 'bullet', spans: parseMarkdownInline(bulletMatch[1].trim()) }, rawLine);
       continue;
     }
-    markdownBlocks.push({ kind: 'paragraph', spans: parseMarkdownInline(line) });
+    pushMdBlock({ kind: 'paragraph', spans: parseMarkdownInline(line) }, rawLine);
   }
+
+  flushMdSection();
+  flushPacksSection();
 
   // 若出现孤立日期行但没有解析到任何档位，则回退为普通 Markdown 段落
   const validPackDays = packDays.filter((d) => d.tiers.length > 0);
@@ -702,19 +1027,194 @@ export function parseStandaloneDetailBlocks(
     }
   }
 
+  // 归并 sections：过滤掉没有有效档位的孤立日期 packs 区块，并合并相邻且展示模式一致的 markdown 区块
+  const sections: StandaloneDetailSection[] = [];
+  for (const sec of rawSections) {
+    if (sec.kind === 'packs') {
+      const validDays = sec.packDays.filter((d) => d.tiers.length > 0);
+      if (validDays.length === 0) {
+        for (const d of sec.packDays) {
+          if (!d.date) continue;
+          const fallbackBlock: MarkdownBlock = { kind: 'paragraph', spans: [{ text: d.date }] };
+          const last = sections[sections.length - 1];
+          if (last && last.kind === 'markdown' && !last.displayAsButton) {
+            last.blocks.push(fallbackBlock);
+            last.rawText = last.rawText ? `${last.rawText}\n${d.date}` : d.date;
+          } else {
+            sections.push({ kind: 'markdown', blocks: [fallbackBlock], rawText: d.date });
+          }
+        }
+        continue;
+      }
+      const last = sections[sections.length - 1];
+      if (
+        last &&
+        last.kind === 'packs' &&
+        !last.displayAsButton &&
+        !sec.displayAsButton
+      ) {
+        last.packDays.push(...validDays);
+      } else {
+        sections.push({
+          kind: 'packs',
+          packDays: validDays,
+          ...(sec.displayAsButton
+            ? { displayAsButton: true, buttonLabel: sec.buttonLabel }
+            : {}),
+        });
+      }
+    } else {
+      const last = sections[sections.length - 1];
+      if (
+        last &&
+        last.kind === 'markdown' &&
+        !last.displayAsButton &&
+        !sec.displayAsButton
+      ) {
+        last.blocks.push(...sec.blocks);
+        last.rawText = last.rawText ? `${last.rawText}\n${sec.rawText}` : sec.rawText;
+      } else {
+        sections.push({
+          kind: 'markdown',
+          blocks: [...sec.blocks],
+          rawText: sec.rawText,
+          ...(sec.displayAsButton
+            ? { displayAsButton: true, buttonLabel: sec.buttonLabel }
+            : {}),
+        });
+      }
+    }
+  }
+
+  const formatMdSectionForSerialize = (
+    s: Extract<StandaloneDetailSection, { kind: 'markdown' }>,
+  ): string => {
+    if (s.displayAsButton) {
+      const label = (s.buttonLabel || '').trim();
+      const head = label ? `:::button[${label}]` : ':::button';
+      return `${head}\n${s.rawText}\n:::`;
+    }
+    return s.rawText;
+  };
+
+  const firstPackIdx = sections.findIndex((s) => s.kind === 'packs');
+  let lastPackIdx = -1;
+  for (let i = sections.length - 1; i >= 0; i--) {
+    if (sections[i].kind === 'packs') {
+      lastPackIdx = i;
+      break;
+    }
+  }
+
+  const rawMarkdownText = rawMarkdownLines.join('\n').trim();
+  const beforePackMarkdownText =
+    firstPackIdx === -1
+      ? sections
+          .filter(
+            (s): s is Extract<StandaloneDetailSection, { kind: 'markdown' }> =>
+              s.kind === 'markdown',
+          )
+          .map(formatMdSectionForSerialize)
+          .join('\n\n')
+      : sections
+          .slice(0, firstPackIdx)
+          .filter(
+            (s): s is Extract<StandaloneDetailSection, { kind: 'markdown' }> =>
+              s.kind === 'markdown',
+          )
+          .map(formatMdSectionForSerialize)
+          .join('\n\n');
+  const afterPackMarkdownText =
+    lastPackIdx === -1
+      ? ''
+      : sections
+          .slice(lastPackIdx + 1)
+          .filter(
+            (s): s is Extract<StandaloneDetailSection, { kind: 'markdown' }> =>
+              s.kind === 'markdown',
+          )
+          .map(formatMdSectionForSerialize)
+          .join('\n\n');
+
+  const firstPackSection = sections.find(
+    (s): s is Extract<StandaloneDetailSection, { kind: 'packs' }> => s.kind === 'packs',
+  );
+
   return {
     packDays: validPackDays,
     markdownBlocks,
-    rawMarkdownText: rawMarkdownLines.join('\n'),
+    rawMarkdownText,
+    sections,
+    beforePackMarkdownText,
+    afterPackMarkdownText,
+    packDisplayAsButton: Boolean(firstPackSection?.displayAsButton),
+    packButtonLabel: firstPackSection?.buttonLabel || '',
   };
 }
 
+const TABLE_COLS_DIRECTIVE_RE = /^<!--\s*table-cols:\s*([0-9,\s]+?)\s*-->$/i;
+
 /**
- * 将可视化编辑后的礼包矩阵与附加 Markdown 文本序列化回标准存储格式。
+ * 在 Markdown 文本中写入/更新第 `tableIndex` 个表格上方的 `<!-- table-cols: ... -->` 列宽指令。
+ * 若所有列宽均被清空，则自动移除对应的列宽指令行。
+ */
+export function updateMarkdownTableColWidths(
+  markdown: string,
+  tableIndex: number,
+  colWidths: Record<number, number>,
+): string {
+  const lines = String(markdown || '').split(/\r?\n/);
+  let currentTable = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (
+      isMarkdownTableRow(line) &&
+      i + 1 < lines.length &&
+      isMarkdownTableSeparator(lines[i + 1].trim())
+    ) {
+      if (currentTable === tableIndex) {
+        const colCount = splitMarkdownTableCells(line).length;
+        const arr: number[] = Array.from({ length: colCount }, (_, idx) => {
+          const w = colWidths[idx];
+          return typeof w === 'number' && Number.isFinite(w) && w > 0 ? Math.round(w) : 0;
+        });
+        const hasAny = arr.some((w) => w > 0);
+        const commentLine = `<!-- table-cols: ${arr.join(',')} -->`;
+        const hasExistingDirective = i > 0 && TABLE_COLS_DIRECTIVE_RE.test(lines[i - 1].trim());
+
+        if (hasAny) {
+          if (hasExistingDirective) {
+            lines[i - 1] = commentLine;
+          } else {
+            lines.splice(i, 0, commentLine);
+          }
+        } else if (hasExistingDirective) {
+          lines.splice(i - 1, 1);
+        }
+        return lines.join('\n');
+      }
+
+      currentTable += 1;
+      let nextIdx = i + 2;
+      while (nextIdx < lines.length && isMarkdownTableRow(lines[nextIdx].trim())) {
+        nextIdx += 1;
+      }
+      i = nextIdx - 1;
+    }
+  }
+
+  return markdown;
+}
+
+/**
+ * 将可视化编辑后的礼包矩阵与前/后置附加 Markdown 文本序列化回标准存储格式。
  */
 export function serializeStandaloneDetailBlocks(
   packDays: StandalonePackDay[],
   rawMarkdownText = '',
+  afterPackMarkdownText = '',
+  packOptions?: { displayAsButton?: boolean; buttonLabel?: string },
 ): string {
   const sections: string[] = [];
   const trimmedMd = rawMarkdownText.trim();
@@ -743,10 +1243,176 @@ export function serializeStandaloneDetailBlocks(
   }
 
   if (packLines.length > 0) {
-    sections.push(packLines.join('\n'));
+    if (packOptions?.displayAsButton) {
+      const label = (packOptions.buttonLabel || '').trim();
+      const head = label ? `:::pack-button[${label}]` : ':::pack-button';
+      sections.push(`${head}\n${packLines.join('\n')}\n:::`);
+    } else {
+      sections.push(packLines.join('\n'));
+    }
+  }
+
+  const trimmedAfterMd = afterPackMarkdownText.trim();
+  if (trimmedAfterMd) {
+    sections.push(trimmedAfterMd);
   }
 
   return sections.join('\n\n');
+}
+
+function measureMarkdownCharWidth(ch: string, fontSize: number, bold?: boolean, code?: boolean): number {
+  const factor = bold ? 1.05 : code ? 0.96 : 1;
+  if (ch === ' ' || ch === '\t') return fontSize * 0.34 * factor;
+  const codePoint = ch.codePointAt(0) ?? 0;
+  // ASCII 半角字符、数字、拉丁字母
+  if (codePoint <= 0x00ff) {
+    if (/[A-ZWM]/.test(ch)) return fontSize * 0.68 * factor;
+    if (/[il1.,:;!|']/.test(ch)) return fontSize * 0.36 * factor;
+    return fontSize * 0.56 * factor;
+  }
+  // 全角中文与标点
+  return fontSize * 1.0 * factor;
+}
+
+function getMarkdownBlockMetrics(block: MarkdownBlock): { fontSize: number; paddingX: number } {
+  if (block.kind === 'heading') {
+    const fontSize = block.level === 1 ? 15 : block.level === 2 ? 14 : 13;
+    return { fontSize, paddingX: 0 };
+  }
+  if (block.kind === 'bullet') {
+    return { fontSize: 12, paddingX: 14 };
+  }
+  if (block.kind === 'quote') {
+    return { fontSize: 12, paddingX: 24 };
+  }
+  return { fontSize: 12.5, paddingX: 0 };
+}
+
+function countMarkdownBlockLines(block: MarkdownBlock, containerWidth: number): number {
+  if (block.kind === 'divider') return 1;
+  if (block.kind === 'table') return 1 + block.rows.length;
+  const { fontSize, paddingX } = getMarkdownBlockMetrics(block);
+  const availWidth = Math.max(80, containerWidth - paddingX);
+  let lines = 1;
+  let curX = 0;
+
+  for (const span of block.spans) {
+    for (const ch of span.text) {
+      const w = measureMarkdownCharWidth(ch, fontSize, span.bold, span.code);
+      if (curX + w > availWidth && curX > 0) {
+        lines += 1;
+        curX = w;
+      } else {
+        curX += w;
+      }
+    }
+  }
+  return lines;
+}
+
+function truncateBlockSpansToLines(
+  block: Exclude<MarkdownBlock, { kind: 'divider' | 'table' }>,
+  containerWidth: number,
+  maxBlockLines: number,
+  reserveLastLineWidth: number,
+): MarkdownInlineSpan[] {
+  const { fontSize, paddingX } = getMarkdownBlockMetrics(block);
+  const availWidth = Math.max(80, containerWidth - paddingX);
+  const lastLineLimit = Math.max(24, availWidth - reserveLastLineWidth);
+
+  let curLine = 1;
+  let curX = 0;
+  const out: MarkdownInlineSpan[] = [];
+
+  for (const span of block.spans) {
+    let buf = '';
+    let stopped = false;
+    for (const ch of span.text) {
+      const w = measureMarkdownCharWidth(ch, fontSize, span.bold, span.code);
+      const limit = curLine >= maxBlockLines ? lastLineLimit : availWidth;
+      if (curX + w > limit) {
+        if (curLine >= maxBlockLines) {
+          stopped = true;
+          break;
+        }
+        curLine += 1;
+        curX = w;
+        buf += ch;
+      } else {
+        curX += w;
+        buf += ch;
+      }
+    }
+    if (buf) {
+      out.push({
+        text: stopped ? buf.replace(/\s+$/, '') : buf,
+        ...(span.bold ? { bold: true } : {}),
+        ...(span.code ? { code: true } : {}),
+        ...(span.color ? { color: span.color } : {}),
+      });
+    }
+    if (stopped) break;
+  }
+
+  return out.length > 0 ? out : [{ text: '' }];
+}
+
+/**
+ * 根据容器真实宽度与各区块字号判断是否超出指定行数（默认 4 行）；
+ * 若超出，则将内容精准截断到第 maxLines 行并预留「...展开」内联空间。
+ */
+export function truncateMarkdownBlocksToLines(
+  blocks: MarkdownBlock[],
+  containerWidth: number,
+  maxLines = 4,
+): { exceeded: boolean; blocks: MarkdownBlock[] } {
+  if (blocks.length === 0 || maxLines <= 0 || blocks.some((b) => b.kind === 'table')) {
+    return { exceeded: false, blocks };
+  }
+  const safeWidth = Math.max(120, containerWidth || 280);
+
+  let totalLines = 0;
+  for (const block of blocks) {
+    totalLines += countMarkdownBlockLines(block, safeWidth);
+  }
+  if (totalLines <= maxLines) {
+    return { exceeded: false, blocks };
+  }
+
+  const truncated: MarkdownBlock[] = [];
+  let linesUsed = 0;
+
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i];
+    const remaining = maxLines - linesUsed;
+    if (remaining <= 0) break;
+
+    if (block.kind === 'divider' || block.kind === 'table') {
+      if (remaining > 1) {
+        truncated.push(block);
+        linesUsed += 1;
+      }
+      continue;
+    }
+
+    const { fontSize } = getMarkdownBlockMetrics(block);
+    const suffixReserve = Math.max(44, fontSize * 3.8);
+    const blockLines = countMarkdownBlockLines(block, safeWidth);
+    const isLastBlock = i === blocks.length - 1;
+
+    if (linesUsed + blockLines < maxLines && !isLastBlock) {
+      truncated.push(block);
+      linesUsed += blockLines;
+      continue;
+    }
+
+    // 本块恰好落在第 maxLines 行（后续还有块）或超出第 maxLines 行，截断并预留「...展开」
+    const cutSpans = truncateBlockSpansToLines(block, safeWidth, remaining, suffixReserve);
+    truncated.push({ ...block, spans: cutSpans });
+    break;
+  }
+
+  return { exceeded: true, blocks: truncated };
 }
 
 export function summarizeStandalonePack(
@@ -813,6 +1479,7 @@ export function buildCalendarRecords(payload: Pick<EventCalendarPayload, 'events
           .trim(),
         icon: ev.ticket?.icon || '',
         hasDetailData: ev.hasDetailData !== false,
+        clickable: ev.clickable !== false,
       });
     }
 
@@ -834,6 +1501,8 @@ export function buildCalendarRecords(payload: Pick<EventCalendarPayload, 'events
         hasExplicitEnd: Boolean(si.endDate && ISO_DATE_RE.test(si.endDate)),
         category: 'other',
         icon: si.icon || ev.ticket?.icon || '',
+        clickable: si.clickable !== false,
+        enableExpandToggle: si.enableExpandToggle !== false,
         ...(si.itemIcons ? { itemIcons: si.itemIcons } : {}),
       });
     }
@@ -855,7 +1524,10 @@ export function buildCalendarRecords(payload: Pick<EventCalendarPayload, 'events
       endDate: validEnd,
       hasExplicitEnd: Boolean(item.endDate && ISO_DATE_RE.test(item.endDate)),
       category: 'other',
+      categoryLabel: item.categoryLabel || '',
       icon: item.icon || '',
+      clickable: item.clickable !== false,
+      enableExpandToggle: item.enableExpandToggle !== false,
     });
   }
 
@@ -1120,6 +1792,8 @@ export function parseEventCalendarPayload(
             startDate: asString(si.startDate),
             endDate: asString(si.endDate).trim() || null,
             placement: asString(si.placement, 'card'),
+            enableExpandToggle: si.enableExpandToggle === undefined ? true : Boolean(si.enableExpandToggle),
+            clickable: si.clickable === undefined ? true : Boolean(si.clickable),
             ...(Object.keys(itemIcons).length > 0 ? { itemIcons } : {}),
           };
         })
@@ -1174,6 +1848,7 @@ export function parseEventCalendarPayload(
       media,
       ...(scorePerTicket !== undefined ? { scorePerTicket } : {}),
       hasDetailData: row.hasDetailData === undefined ? true : Boolean(row.hasDetailData),
+      clickable: row.clickable === undefined ? true : Boolean(row.clickable),
       isPublished: row.isPublished === undefined ? true : Boolean(row.isPublished),
     });
   }
@@ -1215,6 +1890,9 @@ export function parseEventCalendarPayload(
         detailBullets: Array.isArray(item.detailBullets)
           ? item.detailBullets.map((b) => asString(b)).filter(Boolean)
           : [],
+        enableExpandToggle:
+          item.enableExpandToggle === undefined ? true : Boolean(item.enableExpandToggle),
+        clickable: item.clickable === undefined ? true : Boolean(item.clickable),
         ...(itemIcons && Object.keys(itemIcons).length > 0 ? { itemIcons } : {}),
         isPublished: item.isPublished === undefined ? true : Boolean(item.isPublished),
       });
@@ -1491,3 +2169,4 @@ export function sortExchangesByValue(exchanges: EventExchangeItem[]): EventExcha
 }
 
 export * from './view-model';
+export * from './timeline-groups';
