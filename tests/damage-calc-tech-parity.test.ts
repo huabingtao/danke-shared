@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CUSTOM_SET_DEFINITIONS,
   DEFAULT_COMBAT_CONTEXT,
   aggregateTechsAndSkills,
   calcCooldownReduction,
   calcResonance,
   calcTechChipAndLegendCost,
   createEmptyAccountProfile,
+  createEmptyMountsState,
   evaluateLoadout,
   evaluateSkillMarginalDeltas,
   getActiveSkillLimit,
@@ -16,8 +18,14 @@ import {
   runGearCoreOptimizer,
   type CombatContext,
   type LoadoutMap,
+  type MountBoardPlacement,
   type TechEntryConfig,
 } from '../src/domains/damage-calc';
+import {
+  computeActiveSkillBits,
+  computeTransmuteSkillMask,
+  createFastTechEvaluator,
+} from '../src/domains/damage-calc/optimizer/tech-fast-evaluator';
 
 function allZeroSS(necklace: 'Judgment Necklace' | 'Voidwaker Emblem'): LoadoutMap {
   return {
@@ -463,25 +471,25 @@ describe('damage-calc tech & skills 1:1 sio-tools parity', () => {
       }),
     };
 
-    // 4a: Lv6 10s-CD conditions automatically selected (Weapon cond=1, Gloves cond=2, Boots cond=1)
+    // 4a: Lv6 10s-CD conditions automatically selected (Weapon cond=3, Gloves cond=3, Boots cond=3)
     const res4a = evaluateLoadout(loadout4a, ctx4);
-    expect(res4a.transmuteAssignments.Weapon).toEqual({ effectIndex: 0, conditionIndex: 1 });
-    expect(res4a.transmuteAssignments.Gloves).toEqual({ effectIndex: 0, conditionIndex: 2 });
-    expect(res4a.transmuteAssignments.Boots).toEqual({ effectIndex: 0, conditionIndex: 1 });
+    expect(res4a.transmuteAssignments.Weapon).toEqual({ effectIndex: 0, conditionIndex: 3 });
+    expect(res4a.transmuteAssignments.Gloves).toEqual({ effectIndex: 0, conditionIndex: 3 });
+    expect(res4a.transmuteAssignments.Boots).toEqual({ effectIndex: 0, conditionIndex: 3 });
     expect(res4a.finalStats.damageTransmute).toBeCloseTo(42.9, 6);
     expect(res4a.finalStats.chilled).toBeCloseTo(595.5, 6);
     expectRelClose(res4a.multiplier, 64021377966.083885 / 130000);
 
-    // 4b: 15s-CD fallback (Weapon cond=0, Gloves cond=1, Boots cond=0)
+    // 4b: 15s-CD fallback (Weapon cond=0, Gloves cond=2, Boots cond=0)
     const loadout4b: LoadoutMap = {
       ...loadout4a,
       Weapon: { ...loadout4a.Weapon, transmuteCondition: 0 },
-      Gloves: { ...loadout4a.Gloves, transmuteCondition: 1 },
+      Gloves: { ...loadout4a.Gloves, transmuteCondition: 2 },
       Boots: { ...loadout4a.Boots, transmuteCondition: 0 },
     };
     const res4b = evaluateLoadout(loadout4b, ctx4);
     expect(res4b.transmuteAssignments.Weapon).toEqual({ effectIndex: 0, conditionIndex: 0 });
-    expect(res4b.transmuteAssignments.Gloves).toEqual({ effectIndex: 0, conditionIndex: 1 });
+    expect(res4b.transmuteAssignments.Gloves).toEqual({ effectIndex: 0, conditionIndex: 2 });
     expect(res4b.transmuteAssignments.Boots).toEqual({ effectIndex: 0, conditionIndex: 0 });
     expect(res4b.finalStats.damageTransmute).toBeCloseTo(37.65, 6);
     expect(res4b.finalStats.chilled).toBeCloseTo(534.25, 6);
@@ -498,7 +506,7 @@ describe('damage-calc tech & skills 1:1 sio-tools parity', () => {
       }),
     });
     expect(resNoLv6Skills.transmuteAssignments.Weapon?.conditionIndex).toBe(0);
-    expect(resNoLv6Skills.transmuteAssignments.Gloves?.conditionIndex).toBe(1);
+    expect(resNoLv6Skills.transmuteAssignments.Gloves?.conditionIndex).toBe(2);
     expect(resNoLv6Skills.transmuteAssignments.Boots?.conditionIndex).toBe(0);
     expect(resNoLv6Skills.finalStats.damageTransmute).toBeCloseTo(37.65, 6);
   });
@@ -825,5 +833,626 @@ describe('damage-calc tech & skills 1:1 sio-tools parity', () => {
       const reEvaluated = evaluateLoadout(build.loadout, ctx);
       expect(build.multiplier).toBeCloseTo(reEvaluated.multiplier, 6);
     }
+  });
+});
+
+describe('tech-fast-evaluator 1:1 parity with evaluateLoadout', () => {
+  function evalFastSingle(
+    loadout: LoadoutMap,
+    ctx: CombatContext,
+    twinTechs: Record<string, TechEntryConfig>,
+    fixedBaseTechs: Record<string, TechEntryConfig>,
+    activeSkills: readonly string[],
+    passives: { eb?: boolean; at?: boolean; hf?: boolean; ec?: boolean; hp?: boolean },
+  ): number {
+    const evaluator = createFastTechEvaluator(loadout, ctx, fixedBaseTechs);
+    const compiledTwins = Object.entries(twinTechs)
+      .filter(([, cfg]) => cfg.deployed)
+      .map(([techId, cfg]) =>
+        evaluator.compileTech(
+          techId as Parameters<typeof evaluator.compileTech>[0],
+          cfg.mode as Parameters<typeof evaluator.compileTech>[1],
+          cfg.rarity === 'Eternal' ? 'Eternal' : 'Legend',
+          cfg.resonance ?? 0,
+          cfg.overload ?? 0,
+        ),
+      );
+    const activeBits = computeActiveSkillBits(activeSkills);
+    const transmuteMask = computeTransmuteSkillMask(activeSkills);
+    return evaluator.evalFast(
+      compiledTwins,
+      compiledTwins.length,
+      activeBits,
+      transmuteMask,
+      Boolean(passives.eb),
+      Boolean(passives.at),
+      Boolean(passives.hf),
+      Boolean(passives.ec),
+      Boolean(passives.hp),
+    );
+  }
+
+  it('T1: Taloxa teamwork slot truncation & mainHero filtering match hero-eval', () => {
+    const loadout = allZeroSS('Judgment Necklace');
+    const techs: Record<string, TechEntryConfig> = {
+      'Energy Guidance System': {
+        deployed: true,
+        mode: 'Drone Mode',
+        rarity: 'Eternal',
+        resonance: 3000,
+        overload: 0,
+      },
+    };
+    const skills = {
+      'Drone Mode': true,
+      'HP Bullet': true,
+      'Energy Cube': true,
+    };
+
+    // Case 1a: mainHero 8★ unlocks only 1 teamwork slot -> Taloxa at slot2 is truncated out
+    const ctxTruncated: CombatContext = {
+      ...DEFAULT_COMBAT_CONTEXT,
+      calcMode: 'damage',
+      accountProfile: createEmptyAccountProfile({
+        meta: {
+          gameMode: 'lme',
+          atkBase: 120000,
+          atkFinal: 10000,
+          maxGear: 230,
+          mainHero: 'Master Yang',
+          teamwork: { slot1: 'King', slot2: 'Taloxa' },
+        },
+        heroes: {
+          'Master Yang': { stars: 8, level: 120 },
+          King: { stars: 10, level: 120 },
+          Taloxa: { stars: 12, level: 120 },
+        },
+        externalBaseStats: { laceration: 120 },
+        settings: { calcMode: 'damage', revives: [0, 0, 0] },
+        techs,
+        skills,
+      }),
+    };
+    const fastTrunc = evalFastSingle(loadout, ctxTruncated, techs, {}, ['Drone Mode'], {
+      ec: true,
+      hp: true,
+    });
+    const fullTrunc = evaluateLoadout(loadout, ctxTruncated).multiplier;
+    expectRelClose(fastTrunc, fullTrunc, 1e-11);
+
+    // Case 1b: mainHero duplicated in slot1 is filtered first -> Taloxa moves into slot 0 and activates
+    const ctxFiltered: CombatContext = {
+      ...ctxTruncated,
+      accountProfile: createEmptyAccountProfile({
+        ...ctxTruncated.accountProfile,
+        meta: {
+          ...ctxTruncated.accountProfile!.meta,
+          teamwork: { slot1: 'Master Yang', slot2: 'Taloxa' },
+        },
+      }),
+    };
+    const fastFilt = evalFastSingle(loadout, ctxFiltered, techs, {}, ['Drone Mode'], {
+      ec: true,
+      hp: true,
+    });
+    const fullFilt = evaluateLoadout(loadout, ctxFiltered).multiplier;
+    expectRelClose(fastFilt, fullFilt, 1e-11);
+    expect(fastFilt).toBeGreaterThan(fastTrunc);
+  });
+
+  it('T2: evalSlowFallback populates workRt.activeSkills for explicit transmuteCondition skill check', () => {
+    const loadout: LoadoutMap = {
+      ...allZeroSS('Judgment Necklace'),
+      Weapon: {
+        slot: 'Weapon',
+        gearId: 'Twin Lance',
+        e: 4,
+        v: 4,
+        c: 4,
+        x: 6,
+        baseAf: 0,
+        transmuteCondition: 3, // Lv6 10s-CD condition requiring Drone Mode / Drone
+      },
+    };
+    const techs: Record<string, TechEntryConfig> = {
+      'Energy Guidance System': {
+        deployed: true,
+        mode: 'Drone Mode',
+        rarity: 'Eternal',
+        resonance: 3000,
+        overload: 0,
+      },
+    };
+    const skills = {
+      'Drone Mode': true,
+      'HP Bullet': true,
+      'Energy Cube': true,
+    };
+    const ctx: CombatContext = {
+      ...DEFAULT_COMBAT_CONTEXT,
+      calcMode: 'damage',
+      accountProfile: createEmptyAccountProfile({
+        meta: { gameMode: 'lme', atkBase: 120000, atkFinal: 10000, maxGear: 230 },
+        settings: { calcMode: 'damage', revives: [0, 0, 0] },
+        externalBaseStats: { critRate: 100 },
+        techs,
+        skills,
+      }),
+    };
+    const fastVal = evalFastSingle(loadout, ctx, techs, {}, ['Drone Mode'], {
+      ec: true,
+      hp: true,
+    });
+    const fullVal = evaluateLoadout(loadout, ctx).multiplier;
+    expectRelClose(fastVal, fullVal, 1e-11);
+  });
+
+  it('T3: fast scalar path applies 1.33x custom-set upgrade to supreme collectibles at 8+ stars', () => {
+    const loadout: LoadoutMap = {
+      ...allZeroSS('Judgment Necklace'),
+      Weapon: { slot: 'Weapon', gearId: 'Twin Lance', e: 4, v: 4, c: 4, x: 5, baseAf: 0 },
+      Belt: { slot: 'Belt', gearId: 'Stardust Sash', e: 4, v: 4, c: 4, x: 5, baseAf: 0 },
+    };
+    const techs: Record<string, TechEntryConfig> = {
+      'Energy Guidance System': {
+        deployed: true,
+        mode: 'Drone Mode',
+        rarity: 'Eternal',
+        resonance: 3000,
+        overload: 0,
+      },
+    };
+    const skills = {
+      'Drone Mode': true,
+      'HP Bullet': true,
+      'Energy Cube': true,
+    };
+    const set0Size = CUSTOM_SET_DEFINITIONS[0].size;
+    const customCols = [
+      'Ultimate Infinite Source',
+      'Gravity Singularity',
+      ...Array.from({ length: Math.max(0, set0Size - 2) }, (_, i) => `DummyCol_${i}`),
+    ];
+    const ctx: CombatContext = {
+      ...DEFAULT_COMBAT_CONTEXT,
+      calcMode: 'damage',
+      accountProfile: createEmptyAccountProfile({
+        meta: { gameMode: 'lme', atkBase: 120000, atkFinal: 10000, maxGear: 230 },
+        settings: { calcMode: 'damage', revives: [0, 0, 0] },
+        collectibles: {
+          'Ultimate Infinite Source': { stars: 8 },
+          'Gravity Singularity': { stars: 8 },
+        },
+        customSets: {
+          '0': { level: 2, collectibles: customCols },
+        },
+        techs,
+        skills,
+      }),
+    };
+    const fastVal = evalFastSingle(loadout, ctx, techs, {}, ['Drone Mode'], {
+      ec: true,
+      hp: true,
+    });
+    const fullVal = evaluateLoadout(loadout, ctx).multiplier;
+    expectRelClose(fastVal, fullVal, 1e-11);
+  });
+
+  it('T4: board Doomsteed 8-line poisoned 160-multiple boss bonus delta in fast & fallback paths (incl. lme2 debuffs)', () => {
+    const placements: MountBoardPlacement[] = [];
+    let partIdx = 0;
+    for (let row = 0; row < 8; row++) {
+      for (const col of [0, 4, 8]) {
+        placements.push({
+          id: `ds_p_${partIdx++}`,
+          mountId: 'Doomsteed',
+          shape: 'I',
+          quality: 'green',
+          // Put 8 parts with poisoned (8 * 10 = 80) + Doomsteed lines 1/3/6/7 (200) = 280 base poisoned
+          // Without tech: floor(280 / 160) * 5 = 5% damageBoss
+          // With Lightning Mode (+95 poisoned) -> 375 -> floor(375 / 160) * 5 = 10% (+5% delta)
+          stat: partIdx <= 8 ? 'poisoned' : 'critDamage',
+          row,
+          col,
+          rotation: 0,
+        });
+      }
+    }
+    const mountsConfig = createEmptyMountsState();
+    mountsConfig.activeMountId = 'Doomsteed';
+    mountsConfig.mounts.Doomsteed = {
+      enabled: true,
+      stars: 8,
+      source: 'board',
+      placements,
+    };
+
+    const twinTechs: Record<string, TechEntryConfig> = {
+      'Phase Driver': {
+        deployed: true,
+        mode: 'Lightning Mode',
+        rarity: 'Eternal',
+        resonance: 6000,
+        overload: 6,
+      },
+      'Hi-Gravity Pulser': {
+        deployed: true,
+        mode: 'Molotov Mode',
+        rarity: 'Legend',
+        resonance: 2550,
+        overload: 0,
+      },
+    };
+    const skills = {
+      'Lightning Mode': true,
+      'Molotov Mode': true,
+      'HP Bullet': true,
+      'Energy Cube': true,
+    };
+
+    // Fast scalar path in lme2 with negative lmeStatsOverrides.poisoned & positive externalBaseStats.poisoned
+    const loadoutFast = allZeroSS('Judgment Necklace');
+    const ctxLme2: CombatContext = {
+      ...DEFAULT_COMBAT_CONTEXT,
+      gameMode: 'lme2',
+      calcMode: 'damage',
+      accountProfile: createEmptyAccountProfile({
+        meta: { gameMode: 'lme2', atkBase: 120000, atkFinal: 10000, maxGear: 230 },
+        settings: { calcMode: 'damage', revives: [0, 0, 0] },
+        mountsConfig,
+        externalBaseStats: { poisoned: 100 },
+        lmeStatsOverrides: { poisoned: -200 },
+        techs: twinTechs,
+        skills,
+      }),
+    };
+    const fastScalar = evalFastSingle(
+      loadoutFast,
+      ctxLme2,
+      twinTechs,
+      {},
+      ['Lightning Mode', 'Molotov Mode'],
+      { ec: true, hp: true },
+    );
+    const fullLme2 = evaluateLoadout(loadoutFast, ctxLme2).multiplier;
+    expectRelClose(fastScalar, fullLme2, 1e-11);
+
+    // Slow fallback path (forced via explicit transmuteCondition)
+    const loadoutFallback: LoadoutMap = {
+      ...loadoutFast,
+      Weapon: {
+        slot: 'Weapon',
+        gearId: 'Twin Lance',
+        e: 4,
+        v: 4,
+        c: 4,
+        x: 5,
+        baseAf: 0,
+        transmuteCondition: 0,
+      },
+    };
+    const fastFallback = evalFastSingle(
+      loadoutFallback,
+      ctxLme2,
+      twinTechs,
+      {},
+      ['Lightning Mode', 'Molotov Mode'],
+      { ec: true, hp: true },
+    );
+    const fullFallback = evaluateLoadout(loadoutFallback, ctxLme2).multiplier;
+    expectRelClose(fastFallback, fullFallback, 1e-11);
+  });
+
+  it('T5: hasExplicitTransmute detects transmuteEffect and routes to fallback honoring pinned debuff', () => {
+    const loadout: LoadoutMap = {
+      ...allZeroSS('Judgment Necklace'),
+      Weapon: {
+        slot: 'Weapon',
+        gearId: 'Twin Lance',
+        e: 4,
+        v: 4,
+        c: 4,
+        x: 7,
+        baseAf: 0,
+        transmuteEffect: 1, // force poisoned (uptime=0) even when chilled has uptime=1
+      },
+    };
+    const techs: Record<string, TechEntryConfig> = {
+      'Energy Guidance System': {
+        deployed: true,
+        mode: 'Drone Mode',
+        rarity: 'Eternal',
+        resonance: 3000,
+        overload: 0,
+      },
+    };
+    const skills = {
+      'Drone Mode': true,
+      'HP Bullet': true,
+      'Energy Cube': true,
+    };
+    const ctx: CombatContext = {
+      ...DEFAULT_COMBAT_CONTEXT,
+      calcMode: 'damage',
+      accountProfile: createEmptyAccountProfile({
+        meta: { gameMode: 'lme', atkBase: 120000, atkFinal: 10000, maxGear: 230 },
+        settings: { calcMode: 'damage', revives: [0, 0, 0] },
+        externalBaseStats: {
+          chilledUptime: 1,
+          poisonedUptime: -5,
+          weakenedUptime: -5,
+        },
+        techs,
+        skills,
+      }),
+    };
+    const fastVal = evalFastSingle(loadout, ctx, techs, {}, ['Drone Mode'], {
+      ec: true,
+      hp: true,
+    });
+    const fullVal = evaluateLoadout(loadout, ctx).multiplier;
+    expectRelClose(fastVal, fullVal, 1e-11);
+  });
+
+  it('T6: external cooldownReduction parity with evaluateLoadout for ssWeapon passive pooling', () => {
+    const loadout = allZeroSS('Judgment Necklace');
+    const techs: Record<string, TechEntryConfig> = {
+      'Energy Guidance System': {
+        deployed: true,
+        mode: 'Drone Mode',
+        rarity: 'Eternal',
+        resonance: 3000,
+        overload: 5,
+      },
+    };
+
+    for (const ecOn of [false, true]) {
+      const skills = {
+        'Drone Mode': true,
+        'HP Bullet': true,
+        'Energy Cube': ecOn,
+      };
+      const ctx: CombatContext = {
+        ...DEFAULT_COMBAT_CONTEXT,
+        calcMode: 'damage',
+        accountProfile: createEmptyAccountProfile({
+          meta: { gameMode: 'lme', atkBase: 120000, atkFinal: 10000, maxGear: 230 },
+          settings: { calcMode: 'damage', revives: [0, 0, 0] },
+          externalBaseStats: { cooldownReduction: 2 },
+          techs,
+          skills,
+        }),
+      };
+      const fastVal = evalFastSingle(loadout, ctx, techs, {}, ['Drone Mode'], {
+        ec: ecOn,
+        hp: true,
+      });
+      const fullVal = evaluateLoadout(loadout, ctx).multiplier;
+      expectRelClose(fastVal, fullVal, 1e-11);
+    }
+  });
+
+  it('T7: 4 alt twinborn modes (Rocket/Durian/Boomerang/Guardian) + high overload Lv13..18 parity', () => {
+    const loadout = allZeroSS('Judgment Necklace');
+    const techs: Record<string, TechEntryConfig> = {
+      'Antimatter Maintainer': {
+        deployed: true,
+        mode: 'Rocket Mode',
+        rarity: 'Eternal',
+        resonance: 12000,
+        overload: 13,
+      },
+      'Quantum Nanobot': {
+        deployed: true,
+        mode: 'Durian Mode',
+        rarity: 'Eternal',
+        resonance: 13000,
+        overload: 14,
+      },
+      'Phase Driver': {
+        deployed: true,
+        mode: 'Boomerang Mode',
+        rarity: 'Eternal',
+        resonance: 14000,
+        overload: 15,
+      },
+      'Exo-radicator': {
+        deployed: true,
+        mode: 'Guardian Mode',
+        rarity: 'Eternal',
+        resonance: 15000,
+        overload: 18,
+      },
+    };
+    const activeSkills: ActiveSkillId[] = [
+      'Rocket Mode',
+      'Durian Mode',
+      'Boomerang Mode',
+      'Guardian Mode',
+    ];
+    const skills: Record<string, boolean> = {
+      'Rocket Mode': true,
+      'Durian Mode': true,
+      'Boomerang Mode': true,
+      'Guardian Mode': true,
+      'HP Bullet': true,
+      'Energy Cube': true,
+      'Exo Bracer': true,
+      'Ammo Thruster': true,
+      'HE Fuel': true,
+    };
+    const ctx: CombatContext = {
+      ...DEFAULT_COMBAT_CONTEXT,
+      calcMode: 'damage',
+      accountProfile: createEmptyAccountProfile({
+        meta: { gameMode: 'lme', atkBase: 120000, atkFinal: 10000, maxGear: 230 },
+        settings: { calcMode: 'damage', revives: [0, 0, 0] },
+        techs,
+        skills,
+      }),
+    };
+    const fastVal = evalFastSingle(loadout, ctx, techs, {}, activeSkills, {
+      eb: true,
+      at: true,
+      hf: true,
+      ec: true,
+      hp: true,
+    });
+    const fullVal = evaluateLoadout(loadout, ctx).multiplier;
+    expectRelClose(fastVal, fullVal, 1e-11);
+  });
+
+  it('T8: lme2 negative debuff overrides across transmute allocation parity', () => {
+    const loadout = allZeroSS('Judgment Necklace');
+    loadout.Weapon = { ...loadout.Weapon, x: 9 };
+    loadout.Boots = { ...loadout.Boots, x: 9 };
+    const techs: Record<string, TechEntryConfig> = {
+      'Energy Guidance System': {
+        deployed: true,
+        mode: 'Drone Mode',
+        rarity: 'Eternal',
+        resonance: 9000,
+        overload: 10,
+      },
+      'Antimatter Maintainer': {
+        deployed: true,
+        mode: 'Rocket Mode',
+        rarity: 'Eternal',
+        resonance: 6000,
+        overload: 7,
+      },
+    };
+    const skills = {
+      'Drone Mode': true,
+      'Rocket Mode': true,
+      'HP Bullet': true,
+      'Energy Cube': true,
+    };
+    const ctx: CombatContext = {
+      ...DEFAULT_COMBAT_CONTEXT,
+      gameMode: 'lme2',
+      calcMode: 'damage',
+      lmeStatsOverrides: {
+        critRate: -60,
+        critDamage: -150,
+        skillDamage: -80,
+        poisoned: -120,
+        chilled: -90,
+        weakened: -100,
+      },
+      accountProfile: createEmptyAccountProfile({
+        meta: { gameMode: 'lme', atkBase: 120000, atkFinal: 10000, maxGear: 230 },
+        settings: { calcMode: 'damage', revives: [0, 0, 0] },
+        techs,
+        skills,
+      }),
+    };
+    const fastVal = evalFastSingle(loadout, ctx, techs, {}, ['Drone Mode', 'Rocket Mode'], {
+      ec: true,
+      hp: true,
+    });
+    const fullVal = evaluateLoadout(loadout, ctx).multiplier;
+    expectRelClose(fastVal, fullVal, 1e-11);
+  });
+
+  it('T9: EE other bosses (boar/mechascout/soldier) damage scaling parity', () => {
+    const loadout = allZeroSS('Judgment Necklace');
+    const techs: Record<string, TechEntryConfig> = {
+      'Energy Guidance System': {
+        deployed: true,
+        mode: 'Drone Mode',
+        rarity: 'Eternal',
+        resonance: 6000,
+        overload: 7,
+      },
+      'Phase Driver': {
+        deployed: true,
+        mode: 'Lightning Mode',
+        rarity: 'Eternal',
+        resonance: 6000,
+        overload: 7,
+      },
+    };
+    const skills = {
+      'Drone Mode': true,
+      'Lightning Mode': true,
+      'HP Bullet': true,
+      'Energy Cube': true,
+    };
+    for (const eeBoss of ['boar', 'mechascout', 'soldier'] as const) {
+      const ctx: CombatContext = {
+        ...DEFAULT_COMBAT_CONTEXT,
+        gameMode: 'ee',
+        calcMode: 'damage',
+        accountProfile: createEmptyAccountProfile({
+          meta: { gameMode: 'ee', eeBoss, atkBase: 120000, atkFinal: 10000, maxGear: 230 },
+          settings: { calcMode: 'damage', revives: [0, 0, 0] },
+          techs,
+          skills,
+        }),
+      };
+      const fastVal = evalFastSingle(loadout, ctx, techs, {}, ['Drone Mode', 'Lightning Mode'], {
+        ec: true,
+        hp: true,
+      });
+      const fullVal = evaluateLoadout(loadout, ctx).multiplier;
+      expectRelClose(fastVal, fullVal, 1e-11);
+    }
+  });
+
+  it('T10: Worm 12★ and Rex Battle Lust cooldown reduction parity', () => {
+    const loadout = allZeroSS('Judgment Necklace');
+    const techs: Record<string, TechEntryConfig> = {
+      'Energy Guidance System': {
+        deployed: true,
+        mode: 'Drone Mode',
+        rarity: 'Eternal',
+        resonance: 4500,
+        overload: 4,
+      },
+      'Exo-radicator': {
+        deployed: true,
+        mode: 'Laser Mode',
+        rarity: 'Eternal',
+        resonance: 4500,
+        overload: 4,
+      },
+    };
+    const skills = {
+      'Drone Mode': true,
+      'Laser Mode': true,
+      'HP Bullet': true,
+      'Energy Cube': true,
+    };
+    const ctx: CombatContext = {
+      ...DEFAULT_COMBAT_CONTEXT,
+      calcMode: 'damage',
+      accountProfile: createEmptyAccountProfile({
+        meta: {
+          gameMode: 'lme',
+          atkBase: 120000,
+          atkFinal: 10000,
+          maxGear: 230,
+          mainHero: 'Worm',
+          synergy: true,
+        },
+        settings: { calcMode: 'damage', revives: [0, 0, 0] },
+        heroes: {
+          Worm: { stars: 12 },
+        },
+        pets: {
+          Rex: { stars: 5 },
+        },
+        petSkills: ['Battle Lust', 'Gary'],
+        techs,
+        skills,
+      }),
+    };
+    const fastVal = evalFastSingle(loadout, ctx, techs, {}, ['Drone Mode', 'Laser Mode'], {
+      ec: true,
+      hp: true,
+    });
+    const fullVal = evaluateLoadout(loadout, ctx).multiplier;
+    expectRelClose(fastVal, fullVal, 1e-11);
   });
 });

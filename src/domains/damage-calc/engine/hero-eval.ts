@@ -336,7 +336,7 @@ export function calcHeroesStats(
     const taloxaStars = heroes.Taloxa?.stars ?? 0;
     if (
       (taloxaStars >= 7 && (skills['Rocket Mode'] || skills.Rocket)) ||
-      (taloxaStars >= 8 && skills['Laser Mode']) ||
+      (taloxaStars >= 8 && (skills['Laser Mode'] || skills.Laser)) ||
       (taloxaStars >= 10 && (skills['Drone Mode'] || skills.Drone))
     ) {
       m.lacerationUptime = 1;
@@ -355,7 +355,7 @@ export function calcHeroesStats(
     if (!stars || stars <= 0) continue;
 
     const def = HERO_DATABASE[id];
-    const effLevel = synergy ? 120 : (entry?.level ?? 120);
+    const effLevel = synergy ? 120 : (entry?.level ?? 0);
     const starCap = mainHero === id || teamworkSet.has(id) || id === 'Vulcan' ? stars : Math.min(stars, 5);
     if (tracer) tracer.enter(id, { stars: starCap, effLevel });
 

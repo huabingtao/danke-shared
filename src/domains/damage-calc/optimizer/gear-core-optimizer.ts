@@ -21,7 +21,9 @@ import {
   DEFAULT_COMBAT_CONTEXT,
   createFastEvalWorkspace,
   evaluateBufferExact,
+  evaluateBufferForBound,
   evaluateLoadout,
+  type BoundEvalContext,
   type CombatContext,
   type EvaluationBreakdown,
   type GearSlotState,
@@ -99,7 +101,7 @@ export interface OptimizeRequest {
   topN?: number;
   generateCurve?: boolean;
   curveMaxCores?: number;
-  onProgress?: (percent: number) => void;
+  onProgress?: (percent: number, stageText?: string) => void;
 }
 
 export interface OptimizeResponse {
@@ -147,6 +149,21 @@ class TopKMinHeap<T> {
     }
   }
 
+  tryUpsertByKey(item: T, getKey: (x: T) => string): void {
+    const key = getKey(item);
+    for (let i = 0; i < this.data.length; i++) {
+      if (getKey(this.data[i]) === key) {
+        if (this.cmp(item, this.data[i]) > 0) {
+          this.data[i] = item;
+          this.bubbleUp(i);
+          this.bubbleDown(i);
+        }
+        return;
+      }
+    }
+    this.tryPush(item);
+  }
+
   toSortedDescending(): T[] {
     return [...this.data].sort((a, b) => this.cmp(b, a));
   }
@@ -179,6 +196,256 @@ class TopKMinHeap<T> {
       idx = smallest;
     }
   }
+}
+
+const BNB_SCALE = 0x1000000;
+const BNB_LN_EPS = 9313225746154785e-25;
+const BNB_LN_VIEW = new DataView(new ArrayBuffer(8));
+
+/**
+ * 1:1 复刻 sio-tools mod 692667 j(e)：跨平台一致的高精度自然对数
+ */
+function safeLn(x: number): number {
+  if (!(x >= 11830521861667747e-287 && x <= 8452712498170644e255)) return Number.NaN;
+  BNB_LN_VIEW.setFloat64(0, x);
+  const hi = BNB_LN_VIEW.getUint32(0);
+  const exp = Math.floor(hi / 1048576) - 1023;
+  BNB_LN_VIEW.setUint32(0, (hi % 1048576) + 0x3ff00000);
+  const m = BNB_LN_VIEW.getFloat64(0);
+  const a = (m - 1) / (m + 1);
+  let term = a;
+  let sum = a;
+  const a2 = a * a;
+  for (let k = 3; k <= 31; k += 2) {
+    term *= a2;
+    sum += term / k;
+  }
+  return 0.6931471805599453 * exp + 2 * sum;
+}
+
+function roundUp1Ulp(x: number): number {
+  return x + (Math.abs(x) * Number.EPSILON + 5e-324);
+}
+
+function addUp(a: number, b: number): number {
+  return roundUp1Ulp(a + b);
+}
+
+const ADDITIVE_BOUND_STAT_INDICES = new Set<number>([
+  STAT_INDEX.critRate,
+  STAT_INDEX.critDamage,
+  STAT_INDEX.skillDamage,
+  STAT_INDEX.vulnerability,
+  STAT_INDEX.shieldDamage,
+  STAT_INDEX.chilled,
+  STAT_INDEX.poisoned,
+  STAT_INDEX.weakened,
+  STAT_INDEX.laceration,
+  STAT_INDEX.atkEquip,
+  STAT_INDEX.atkPercent,
+  STAT_INDEX.atkFinal,
+  STAT_INDEX.glacialBloodline,
+  STAT_INDEX.eternalMultiplier,
+  STAT_INDEX.clarity,
+  STAT_INDEX.ssMiscPath,
+  STAT_INDEX.ssGlovesLaser,
+]);
+
+const LARGE_ATK_STAT_INDICES = new Set<number>([
+  STAT_INDEX.atkEquip,
+  STAT_INDEX.atkHero,
+  STAT_INDEX.atkFinal,
+]);
+
+function isSafePackedStats(pairs: PackedStatPairs | undefined): boolean {
+  if (!pairs || pairs.length === 0) return true;
+  const { indices, values, length } = pairs;
+  for (let i = 0; i < length; i++) {
+    const idx = indices[i];
+    const val = values[i];
+    if (!Number.isFinite(val)) return false;
+    if (val !== 0 && Math.abs(val) < 11830521861667747e-287) return false;
+    const cap = LARGE_ATK_STAT_INDICES.has(idx) ? 0x400000000 : 1048576;
+    if (Math.abs(val) > cap) return false;
+    if (idx === STAT_INDEX.ssMiscPath && !Number.isSafeInteger(2 * val)) return false;
+    if (
+      (idx === STAT_INDEX.atkEquipPercent || idx === STAT_INDEX.atkHeroPercent) &&
+      Math.abs(val) > 1000
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function makeSlotGroupKey(cand: CompiledSlotCandidate): string {
+  const gear = WHITELISTED_GEARS[cand.state.gearId];
+  const isGlovesSlot = gear?.slot === 'Gloves';
+  const { indices, values, length } = cand.packedStats;
+  let extra = '';
+  for (let i = 0; i < length; i++) {
+    const idx = indices[i];
+    if (
+      !ADDITIVE_BOUND_STAT_INDICES.has(idx) ||
+      (idx === STAT_INDEX.ssGlovesLaser && !isGlovesSlot)
+    ) {
+      extra += `|${idx}:${values[i]}`;
+    }
+  }
+  return `${cand.state.gearId}${extra}`;
+}
+
+function computeAdditiveRanges(
+  base: readonly number[],
+  rows: readonly (readonly (readonly number[])[])[],
+  padFn: (idx: number) => number,
+): Array<[number, number]> {
+  return base.map((bVal, k) => {
+    let lo = -addUp(-bVal, padFn(k));
+    let hi = addUp(bVal, padFn(k));
+    for (let s = 0; s < rows.length; s++) {
+      let sMin = Infinity;
+      let sMax = -Infinity;
+      const slotRows = rows[s];
+      for (let i = 0; i < slotRows.length; i++) {
+        const v = slotRows[i][k];
+        if (v < sMin) sMin = v;
+        if (v > sMax) sMax = v;
+      }
+      lo = -addUp(-lo, roundUp1Ulp(bVal - sMin));
+      hi = addUp(hi, roundUp1Ulp(sMax - bVal));
+    }
+    return [lo, hi];
+  });
+}
+
+interface BnbItem {
+  j: number;
+  r: number;
+  x: number;
+  c: number;
+  e: number;
+  v: number;
+  forge: number;
+  value: number;
+}
+
+/**
+ * 对跨零点（lo < floor < hi）的加性属性，用神器核与神炼核一维背包 DP 精确收紧区间 [lo, hi]（100% 数学无损）
+ */
+function tightenStatRangeByKnapsack(
+  baseVal: number,
+  slotDeltas: readonly (readonly number[])[],
+  slotCosts: readonly (readonly number[])[],
+  minCap: number,
+  maxCap: number,
+  pad: number,
+): [number, number] | null {
+  if (!Number.isSafeInteger(maxCap) || maxCap < 0 || maxCap > 1024) return null;
+  let dpMin = new Float64Array(maxCap + 1).fill(Infinity);
+  let dpMax = new Float64Array(maxCap + 1).fill(-Infinity);
+  dpMin[0] = 0;
+  dpMax[0] = 0;
+
+  for (let s = 0; s < slotDeltas.length; s++) {
+    const deltas = slotDeltas[s];
+    const costs = slotCosts[s];
+    const minByC = new Map<number, number>();
+    const maxByC = new Map<number, number>();
+    for (let i = 0; i < deltas.length; i++) {
+      const c = costs[i];
+      if (c < 0 || c > maxCap) continue;
+      const d = deltas[i];
+      const pMin = minByC.get(c);
+      if (pMin === undefined || d < pMin) minByC.set(c, d);
+      const pMax = maxByC.get(c);
+      if (pMax === undefined || d > pMax) maxByC.set(c, d);
+    }
+    const nextMin = new Float64Array(maxCap + 1).fill(Infinity);
+    const nextMax = new Float64Array(maxCap + 1).fill(-Infinity);
+    minByC.forEach((dMin, c) => {
+      const dMax = maxByC.get(c)!;
+      for (let cap = c; cap <= maxCap; cap++) {
+        const prevMin = dpMin[cap - c];
+        if (prevMin < Infinity) {
+          const v = prevMin + dMin;
+          if (v < nextMin[cap]) nextMin[cap] = v;
+        }
+        const prevMax = dpMax[cap - c];
+        if (prevMax > -Infinity) {
+          const v = prevMax + dMax;
+          if (v > nextMax[cap]) nextMax[cap] = v;
+        }
+      }
+    });
+    dpMin = nextMin;
+    dpMax = nextMax;
+  }
+
+  let bestLo = Infinity;
+  let bestHi = -Infinity;
+  const loCap = Math.max(0, Math.min(maxCap, minCap));
+  for (let cap = loCap; cap <= maxCap; cap++) {
+    if (dpMin[cap] < bestLo) bestLo = dpMin[cap];
+    if (dpMax[cap] > bestHi) bestHi = dpMax[cap];
+  }
+  if (!Number.isFinite(bestLo) || !Number.isFinite(bestHi)) return null;
+  return [-addUp(-(baseVal + bestLo), pad), addUp(baseVal + bestHi, pad)];
+}
+
+/**
+ * 1:1 复刻 sio-tools mod 692667 V()：基于单调队列滑动窗口的一维背包后缀精确上界 DP
+ */
+function buildKnapsackSuffixDP(
+  orderedSlots: readonly (readonly BnbItem[])[],
+  key: 'r' | 'x' | 'c',
+  minVal: number,
+  maxVal: number,
+  allowZero = false,
+): Float64Array[] | undefined {
+  if (!Number.isSafeInteger(maxVal) || maxVal < 0 || maxVal > 1024) return undefined;
+  const out: Float64Array[] = new Array(orderedSlots.length);
+  let dp = new Float64Array(maxVal + 1).fill(-Infinity);
+  dp[0] = 0;
+
+  for (let s = orderedSlots.length - 1; s >= 0; s--) {
+    const bestByCost = new Map<number, number>();
+    const items = orderedSlots[s];
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const cost = it[key];
+      if (!Number.isSafeInteger(cost) || cost < 0) return undefined;
+      const prev = bestByCost.get(cost);
+      if (prev === undefined || it.value > prev) {
+        bestByCost.set(cost, it.value);
+      }
+    }
+    const nextDp = new Float64Array(maxVal + 1).fill(-Infinity);
+    bestByCost.forEach((val, cost) => {
+      for (let cap = cost; cap <= maxVal; cap++) {
+        const candVal = val + dp[cap - cost];
+        if (candVal > nextDp[cap]) nextDp[cap] = candVal;
+      }
+    });
+    dp = nextDp;
+
+    const suffixQuery = new Float64Array(maxVal + 1);
+    const deque = new Int32Array(maxVal + 1);
+    let head = 0;
+    let tail = 0;
+    for (let addCost = 0; addCost <= maxVal; addCost++) {
+      while (tail > head && dp[deque[tail - 1]] <= dp[addCost]) tail--;
+      deque[tail++] = addCost;
+      const usedBefore = maxVal - addCost;
+      while (head < tail && deque[head] < minVal - usedBefore) head++;
+      suffixQuery[usedBefore] = head < tail ? dp[deque[head]] : -Infinity;
+    }
+    if (allowZero && dp[0] > suffixQuery[0]) {
+      suffixQuery[0] = dp[0];
+    }
+    out[s] = suffixQuery;
+  }
+  return out;
 }
 
 /**
@@ -268,9 +535,15 @@ function* optimizeGearCoreGenerator(
   const rawTransmuteBudget = Math.max(0, Math.floor(req.budget.transmuteCores));
   const minRelicCores = Math.max(0, Math.floor(req.budget.minRelicCores ?? 0));
   const minTransmuteCores = Math.max(0, Math.floor(req.budget.minTransmuteCores ?? 0));
-  const limitE = req.budget.eCores > 0 ? Math.floor(req.budget.eCores) : 1e9;
-  const limitV = req.budget.vCores > 0 ? Math.floor(req.budget.vCores) : 1e9;
-  const limitC = req.budget.cCores > 0 ? Math.floor(req.budget.cCores) : 1e9;
+  const strictZeroMaterialLimits = Boolean(req.budget.strictZeroMaterialLimits);
+  const resolveMaterialLimit = (raw: number): number => {
+    if (!Number.isFinite(raw)) return 1e9;
+    if (strictZeroMaterialLimits) return raw >= 0 ? Math.floor(raw) : 1e9;
+    return raw > 0 ? Math.floor(raw) : 1e9;
+  };
+  const limitE = resolveMaterialLimit(req.budget.eCores);
+  const limitV = resolveMaterialLimit(req.budget.vCores);
+  const limitC = resolveMaterialLimit(req.budget.cCores);
   const maxTotalCores =
     req.budget.maxTotalCores && req.budget.maxTotalCores > 0
       ? Math.floor(req.budget.maxTotalCores)
@@ -558,18 +831,22 @@ function* optimizeGearCoreGenerator(
   const domMap = new Map<number, DominanceBucket>();
   const domPool: Int32Array[] = [];
 
+  const DOM_GUARD = 0x210;
   const packDominanceKey = (): number => {
     const startSlot = slotCount - DOMINANCE_TAIL;
     let key = 0;
     let p = 0;
     for (let s = startSlot; s < slotCount; s++) {
       const idx = chosenSearchIdx[s];
-      key = key * 16 + (idx >= 0 ? slotCands[s][idx].gearIndex : 0);
-      const ec = idx >= 0 ? eCoresArr[s][idx] : 0;
-      const vc = idx >= 0 ? vCoresArr[s][idx] : 0;
-      const cc = idx >= 0 ? cCoresArr[s][idx] : 0;
-      tailTuple[p++] = (ec << 14) | vc;
-      tailTuple[p++] = cc;
+      const cand = idx >= 0 ? slotCands[s][idx] : undefined;
+      key = key * 16 + (cand ? cand.gearIndex : 0);
+      const st = cand?.state;
+      const eOrBase = st ? (st.e > 0 ? st.e : st.baseAf) : 0;
+      const v = st ? st.v : 0;
+      const c = st ? st.c : 0;
+      const x = st ? st.x : 0;
+      tailTuple[p++] = (eOrBase << 5) | v;
+      tailTuple[p++] = (c << 5) | x;
     }
     if (bootsInTail) {
       const bIdx = chosenSearchIdx[bootsSearchPos];
@@ -589,10 +866,10 @@ function* optimizeGearCoreGenerator(
     for (let i = 0; i < size; i++) {
       const off = i * 4;
       if (
-        ((buf[off] - t0) & 0x8002000) === 0x8002000 &&
-        buf[off + 1] >= t1 &&
-        ((buf[off + 2] - t2) & 0x8002000) === 0x8002000 &&
-        buf[off + 3] >= t3
+        ((buf[off] - t0) & DOM_GUARD) === DOM_GUARD &&
+        ((buf[off + 1] - t1) & DOM_GUARD) === DOM_GUARD &&
+        ((buf[off + 2] - t2) & DOM_GUARD) === DOM_GUARD &&
+        ((buf[off + 3] - t3) & DOM_GUARD) === DOM_GUARD
       ) {
         return true;
       }
@@ -604,9 +881,8 @@ function* optimizeGearCoreGenerator(
     let bucket = domMap.get(key);
     if (!bucket) {
       const buf = domPool.pop() ?? new Int32Array(64 * tailStride);
-      for (let k = 0; k < tailStride; k += 2) {
-        buf[k] = 0x8002000 | tailTuple[k];
-        buf[k + 1] = tailTuple[k + 1];
+      for (let k = 0; k < tailStride; k++) {
+        buf[k] = DOM_GUARD | tailTuple[k];
       }
       domMap.set(key, { buf, size: 1 });
       return;
@@ -618,18 +894,18 @@ function* optimizeGearCoreGenerator(
       bucket.buf = grown;
     }
     const off = bucket.size * tailStride;
-    for (let k = 0; k < tailStride; k += 2) {
-      bucket.buf[off + k] = 0x8002000 | tailTuple[k];
-      bucket.buf[off + k + 1] = tailTuple[k + 1];
+    for (let k = 0; k < tailStride; k++) {
+      bucket.buf[off + k] = DOM_GUARD | tailTuple[k];
     }
     bucket.size += 1;
   };
 
   // 5. 初始化属性缓冲区（先灌入 10 大系统外围静态基线）
-  const statBuf = createStatBuffer();
+  const baseStaticBuf = createStatBuffer();
   for (const [k, v] of Object.entries(rt.baseStaticStats)) {
-    if (v) statBuf[STAT_INDEX[k as StatKey]] += v;
+    if (v) baseStaticBuf[STAT_INDEX[k as StatKey]] += v;
   }
+  const statBuf = new Float64Array(baseStaticBuf);
 
   const chosenSearchIdx = new Int32Array(slotCount).fill(-1);
   const canonicalStates: GearSlotState[] = new Array(slotCount);
@@ -637,6 +913,7 @@ function* optimizeGearCoreGenerator(
 
   interface RawSolution {
     canonicalIndices: Int32Array;
+    dedupKey: string;
     multiplier: number;
     cores: number;
     transmuteCores: number;
@@ -649,20 +926,37 @@ function* optimizeGearCoreGenerator(
     transmuteConditions: Int8Array | null;
   }
 
-  const heap = new TopKMinHeap<RawSolution>(
-    topN,
-    (a, b) => a.multiplier - b.multiplier || b.cores - a.cores
-  );
-  const fallbackHeap = new TopKMinHeap<RawSolution>(
-    topN,
-    (a, b) => a.multiplier - b.multiplier || b.cores - a.cores
-  );
+  const cmpRawSolution = (a: RawSolution, b: RawSolution): number => {
+    if (a.multiplier !== b.multiplier) return a.multiplier - b.multiplier;
+    if (a.cores !== b.cores) return b.cores - a.cores;
+    return b.transmuteCores - a.transmuteCores;
+  };
+  const getSolutionDedupKey = (s: RawSolution): string => s.dedupKey;
+  const heap = new TopKMinHeap<RawSolution>(topN, cmpRawSolution);
+  const fallbackHeap = new TopKMinHeap<RawSolution>(topN, cmpRawSolution);
   const heapSeenKeys = new Set<string>();
   const fallbackSeenKeys = new Set<string>();
   const makeCanonKey = (canonIdx: Int32Array): string => {
     let k = '';
     for (let i = 0; i < canonIdx.length; i++) {
       k += i === 0 ? `${canonIdx[i]}` : `,${canonIdx[i]}`;
+    }
+    return k;
+  };
+  /**
+   * 构造 Top-K 等价背包混沌去重键：
+   * 若两套方案穿戴装备完全相同且总混沌星数一致，仅 S 装对应的背包 SS 混沌星分配不同，
+   * 则视为同一等价类，仅保留核心消耗最低的那 1 套。
+   */
+  const makeEquipDedupKey = (canonIdx: Int32Array, chaosStars: number): string => {
+    let k = `${chaosStars}|`;
+    for (let i = 0; i < canonIdx.length; i++) {
+      const st = canonicalCandidates[i][canonIdx[i]].state;
+      const part =
+        WHITELISTED_GEARS[st.gearId]?.rarity === 'S'
+          ? `S:${st.gearId}:${st.baseAf}`
+          : `${canonIdx[i]}`;
+      k += i === 0 ? part : `,${part}`;
     }
     return k;
   };
@@ -692,16 +986,26 @@ function* optimizeGearCoreGenerator(
     const ratio = processedCombos / totalCombosEstimate;
     if (ratio - 0.02 > lastProgress) {
       lastProgress = ratio;
-      req.onProgress(Math.min(99, Math.round(ratio * 100)));
+      req.onProgress(Math.min(99, Math.round(ratio * 100)), '正在进行核心与神炼方案对比');
     }
   };
 
   // 6. 精确分支定界 DFS 主求解核（纯同步零分配内层 + 仅在外层 yield 的异步外壳）
   const appliedPackedBuf: PackedStatPairs[] = new Array(slotCount + 1);
-  const canAcceptHeap = (targetHeap: TopKMinHeap<RawSolution>, mult: number, cores: number): boolean => {
+  const canAcceptHeap = (
+    targetHeap: TopKMinHeap<RawSolution>,
+    mult: number,
+    cores: number,
+    transmuteCores: number,
+  ): boolean => {
     if (targetHeap.size() < topN) return true;
     const worst = targetHeap.peek()!;
-    return mult > worst.multiplier || (mult === worst.multiplier && cores < worst.cores);
+    return (
+      mult > worst.multiplier ||
+      (mult === worst.multiplier &&
+        (cores < worst.cores ||
+          (cores === worst.cores && transmuteCores < worst.transmuteCores)))
+    );
   };
 
   const evaluateLeaf = (
@@ -779,8 +1083,8 @@ function* optimizeGearCoreGenerator(
     // 记录 Top-N 解（仅当可进入堆时才分配结果对象，零热路径 GC）
     if (usedCores <= targetRelicCores) {
       const meetsMin = usedCores >= minRelicCores && usedT >= minTransmuteCores;
-      const wantPrimary = meetsMin && canAcceptHeap(heap, mult, usedCores);
-      const wantFallback = heap.size() === 0 && canAcceptHeap(fallbackHeap, mult, usedCores);
+      const wantPrimary = meetsMin && canAcceptHeap(heap, mult, usedCores, usedT);
+      const wantFallback = heap.size() === 0 && canAcceptHeap(fallbackHeap, mult, usedCores, usedT);
       if (wantPrimary || wantFallback) {
         const canonIdx = new Int32Array(slotCount);
         for (let s = 0; s < slotCount; s++) {
@@ -789,6 +1093,7 @@ function* optimizeGearCoreGenerator(
         const solKey = makeCanonKey(canonIdx);
         const sol: RawSolution = {
           canonicalIndices: canonIdx,
+          dedupKey: makeEquipDedupKey(canonIdx, usedChaos),
           multiplier: mult,
           cores: usedCores,
           transmuteCores: usedT,
@@ -802,11 +1107,11 @@ function* optimizeGearCoreGenerator(
         };
         if (wantFallback && !fallbackSeenKeys.has(solKey)) {
           fallbackSeenKeys.add(solKey);
-          fallbackHeap.tryPush(sol);
+          fallbackHeap.tryUpsertByKey(sol, getSolutionDedupKey);
         }
         if (wantPrimary && !heapSeenKeys.has(solKey)) {
           heapSeenKeys.add(solKey);
-          heap.tryPush(sol);
+          heap.tryUpsertByKey(sol, getSolutionDedupKey);
         }
       }
     }
@@ -909,799 +1214,1476 @@ function* optimizeGearCoreGenerator(
     return total;
   };
 
-  // 大空间高速解耦求解器（当非曲线模式且可行状态超过 400,000 时启用）：
-  // Stage 1A: 基底 (e,v,c) 6层帕累托 DP -> Stage 1B: 精确 6槽 X 分配 DP -> Stage 2: 多起点联合 2-Slot 全穷举打磨 + 3-Slot CFP 跳跃
-  function* runDecoupledHighBudgetSolver(): Generator<void, void, void> {
-    interface BaseGroup {
-      repIdx: number;
-      candIndices: number[];
-      gearIndex: number;
-      cores: number;
-      eCores: number;
-      vCores: number;
-      cCores: number;
-      chaos: number;
-      canX: boolean;
-      proxyScore: number;
+  /**
+   * 1:1 复刻 sio-tools mod 692667 精确认证分支定界求解器 (Exact Certified Lagrangian Branch-and-Bound):
+   * - 按装备形态分组 + 混沌星数 (CFP) 等价区间切分
+   * - 利用 log 凹性与 IEEE-754 外向舍入构造 100% 数学无损的线性可加对数上界（含 damage 模式非线性尾部包络）
+   * - 64 步拉格朗日次梯度松弛（同时收紧神器核 / 神炼核 / 混沌星数三重约束）
+   * - 3 张 O(M*Budget) 单调队列一维背包后缀精确上界 DP 表
+   * - 100% 精确全局最优解，零起始配装依赖，且在 244/55 等高预算下保持秒级响应与 12ms 异步分片
+   */
+  function* runExactBranchAndBoundSolver(): Generator<void, void, void> {
+    const isDamageMode = rt.calcMode === 'damage';
+
+    // 无损下界：当无材料/总核限制时使用鸽巢下界 passMinCores，大幅收窄单槽候选与区间跨度
+    const bnbMinCores = Math.max(minRelicCores, passMinCores);
+
+    // 1. 按装备形态分桶，并过滤超单槽预算的候选
+    const equippedIdx = new Int32Array(slotCount).fill(-1);
+    let equippedCfp = 0;
+    for (let s = 0; s < slotCount; s++) {
+      const curSt = req.currentLoadout[GEAR_SLOT_ORDER[searchOrder[s]]];
+      if (WHITELISTED_GEARS[curSt.gearId]?.rarity === 'SS' || curSt.stashChaos) {
+        equippedCfp += Math.min(10, Math.max(0, Math.floor(curSt.c || 0)));
+      }
+      equippedIdx[s] = slotCands[s].findIndex(
+        (c) =>
+          c.state.gearId === curSt.gearId &&
+          c.state.e === curSt.e &&
+          c.state.v === curSt.v &&
+          c.state.c === curSt.c &&
+          c.state.x === curSt.x &&
+          c.state.baseAf === curSt.baseAf &&
+          Boolean(c.state.stashChaos) === Boolean(curSt.stashChaos),
+      );
     }
 
-    // 1. 按 (gearIndex, e, v, c, baseAf) 将每槽候选归并为基底组（从 ~247 压缩回 ~47）
-    const baseGroups: BaseGroup[][] = [];
-    for (let s = 0; s < slotCount; s++) {
-      const cands = slotCands[s];
-      const map = new Map<string, BaseGroup>();
+    const slotGroups: number[][][] = slotCands.map((cands, s) => {
+      const map = new Map<string, number[]>();
       for (let i = 0; i < cands.length; i++) {
         const c = cands[i];
-        const st = c.state;
-        const key = `${c.gearIndex}|${st.e}|${st.v}|${st.c}|${st.baseAf}|${st.stashChaos ? 1 : 0}`;
-        let g = map.get(key);
-        if (!g) {
-          g = {
-            repIdx: i,
-            candIndices: [],
-            gearIndex: c.gearIndex,
-            cores: c.cores,
-            eCores: c.eCores,
-            vCores: c.vCores,
-            cCores: c.cCores,
-            chaos: c.isSS ? st.c : 0,
-            canX: false,
-            proxyScore: 0,
-          };
-          map.set(key, g);
+        if (
+          c.cores > targetRelicCores ||
+          c.transmuteCores > targetTransmuteCores ||
+          (hasLimitE && c.eCores > limitE) ||
+          (hasLimitV && c.vCores > limitV) ||
+          (hasLimitC && c.cCores > limitC)
+        ) {
+          continue;
         }
-        g.candIndices.push(i);
-        if (c.transmuteCores < cands[g.repIdx].transmuteCores) {
-          g.repIdx = i;
-        }
-        if (c.transmuteCores > 0 || st.x > 0) {
-          g.canX = true;
-        }
+        const gk = makeSlotGroupKey(c);
+        const arr = map.get(gk);
+        if (arr) arr.push(i);
+        else map.set(gk, [i]);
       }
-      const list = Array.from(map.values());
-      for (const g of list) {
-        g.candIndices.sort((a, b) => cands[a].state.x - cands[b].state.x);
-      }
-      baseGroups.push(list);
-    }
-
-    // 2. 用当前配装作为参考基准，预计算每个基底组及各 X 档位的真实边际倍率代理分（< 2ms）
-    const candXGain: Float64Array[] = slotCands.map((cands) => new Float64Array(cands.length));
-    const refSlots: GearSlotState[] = GEAR_SLOT_ORDER.map((slot) => req.currentLoadout[slot]);
-    const baseRefBuf = createStatBuffer();
-    for (const [k, v] of Object.entries(rt.baseStaticStats)) {
-      if (v) baseRefBuf[STAT_INDEX[k as StatKey]] += v;
-    }
-    const refPackedBySlot: PackedStatPairs[] = [];
-    let refChaosTotal = 0;
-    for (let s = 0; s < slotCount; s++) {
-      const origSlot = searchOrder[s];
-      const curState = refSlots[origSlot];
-      const matchCand = slotCands[s].find(
-        (c) =>
-          c.state.gearId === curState.gearId &&
-          c.state.e === curState.e &&
-          c.state.v === curState.v &&
-          c.state.c === curState.c &&
-          c.state.x === curState.x &&
-          c.state.baseAf === curState.baseAf
+      const eq = equippedIdx[s];
+      return [...map.values()].sort(
+        (a, b) => Number(b.includes(eq)) - Number(a.includes(eq)),
       );
-      const p = matchCand ? matchCand.packedStats : slotCands[s][0].packedStats;
-      refPackedBySlot.push(p);
-      addPackedStats(baseRefBuf, p);
-      refChaosTotal += curState.c;
-    }
-    for (let s = 0; s < slotCount; s++) {
-      const origSlot = searchOrder[s];
-      const origState = refSlots[origSlot];
-      const origPacked = refPackedBySlot[s];
-      subPackedStats(baseRefBuf, origPacked);
-      for (const g of baseGroups[s]) {
-        const rep = slotCands[s][g.repIdx];
-        addPackedStats(baseRefBuf, rep.packedStats);
-        refSlots[origSlot] = rep.state;
-        const cfp =
-          refSlots[0].gearId === 'Twin Lance'
-            ? PRECOMPILED_CFP_PACKED[Math.min(60, Math.max(0, refChaosTotal - origState.c + g.chaos))]
-            : undefined;
-        if (cfp) addPackedStats(baseRefBuf, cfp);
-        const rawMult = evaluateBufferExact(baseRefBuf, refSlots, Math.max(0, refChaosTotal - origState.c + g.chaos), rt, ws);
-        if (cfp) subPackedStats(baseRefBuf, cfp);
-        subPackedStats(baseRefBuf, rep.packedStats);
-        g.proxyScore = Math.log(Math.max(1e-9, rawMult));
+    });
 
-        // 同步计算同基底各 X 神炼档位的真实边际对数增益，替代固定启发式
-        if (g.candIndices.length > 1) {
-          for (const ci of g.candIndices) {
-            if (ci === g.repIdx) {
-              candXGain[s][ci] = 0;
-              continue;
-            }
-            const cx = slotCands[s][ci];
-            addPackedStats(baseRefBuf, cx.packedStats);
-            refSlots[origSlot] = cx.state;
-            if (cfp) addPackedStats(baseRefBuf, cfp);
-            const xMult = evaluateBufferExact(baseRefBuf, refSlots, Math.max(0, refChaosTotal - origState.c + g.chaos), rt, ws);
-            if (cfp) subPackedStats(baseRefBuf, cfp);
-            subPackedStats(baseRefBuf, cx.packedStats);
-            candXGain[s][ci] = Math.log(Math.max(1e-9, xMult)) - g.proxyScore;
-          }
+    const slotTotals = slotGroups.map((groups) =>
+      groups.reduce((acc, g) => acc + g.length, 0),
+    );
+    if (slotTotals.some((cnt) => cnt === 0)) return;
+    const totalBnbCombos = slotTotals.reduce((acc, cnt) => acc * cnt, 1);
+
+    const staticCertOk =
+      isSafePackedStats(
+        packStatMap(rt.baseStaticStats as Partial<Record<StatKey, number>>),
+      ) &&
+      Number.isFinite(rt.atkBase) &&
+      Number.isFinite(rt.atkFinal) &&
+      Math.abs(rt.atkBase) <= 0x400000000 &&
+      Math.abs(rt.atkFinal) <= 0x400000000 &&
+      rt.transmuteEffectTable.every((arr) => {
+        for (let i = 0; i < arr.length; i++) {
+          if (!(arr[i] >= 0 && arr[i] <= 256)) return false;
+        }
+        return true;
+      }) &&
+      rt.transmuteCdTable.every((arr) => {
+        for (let i = 0; i < arr.length; i++) {
+          if (!(arr[i] >= 0 && arr[i] <= 6)) return false;
+        }
+        return true;
+      });
+
+    const searchPosBySlot: Record<GearSlotType, number> = {
+      Weapon: searchOrder.indexOf(0),
+      Necklace: searchOrder.indexOf(1),
+      Gloves: searchOrder.indexOf(2),
+      Armor: searchOrder.indexOf(3),
+      Belt: searchOrder.indexOf(4),
+      Boots: searchOrder.indexOf(5),
+    };
+
+    const getStatFromPacked = (pairs: PackedStatPairs | undefined, statIdx: number): number => {
+      if (!pairs) return 0;
+      const { indices, values, length } = pairs;
+      for (let i = 0; i < length; i++) {
+        if (indices[i] === statIdx) return values[i];
+      }
+      return 0;
+    };
+
+    const certifyGroupCfp = (
+      groupTuple: readonly (readonly number[])[],
+      cfpStar: number,
+    ): { critLo: number; critHi: number } | null => {
+      if (!staticCertOk) return null;
+      if (
+        !Number.isSafeInteger(targetRelicCores) ||
+        targetRelicCores < 0 ||
+        targetRelicCores > 1e6 ||
+        !Number.isSafeInteger(targetTransmuteCores) ||
+        targetTransmuteCores < 0 ||
+        targetTransmuteCores > 1e6
+      ) {
+        return null;
+      }
+      const cfpPacked = PRECOMPILED_CFP_PACKED[Math.min(60, cfpStar)];
+      if (!isSafePackedStats(cfpPacked)) return null;
+      for (let s = 0; s < slotCount; s++) {
+        const idxs = groupTuple[s];
+        for (let i = 0; i < idxs.length; i++) {
+          if (!isSafePackedStats(slotCands[s][idxs[i]].packedStats)) return null;
         }
       }
-      addPackedStats(baseRefBuf, origPacked);
-      refSlots[origSlot] = origState;
-    }
 
-    const recordCandidate = (
+      let critLo = baseStaticBuf[STAT_INDEX.critRate] + 1 / 4096;
+      const wPos = searchPosBySlot.Weapon;
+      if (slotCands[wPos][groupTuple[wPos][0]].state.gearId === 'Twin Lance') {
+        critLo += getStatFromPacked(cfpPacked, STAT_INDEX.critRate);
+      }
+      for (let s = 0; s < slotCount; s++) {
+        const idxs = groupTuple[s];
+        let maxSlotCrit = -Infinity;
+        for (let i = 0; i < idxs.length; i++) {
+          const v = getStatFromPacked(slotCands[s][idxs[i]].packedStats, STAT_INDEX.critRate);
+          if (v > maxSlotCrit) maxSlotCrit = v;
+        }
+        critLo += maxSlotCrit;
+      }
+
+      const gPos = searchPosBySlot.Gloves;
+      let maxFlux = 0;
+      const gIdxs = groupTuple[gPos];
+      for (let i = 0; i < gIdxs.length; i++) {
+        const st = slotCands[gPos][gIdxs[i]].state;
+        if (st.gearId === 'Moonscar Bracer') {
+          const flux = (st.v >= 4 ? 10 : 0) + (st.c >= 6 && st.c < 10 ? 20 : 0);
+          if (flux > maxFlux) maxFlux = flux;
+        }
+      }
+      return { critLo, critHi: critLo + maxFlux };
+    };
+
+    const measureExact = (indices: Int32Array, usedChaos: number): number => {
+      statBuf.set(baseStaticBuf);
+      for (let s = 0; s < slotCount; s++) {
+        const cand = slotCands[s][indices[s]];
+        canonicalStates[searchOrder[s]] = cand.state;
+        if (cand.packedStats.length > 0) addPackedStats(statBuf, cand.packedStats);
+      }
+      const cfpPacked =
+        canonicalStates[0].gearId === 'Twin Lance'
+          ? PRECOMPILED_CFP_PACKED[Math.min(60, usedChaos)]
+          : undefined;
+      if (cfpPacked && cfpPacked.length > 0) addPackedStats(statBuf, cfpPacked);
+      evaluatedStates++;
+      return evaluateBufferExact(statBuf, canonicalStates, usedChaos, rt, ws);
+    };
+
+    const measureBound = (
       indices: Int32Array,
-      mult: number,
+      usedChaos: number,
+      bound: BoundEvalContext,
+      critLo: number,
+      critHi: number,
+    ): void => {
+      statBuf.set(baseStaticBuf);
+      for (let s = 0; s < slotCount; s++) {
+        const cand = slotCands[s][indices[s]];
+        canonicalStates[searchOrder[s]] = cand.state;
+        if (cand.packedStats.length > 0) addPackedStats(statBuf, cand.packedStats);
+      }
+      const cfpPacked =
+        canonicalStates[0].gearId === 'Twin Lance'
+          ? PRECOMPILED_CFP_PACKED[Math.min(60, usedChaos)]
+          : undefined;
+      if (cfpPacked && cfpPacked.length > 0) addPackedStats(statBuf, cfpPacked);
+      evaluateBufferForBound(statBuf, canonicalStates, usedChaos, rt, ws, bound, critLo, critHi);
+    };
+
+    let lastFloorMult = Number.NaN;
+    let floorT = -Infinity;
+    const refreshFloor = () => {
+      const fMult = heap.size() >= topN ? heap.peek()!.multiplier : 0;
+      if (fMult !== lastFloorMult) {
+        if (fMult > 0) {
+          const tVal = Math.floor((safeLn(fMult) - BNB_LN_EPS) * BNB_SCALE);
+          floorT = Number.isFinite(tVal) ? tVal : -Infinity;
+        } else {
+          floorT = -Infinity;
+        }
+        lastFloorMult = fMult;
+      }
+    };
+
+    const recordLeaf = (
+      indices: Int32Array,
       usedCores: number,
+      usedChaos: number,
       usedT: number,
       usedE: number,
       usedV: number,
       usedC: number,
-      usedChaos: number
-    ) => {
-      if (usedCores > targetRelicCores || usedT > targetTransmuteCores) return;
-      if (usedCores + usedT > effectiveMaxTotal) return;
+    ): number => {
+      const mult = measureExact(indices, usedChaos);
+      if (Number.isNaN(mult)) return mult;
       const meetsMin = usedCores >= minRelicCores && usedT >= minTransmuteCores;
-      const wantPrimary = meetsMin && canAcceptHeap(heap, mult, usedCores);
-      const wantFallback = heap.size() === 0 && canAcceptHeap(fallbackHeap, mult, usedCores);
-      if (!wantPrimary && !wantFallback) return;
-      const canonIdx = new Int32Array(slotCount);
-      for (let s = 0; s < slotCount; s++) {
-        canonIdx[searchOrder[s]] = searchToCanonIdx[s][indices[s]];
+      const wantPrimary = meetsMin && canAcceptHeap(heap, mult, usedCores, usedT);
+      const wantFallback = heap.size() === 0 && canAcceptHeap(fallbackHeap, mult, usedCores, usedT);
+      if (wantPrimary || wantFallback) {
+        const canonIdx = new Int32Array(slotCount);
+        for (let s = 0; s < slotCount; s++) {
+          canonIdx[searchOrder[s]] = searchToCanonIdx[s][indices[s]];
+        }
+        const solKey = makeCanonKey(canonIdx);
+        const sol: RawSolution = {
+          canonicalIndices: canonIdx,
+          dedupKey: makeEquipDedupKey(canonIdx, usedChaos),
+          multiplier: mult,
+          cores: usedCores,
+          transmuteCores: usedT,
+          eCores: usedE,
+          vCores: usedV,
+          cCores: usedC,
+          chaosStars: usedChaos,
+          transmuteMask: ws.transmuteMask,
+          transmuteEffects: ws.transmuteMask ? new Int8Array(ws.outEffects) : null,
+          transmuteConditions: ws.transmuteMask ? new Int8Array(ws.outConditions) : null,
+        };
+        if (wantFallback && !fallbackSeenKeys.has(solKey)) {
+          fallbackSeenKeys.add(solKey);
+          fallbackHeap.tryUpsertByKey(sol, getSolutionDedupKey);
+        }
+        if (wantPrimary && !heapSeenKeys.has(solKey)) {
+          heapSeenKeys.add(solKey);
+          heap.tryUpsertByKey(sol, getSolutionDedupKey);
+        }
       }
-      const solKey = makeCanonKey(canonIdx);
-      const sol: RawSolution = {
-        canonicalIndices: canonIdx,
-        multiplier: mult,
-        cores: usedCores,
-        transmuteCores: usedT,
-        eCores: usedE,
-        vCores: usedV,
-        cCores: usedC,
-        chaosStars: usedChaos,
-        transmuteMask: ws.transmuteMask,
-        transmuteEffects: ws.transmuteMask ? new Int8Array(ws.outEffects) : null,
-        transmuteConditions: ws.transmuteMask ? new Int8Array(ws.outConditions) : null,
+      refreshFloor();
+      return mult;
+    };
+
+    // 2. 确定性预算感知热启动：当前配装 + 1024 次预算可行采样 + 4 轮单槽坐标上升 + 1 轮高价值双槽微调，极速抬升 floorT
+    let bestWarmIdx: Int32Array | null = null;
+    {
+      const flatSlots = slotGroups.map((g) => g.flat());
+      const probeIdx = new Int32Array(slotCount);
+      let bestWarmMult = -Infinity;
+
+      const tryWarm = () => {
+        let cSum = 0;
+        let tSum = 0;
+        let chaosSum = 0;
+        let eSum = 0;
+        let vSum = 0;
+        let chSum = 0;
+        for (let s = 0; s < slotCount; s++) {
+          const cand = slotCands[s][probeIdx[s]];
+          cSum += cand.cores;
+          tSum += cand.transmuteCores;
+          if (cand.isSS) chaosSum += cand.state.c;
+          eSum += cand.eCores;
+          vSum += cand.vCores;
+          chSum += cand.cCores;
+        }
+        if (
+          cSum < minRelicCores ||
+          cSum > targetRelicCores ||
+          tSum > targetTransmuteCores ||
+          tSum < minTransmuteCores ||
+          cSum + tSum > effectiveMaxTotal ||
+          (hasLimitE && eSum > limitE) ||
+          (hasLimitV && vSum > limitV) ||
+          (hasLimitC && chSum > limitC)
+        ) {
+          return;
+        }
+        const m = recordLeaf(probeIdx, cSum, chaosSum, tSum, eSum, vSum, chSum);
+        if (m > bestWarmMult) {
+          bestWarmMult = m;
+          bestWarmIdx = probeIdx.slice();
+        }
       };
-      if (wantFallback && !fallbackSeenKeys.has(solKey)) {
-        fallbackSeenKeys.add(solKey);
-        fallbackHeap.tryPush(sol);
+
+      if (equippedIdx.every((idx, s) => flatSlots[s].includes(idx))) {
+        probeIdx.set(equippedIdx);
+        tryWarm();
       }
-      if (wantPrimary && !heapSeenKeys.has(solKey)) {
-        heapSeenKeys.add(solKey);
-        heap.tryPush(sol);
+      if (totalBnbCombos > 50_000) {
+        let seed = 105731;
+        const nextRand = () => {
+          seed = (1664525 * seed + 0x3c6ef35f) % 0x100000000;
+          return seed / 0x100000000;
+        };
+        const perm = Array.from({ length: slotCount }, (_, i) => i);
+        for (let k = 0; k < 1024; k++) {
+          for (let i = slotCount - 1; i > 0; i--) {
+            const j = Math.floor(nextRand() * (i + 1));
+            const tmp = perm[i];
+            perm[i] = perm[j];
+            perm[j] = tmp;
+          }
+          let remC = targetRelicCores;
+          let remT = targetTransmuteCores;
+          let feasible = true;
+          for (let p = 0; p < slotCount; p++) {
+            const s = perm[p];
+            const list = flatSlots[s];
+            let picked = -1;
+            for (let tries = 0; tries < 8; tries++) {
+              const ci = list[Math.floor(nextRand() * list.length)];
+              if (coresArr[s][ci] <= remC && tCoresArr[s][ci] <= remT) {
+                picked = ci;
+                break;
+              }
+            }
+            if (picked < 0) {
+              for (let i = 0; i < list.length; i++) {
+                const ci = list[i];
+                if (coresArr[s][ci] <= remC && tCoresArr[s][ci] <= remT) {
+                  picked = ci;
+                  break;
+                }
+              }
+            }
+            if (picked < 0) {
+              feasible = false;
+              break;
+            }
+            probeIdx[s] = picked;
+            remC -= coresArr[s][picked];
+            remT -= tCoresArr[s][picked];
+          }
+          if (feasible) tryWarm();
+        }
+        // 单槽上升
+        for (let round = 0; bestWarmIdx && round < 4; round++) {
+          const prevBest = bestWarmMult;
+          for (let s = 0; s < slotCount; s++) {
+            probeIdx.set(bestWarmIdx);
+            const list = flatSlots[s];
+            for (let i = 0; i < list.length; i++) {
+              probeIdx[s] = list[i];
+              tryWarm();
+            }
+          }
+          if (bestWarmMult === prevBest) break;
+        }
+        // 1 轮高神炼互换双槽微调 + 集中神炼探索（快速发现如 手套 X11 + 鞋子 X9 等跨槽高价值解，瞬间收紧 floorT）
+        if (bestWarmIdx && targetTransmuteCores > 0) {
+          // 优先取每个 (装备, 神炼星级) 的最低神器核代表，避免双槽互换因神器核超限被跳过
+          const repBySlot = flatSlots.map((list, s) => {
+            const byX = new Map<number, number>();
+            for (let i = 0; i < list.length; i++) {
+              const ci = list[i];
+              const xKey = slotCands[s][ci].gearIndex * 16 + slotCands[s][ci].state.x;
+              if (!byX.has(xKey)) byX.set(xKey, ci);
+            }
+            const arr = [...byX.values()];
+            if (!arr.includes(bestWarmIdx![s])) arr.push(bestWarmIdx![s]);
+            return arr.slice(0, 18);
+          });
+          // 额外尝试“其余槽取低核 X=0，集中将神炼核分配给 1~2 个核心槽位”的高集中度种子（如 手套 X11），随后单槽上升至满预算
+          const zeroXBySlot = flatSlots.map((list, s) => {
+            for (let i = 0; i < list.length; i++) {
+              const ci = list[i];
+              if (slotCands[s][ci].state.x === 0) return ci;
+            }
+            return list[0];
+          });
+          const highXBySlot = flatSlots.map((list, s) => {
+            const byX = new Map<number, number>();
+            for (let i = 0; i < list.length; i++) {
+              const ci = list[i];
+              const xLv = slotCands[s][ci].state.x;
+              if (xLv < 5) continue;
+              const xKey = slotCands[s][ci].gearIndex * 16 + xLv;
+              if (!byX.has(xKey)) byX.set(xKey, ci);
+            }
+            return [...byX.values()].slice(-8);
+          });
+          for (let s1 = 0; s1 < slotCount; s1++) {
+            for (let s2 = s1 + 1; s2 < slotCount; s2++) {
+              const h1 = highXBySlot[s1];
+              const h2 = highXBySlot[s2];
+              if (h1.length === 0 || h2.length === 0) continue;
+              for (let i1 = 0; i1 < h1.length; i1++) {
+                for (let i2 = 0; i2 < h2.length; i2++) {
+                  if (tCoresArr[s1][h1[i1]] + tCoresArr[s2][h2[i2]] > targetTransmuteCores) continue;
+                  for (let s = 0; s < slotCount; s++) probeIdx[s] = zeroXBySlot[s];
+                  probeIdx[s1] = h1[i1];
+                  probeIdx[s2] = h2[i2];
+                  tryWarm();
+                }
+              }
+            }
+          }
+          for (let s1 = 0; s1 < slotCount; s1++) {
+            for (let s2 = s1 + 1; s2 < slotCount; s2++) {
+              const r1 = repBySlot[s1];
+              const r2 = repBySlot[s2];
+              const baseSnap = (bestWarmIdx as Int32Array).slice();
+              for (let i1 = 0; i1 < r1.length; i1++) {
+                for (let i2 = 0; i2 < r2.length; i2++) {
+                  probeIdx.set(baseSnap);
+                  probeIdx[s1] = r1[i1];
+                  probeIdx[s2] = r2[i2];
+                  tryWarm();
+                }
+              }
+            }
+          }
+          // 再跑 3 轮单槽精修（把低神器核代表推到当前预算内的满星配置）
+          for (let round = 0; bestWarmIdx && round < 3; round++) {
+            const prevBest = bestWarmMult;
+            for (let s = 0; s < slotCount; s++) {
+              probeIdx.set(bestWarmIdx);
+              const list = flatSlots[s];
+              for (let i = 0; i < list.length; i++) {
+                probeIdx[s] = list[i];
+                tryWarm();
+              }
+            }
+            if (bestWarmMult === prevBest) break;
+          }
+        }
+      }
+      refreshFloor();
+    }
+
+    // 3. 构造认证线性对数上界（1:1 复刻 sio-tools mod 692667，支持自定义切点以极度收紧凹性间隙，100% 数学无损）
+    const buildCertifiedLinearBound = (
+      groupTuple: readonly (readonly number[])[],
+      cfpStar: number,
+      critLo: number,
+      critHi: number,
+      customMid?: Int32Array,
+    ):
+      | {
+          constant: number;
+          values: number[][];
+          splitHint?: { slot: number; scores: number[] };
+        }
+      | undefined => {
+      const trial = customMid
+        ? customMid.slice()
+        : Int32Array.from(groupTuple, (g, s) => {
+            const w = bestWarmIdx ? bestWarmIdx[s] : -1;
+            return w >= 0 && g.includes(w) ? w : g[Math.floor(g.length / 2)];
+          });
+      const mid = trial.slice();
+      const bound: BoundEvalContext = { raw: [], factors: [], path: 0, laser: 0 };
+
+      const sampleAll = <T>(extract: () => T) => {
+        measureBound(mid, cfpStar, bound, critLo, critHi);
+        const base = extract();
+        const rows = groupTuple.map((g, s) =>
+          g.map((idx) => {
+            trial[s] = idx;
+            measureBound(trial, cfpStar, bound, critLo, critHi);
+            trial[s] = mid[s];
+            return extract();
+          }),
+        );
+        return { base, rows };
+      };
+
+      const rawSample = sampleAll(() => bound.raw.slice());
+      const rawRanges = computeAdditiveRanges(rawSample.base, rawSample.rows, (k) =>
+        k === 10 ? 64 : k === 11 ? 1 : 1 / 4096,
+      );
+      if (rawRanges.some(([lo, hi]) => !Number.isFinite(lo + hi))) return undefined;
+
+      // 将中毒/衰弱/冰缓上界扩展到包含神炼异常最大加成
+      rawRanges[4] = [rawRanges[4][0], rawRanges[15][1]];
+      rawRanges[5] = [rawRanges[5][0], rawRanges[16][1]];
+      rawRanges[6] = [rawRanges[6][0], rawRanges[17][1]];
+
+      // 若存在跨零/跨下限的被钳位属性（常见于 lme2 高减益场景），用 1D 背包 DP 无损收紧其上下界，消除松弛间隙
+      const clampFloors: Array<[number, number, number]> = [
+        [0, 200, 0],
+        [1, 0, 1],
+        [2, 0, 2],
+        [3, 0, 3],
+        [4, 0, 15],
+        [5, 0, 16],
+        [6, 0, 17],
+        [7, 0, 7],
+        ...(rt.gameMode === 'lme2' ? ([[8, 0, 8]] as Array<[number, number, number]>) : []),
+      ];
+      let cachedRCosts: number[][] | null = null;
+      let cachedXCosts: number[][] | null = null;
+      let worstCrossStat = -1;
+      let worstCrossWidth = 0;
+      for (const [kLo, floorVal, kHi] of clampFloors) {
+        const [curLo, curHi] = rawRanges[kLo];
+        if (!(curLo < floorVal && curHi > floorVal)) continue;
+        if (!cachedRCosts) {
+          cachedRCosts = groupTuple.map((g, s) => g.map((idx) => coresArr[s][idx]));
+          cachedXCosts = groupTuple.map((g, s) => g.map((idx) => tCoresArr[s][idx]));
+        }
+        const pad = 1 / 1024;
+        const deltasLo = rawSample.rows.map((slotRows) =>
+          slotRows.map((row) => row[kLo] - rawSample.base[kLo]),
+        );
+        const rTightLo = tightenStatRangeByKnapsack(
+          rawSample.base[kLo],
+          deltasLo,
+          cachedRCosts,
+          bnbMinCores,
+          targetRelicCores,
+          pad,
+        );
+        const xTightLo = tightenStatRangeByKnapsack(
+          rawSample.base[kLo],
+          deltasLo,
+          cachedXCosts!,
+          minTransmuteCores,
+          targetTransmuteCores,
+          pad,
+        );
+        let nextLo = curLo;
+        let nextHi = curHi;
+        if (rTightLo) {
+          if (rTightLo[0] > nextLo) nextLo = rTightLo[0];
+          if (kHi === kLo && rTightLo[1] < nextHi) nextHi = rTightLo[1];
+        }
+        if (xTightLo) {
+          if (xTightLo[0] > nextLo) nextLo = xTightLo[0];
+          if (kHi === kLo && xTightLo[1] < nextHi) nextHi = xTightLo[1];
+        }
+        if (kHi !== kLo) {
+          const deltasHi = rawSample.rows.map((slotRows) =>
+            slotRows.map((row) => row[kHi] - rawSample.base[kHi]),
+          );
+          const rTightHi = tightenStatRangeByKnapsack(
+            rawSample.base[kHi],
+            deltasHi,
+            cachedRCosts,
+            bnbMinCores,
+            targetRelicCores,
+            pad,
+          );
+          const xTightHi = tightenStatRangeByKnapsack(
+            rawSample.base[kHi],
+            deltasHi,
+            cachedXCosts!,
+            minTransmuteCores,
+            targetTransmuteCores,
+            pad,
+          );
+          if (rTightHi && rTightHi[1] < nextHi) nextHi = rTightHi[1];
+          if (xTightHi && xTightHi[1] < nextHi) nextHi = xTightHi[1];
+        }
+        if (nextLo <= nextHi) {
+          rawRanges[kLo] = [nextLo, nextHi];
+          if (nextLo < floorVal && nextHi > floorVal) {
+            // 按对数乘区相对误差评估跨零割线松弛（独立乘区如护盾增伤/暴伤/技伤分母远小于三异常共用分母）
+            const secantErr = ((floorVal - nextLo) * (nextHi - floorVal)) / (nextHi - nextLo);
+            const denom =
+              kLo === 4 || kLo === 5 || kLo === 6
+                ? 400
+                : Math.max(100, floorVal + 100);
+            const logImpact = Math.log(1 + secantErr / denom);
+            if (logImpact > worstCrossWidth) {
+              worstCrossWidth = logImpact;
+              worstCrossStat = kLo;
+            }
+          }
+        }
+      }
+      let splitHint: { slot: number; scores: number[] } | undefined;
+      if (worstCrossStat >= 0) {
+        const statCol =
+          worstCrossStat === 4
+            ? 15
+            : worstCrossStat === 5
+              ? 16
+              : worstCrossStat === 6
+                ? 17
+                : worstCrossStat;
+        let bestS = -1;
+        let bestSpan = 0;
+        let bestScores: number[] = [];
+        for (let s = 0; s < slotCount; s++) {
+          const slotRows = rawSample.rows[s];
+          if (slotRows.length < 4) continue;
+          let lo = Infinity;
+          let hi = -Infinity;
+          const sc = new Array<number>(slotRows.length);
+          for (let i = 0; i < slotRows.length; i++) {
+            const v = slotRows[i][statCol];
+            sc[i] = v;
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+          }
+          if (hi - lo > bestSpan) {
+            bestSpan = hi - lo;
+            bestS = s;
+            bestScores = sc;
+          }
+        }
+        if (bestS >= 0 && bestSpan > 1) {
+          splitHint = { slot: bestS, scores: bestScores };
+        }
+      }
+      bound.ranges = rawRanges;
+
+      const atkBaseMin = rawRanges[10][0];
+      const atkFinalMin = rawRanges[11][0];
+      const atkPctMin = rawRanges[12][0];
+      const exposedMin = rawRanges[13][0];
+      const xDmgMin = rawRanges[14][0];
+      if (
+        atkBaseMin < 1024 ||
+        atkPctMin < 1 / 256 ||
+        atkBaseMin * atkPctMin + atkFinalMin < 2 ||
+        exposedMin < -99 ||
+        xDmgMin < -99
+      ) {
+        return undefined;
+      }
+
+      const facSample = sampleAll(() => ({
+        factors: bound.factors.slice(),
+        path: bound.path,
+        laser: bound.laser,
+      }));
+      const baseFac = facSample.base;
+      const rowsFac = facSample.rows;
+      const facPad = (k: number) =>
+        k === 0
+          ? isDamageMode
+            ? 64
+            : 1 / 8192
+          : k === 1
+            ? 1 / 256
+            : 1 / 8192;
+      const facRanges = computeAdditiveRanges(
+        baseFac.factors,
+        rowsFac.map((r) => r.map((x) => x.factors)),
+        facPad,
+      );
+      if (
+        facRanges.some(([lo, hi], k) => {
+          const hiCap = k === 0 ? 0x4000000000000 : 262144;
+          return !(lo >= 6103515625e-14 && hi < hiCap);
+        })
+      ) {
+        return undefined;
+      }
+
+      let tailConst = 0;
+      let laserSlot = -1;
+      let tailEnvelope: ((laser: number) => number) | null = null;
+      let pathSlope = 1e-4;
+
+      if (isDamageMode && bound.tail) {
+        const pathRange = computeAdditiveRanges(
+          [baseFac.path],
+          rowsFac.map((r) => r.map((x) => [x.path])),
+          () => 0,
+        )[0];
+        const pathLo = Math.max(-100, Math.floor(pathRange[0]) - 30);
+        const pathHi = Math.ceil(pathRange[1]);
+        if (!(pathLo <= pathHi && pathHi - pathLo <= 8192 && pathRange[0] >= -69)) {
+          return undefined;
+        }
+        const tailFn = bound.tail;
+        const probeOutA: number[] = [];
+        const probeOutB: number[] = [];
+        const tValA = tailFn(baseFac.path, baseFac.laser, probeOutA);
+        const tValB = tailFn(baseFac.path + 1, baseFac.laser, probeOutB);
+        if (tValA > 0 && tValB > 0) {
+          const estSlope = safeLn(tValB) - safeLn(tValA);
+          if (Number.isFinite(estSlope) && estSlope >= 0 && estSlope <= 0.1) {
+            pathSlope = Math.round(estSlope * 1e6) / 1e6;
+          }
+        }
+        const laserCache = new Map<number, number>();
+        const tmpOut: number[] = [];
+        const evalLaserEnv = (laserVal: number): number => {
+          const cached = laserCache.get(laserVal);
+          if (cached !== undefined) return cached;
+          let maxVal = -Infinity;
+          for (let p = pathLo; p <= pathHi; p += 0.5) {
+            tmpOut.length = 0;
+            tailFn(p, laserVal, tmpOut);
+            let prod = 1;
+            for (let k = 0; k < tmpOut.length; k++) {
+              const fk = tmpOut[k];
+              if (!(fk >= 152587890625e-16 && fk <= 0x100000000)) return Number.NaN;
+              prod = roundUp1Ulp(prod * fk);
+            }
+            const v = addUp(safeLn(prod) + BNB_LN_EPS, roundUp1Ulp(-pathSlope * p));
+            if (v > maxVal) maxVal = v;
+          }
+          laserCache.set(laserVal, maxVal);
+          return maxVal;
+        };
+        const baseLaserEnv = evalLaserEnv(baseFac.laser);
+        if (!Number.isFinite(baseLaserEnv)) return undefined;
+        laserSlot = rowsFac.findIndex((r) => r.some((x) => x.laser !== baseFac.laser));
+        if (rowsFac.some((r, s) => s !== laserSlot && r.some((x) => x.laser !== baseFac.laser))) {
+          return undefined;
+        }
+        tailConst = addUp(
+          roundUp1Ulp(pathSlope * baseFac.path),
+          laserSlot < 0 ? baseLaserEnv : 0,
+        );
+        tailEnvelope = evalLaserEnv;
+      }
+
+      let constSum = addUp(BNB_LN_EPS, tailConst);
+      for (let k = 0; k < baseFac.factors.length; k++) {
+        const fk = baseFac.factors[k];
+        constSum = addUp(constSum, addUp(safeLn(fk) + BNB_LN_EPS, roundUp1Ulp(facPad(k) / fk)));
+      }
+
+      const values = rowsFac.map((slotRows, s) =>
+        slotRows.map((entry) => {
+          let delta = isDamageMode ? roundUp1Ulp(pathSlope * (entry.path - baseFac.path)) : 0;
+          if (isDamageMode && tailEnvelope && s === laserSlot) {
+            delta = addUp(delta, tailEnvelope(entry.laser));
+          }
+          for (let k = 0; k < entry.factors.length; k++) {
+            delta = addUp(
+              delta,
+              roundUp1Ulp(roundUp1Ulp(entry.factors[k] - baseFac.factors[k]) / baseFac.factors[k]),
+            );
+          }
+          return Math.ceil(BNB_SCALE * delta);
+        }),
+      );
+      const constant = Math.ceil(BNB_SCALE * constSum);
+      if (
+        !(Math.abs(constant) < 0x10000000000) ||
+        values.some((row) => row.some((v) => !(Math.abs(v) < 0x10000000000)))
+      ) {
+        return undefined;
+      }
+      // 若无跨零属性但存在大曲率乘区（如 lme2 低分母护盾增伤/异星增伤），选取曲率跨度最大的槽位作为二分提示
+      if (!splitHint) {
+        let bestCurveImpact = 0;
+        let bestCurveSlot = -1;
+        let bestCurveScores: number[] = [];
+        for (let k = 2; k < baseFac.factors.length; k++) {
+          const bFk = baseFac.factors[k];
+          if (!(bFk > 0)) continue;
+          for (let s = 0; s < slotCount; s++) {
+            const slotRows = rowsFac[s];
+            if (slotRows.length < 8) continue;
+            let lo = Infinity;
+            let hi = -Infinity;
+            for (let i = 0; i < slotRows.length; i++) {
+              const v = slotRows[i].factors[k];
+              if (v < lo) lo = v;
+              if (v > hi) hi = v;
+            }
+            const relSpan = (hi - lo) / bFk;
+            if (relSpan > 0.35 && relSpan > bestCurveImpact) {
+              bestCurveImpact = relSpan;
+              bestCurveSlot = s;
+              bestCurveScores = slotRows.map((entry) => entry.factors[k]);
+            }
+          }
+        }
+        if (bestCurveSlot >= 0) {
+          splitHint = { slot: bestCurveSlot, scores: bestCurveScores };
+        }
+      }
+      return { constant, values, splitHint };
+    };
+
+    // 4. 64 步拉格朗日次梯度松弛（同时收紧神器核、神炼核、混沌星数三重背包约束）
+    const applyLagrangianRelaxation = (
+      itemsBySlot: BnbItem[][],
+      baseConst: number,
+      maxR: number,
+      maxX: number,
+      minC: number,
+    ): number => {
+      const lam = [0.002, 0.004, 0.025];
+      let bestDual = Infinity;
+      let bestMultipliers: [number, number, number] = [0, 0, 0];
+
+      for (let step = 0; step < 64; step++) {
+        const lR = Math.round(BNB_SCALE * lam[0]);
+        const lX = Math.round(BNB_SCALE * lam[1]);
+        const lC = Math.round(BNB_SCALE * lam[2]);
+        let dual = baseConst + lR * maxR + lX * maxX - lC * minC;
+        let gR = -maxR;
+        let gX = -maxX;
+        let gC = minC;
+
+        for (let s = 0; s < itemsBySlot.length; s++) {
+          const list = itemsBySlot[s];
+          let bestVal = -Infinity;
+          let bestIt = list[0];
+          for (let i = 0; i < list.length; i++) {
+            const it = list[i];
+            const score = it.value - lR * it.r - lX * it.x + lC * it.c;
+            if (score > bestVal) {
+              bestVal = score;
+              bestIt = it;
+            }
+          }
+          dual += bestVal;
+          gR += bestIt.r;
+          gX += bestIt.x;
+          gC -= bestIt.c;
+        }
+
+        if (dual < bestDual) {
+          bestDual = dual;
+          bestMultipliers = [lR, lX, lC];
+        }
+        const stepSize = 0.016 / (1 + 0.12 * step);
+        const grads = [gR / 1000, gX / 130, gC / 25];
+        for (let k = 0; k < 3; k++) {
+          lam[k] = Math.max(0, Math.min(4, lam[k] + stepSize * grads[k]));
+        }
+      }
+
+      const [fR, fX, fC] = bestMultipliers;
+      for (let s = 0; s < itemsBySlot.length; s++) {
+        const list = itemsBySlot[s];
+        for (let i = 0; i < list.length; i++) {
+          const it = list[i];
+          it.value += fC * it.c - fR * it.r - fX * it.x;
+        }
+      }
+      return baseConst + fR * maxR + fX * maxX - fC * minC;
+    };
+
+    // 5. 枚举 6 槽装备形态组合 × 混沌星数 (CFP) 等价区间，预构上界并按 rootUb 降序全局 Best-First 求解
+    const groupCombos: number[][][] = [];
+    const curGroupTuple: number[][] = new Array(slotCount);
+    const collectGroupCombos = (depth: number) => {
+      if (depth === slotCount) {
+        groupCombos.push(curGroupTuple.slice());
+        return;
+      }
+      const groups = slotGroups[depth];
+      for (let i = 0; i < groups.length; i++) {
+        curGroupTuple[depth] = groups[i];
+        collectGroupCombos(depth + 1);
+      }
+    };
+    collectGroupCombos(0);
+
+    let progressRatio = 0;
+    let lastReportedPct = 0;
+    const reportBnbProgress = (stage: string) => {
+      if (!req.onProgress) return;
+      const pct = Math.min(99, Math.round(progressRatio * 100));
+      if (pct > lastReportedPct) {
+        lastReportedPct = pct;
+        req.onProgress(pct, stage);
       }
     };
 
-    const evalFullIndices = (indices: Int32Array): {
-      mult: number;
-      cores: number;
-      tCores: number;
-      eCores: number;
-      vCores: number;
-      cCores: number;
-      chaos: number;
-    } => {
-      let cores = 0;
-      let tCores = 0;
-      let eCores = 0;
-      let vCores = 0;
-      let cCores = 0;
-      let chaos = 0;
-      let appliedLen = 0;
+    const chosenLeaf = new Int32Array(slotCount);
+    const cfpEqual = (a: number, b: number, hasTwinLance: boolean): boolean => {
+      if (Math.floor(a / 3) !== Math.floor(b / 3)) return false;
+      if (!hasTwinLance) return true;
+      const pa = PRECOMPILED_CFP_PACKED[Math.min(60, a)];
+      const pb = PRECOMPILED_CFP_PACKED[Math.min(60, b)];
+      if (pa.length !== pb.length) return false;
+      for (let i = 0; i < pa.length; i++) {
+        if (pa.indices[i] !== pb.indices[i] || pa.values[i] !== pb.values[i]) return false;
+      }
+      return true;
+    };
+
+    interface PreparedSubproblem {
+      share: number;
+      groupTuple: number[][];
+      slotMaxCores: number[];
+      cLo: number;
+      cHi: number;
+      hasBound: boolean;
+      initVal: number;
+      rootUb: number;
+      splitDepth: number;
+      splitHint?: { slot: number; scores: number[] };
+      order: number[];
+      orderedLists: BnbItem[][];
+      suf: Array<{
+        value: number;
+        r: number;
+        R: number;
+        x: number;
+        X: number;
+        c: number;
+        C: number;
+      }>;
+      dpR?: Float64Array[];
+      dpX?: Float64Array[];
+      dpC?: Float64Array[];
+    }
+
+    const prepareOneSubproblem = (
+      groupTuple: number[][],
+      slotMaxCores: number[],
+      cLo: number,
+      cHi: number,
+      share: number,
+      splitDepth: number,
+    ): PreparedSubproblem | null => {
+      const cert = totalBnbCombos > 512 ? certifyGroupCfp(groupTuple, cLo) : null;
+      let linearBound = cert
+        ? buildCertifiedLinearBound(groupTuple, cLo, cert.critLo, cert.critHi)
+        : undefined;
+
+      let itemsBySlot: BnbItem[][] = groupTuple.map((g, s) =>
+        g.map((candIdx, pos) => {
+          const cand = slotCands[s][candIdx];
+          return {
+            j: candIdx,
+            r: cand.cores,
+            x: cand.transmuteCores,
+            c: cand.isSS ? cand.state.c : 0,
+            e: cand.eCores,
+            v: cand.vCores,
+            forge: cand.cCores,
+            value: linearBound ? linearBound.values[s][pos] : 0,
+          };
+        }),
+      );
+
+      let initVal = linearBound
+        ? applyLagrangianRelaxation(
+            itemsBySlot,
+            linearBound.constant,
+            targetRelicCores,
+            targetTransmuteCores,
+            cLo,
+          )
+        : 0;
+
+      // 二次切点收紧：以拉格朗日原问题最优解作为新切点重新线性化，在不损失任何数学严格性的前提下将对数凹性间隙压缩 5x~20x
+      if (cert && linearBound) {
+        const refinedMid = new Int32Array(slotCount);
+        for (let s = 0; s < slotCount; s++) {
+          const list = itemsBySlot[s];
+          let best = list[0];
+          for (let i = 1; i < list.length; i++) {
+            if (list[i].value > best.value) best = list[i];
+          }
+          refinedMid[s] = best.j;
+        }
+        const refinedBound = buildCertifiedLinearBound(
+          groupTuple,
+          cLo,
+          cert.critLo,
+          cert.critHi,
+          refinedMid,
+        );
+        if (refinedBound) {
+          const refinedItems: BnbItem[][] = groupTuple.map((g, s) =>
+            g.map((candIdx, pos) => {
+              const cand = slotCands[s][candIdx];
+              return {
+                j: candIdx,
+                r: cand.cores,
+                x: cand.transmuteCores,
+                c: cand.isSS ? cand.state.c : 0,
+                e: cand.eCores,
+                v: cand.vCores,
+                forge: cand.cCores,
+                value: refinedBound.values[s][pos],
+              };
+            }),
+          );
+          const refinedInit = applyLagrangianRelaxation(
+            refinedItems,
+            refinedBound.constant,
+            targetRelicCores,
+            targetTransmuteCores,
+            cLo,
+          );
+          let oldDual = initVal;
+          let newDual = refinedInit;
+          for (let s = 0; s < slotCount; s++) {
+            let m1 = -Infinity;
+            for (let i = 0; i < itemsBySlot[s].length; i++) {
+              if (itemsBySlot[s][i].value > m1) m1 = itemsBySlot[s][i].value;
+            }
+            let m2 = -Infinity;
+            for (let i = 0; i < refinedItems[s].length; i++) {
+              if (refinedItems[s][i].value > m2) m2 = refinedItems[s][i].value;
+            }
+            oldDual += m1;
+            newDual += m2;
+          }
+          if (newDual < oldDual) {
+            linearBound = refinedBound;
+            itemsBySlot = refinedItems;
+            initVal = refinedInit;
+          }
+        }
+      }
+
+      const order = Array.from({ length: slotCount }, (_, i) => i).sort(
+        (a, b) => itemsBySlot[a].length - itemsBySlot[b].length,
+      );
+      const suf = Array.from({ length: slotCount + 1 }, () => ({
+        value: 0,
+        r: 0,
+        R: 0,
+        x: 0,
+        X: 0,
+        c: 0,
+        C: 0,
+      }));
+      for (let t = slotCount - 1; t >= 0; t--) {
+        const list = itemsBySlot[order[t]];
+        list.sort((a, b) => b.value - a.value || a.r - b.r);
+        let minR = Infinity;
+        let minX = Infinity;
+        let maxX = -Infinity;
+        let minC = Infinity;
+        let maxC = -Infinity;
+        for (let i = 0; i < list.length; i++) {
+          const it = list[i];
+          if (it.r < minR) minR = it.r;
+          if (it.x < minX) minX = it.x;
+          if (it.x > maxX) maxX = it.x;
+          if (it.c < minC) minC = it.c;
+          if (it.c > maxC) maxC = it.c;
+        }
+        const nxt = suf[t + 1];
+        suf[t] = {
+          value: nxt.value + list[0].value,
+          r: nxt.r + minR,
+          R: nxt.R + slotMaxCores[order[t]],
+          x: nxt.x + minX,
+          X: nxt.X + maxX,
+          c: nxt.c + minC,
+          C: nxt.C + maxC,
+        };
+      }
+
+      const rootRem = suf[0];
+      if (
+        rootRem.r > targetRelicCores ||
+        rootRem.R < bnbMinCores ||
+        rootRem.x > targetTransmuteCores ||
+        rootRem.r + rootRem.x > effectiveMaxTotal ||
+        rootRem.c > cHi ||
+        rootRem.C < cLo ||
+        (minTransmuteCores > 0 && rootRem.X < minTransmuteCores)
+      ) {
+        return null;
+      }
+
+      const orderedLists = order.map((s) => itemsBySlot[s]);
+      // 拉格朗日原问题可行解探测：用已排序的 orderedLists 贪心构造 1 个合法可行解并记入 heap，瞬间抬升 floorT
+      if (linearBound && splitDepth <= 2) {
+        const primalIdx = new Int32Array(slotCount);
+        let pR = 0;
+        let pX = 0;
+        let pC = 0;
+        let pE = 0;
+        let pV = 0;
+        let pF = 0;
+        let ok = true;
+        for (let t = 0; t < slotCount; t++) {
+          const list = orderedLists[t];
+          const nxt = suf[t + 1];
+          let picked: BnbItem | null = null;
+          for (let i = 0; i < list.length; i++) {
+            const it = list[i];
+            const nr = pR + it.r;
+            const nx = pX + it.x;
+            const nc = pC + it.c;
+            const ne = pE + it.e;
+            const nv = pV + it.v;
+            const nf = pF + it.forge;
+            if (
+              nr + nxt.r <= targetRelicCores &&
+              nr + nxt.R >= bnbMinCores &&
+              nx + nxt.x <= targetTransmuteCores &&
+              nr + nx + nxt.r + nxt.x <= effectiveMaxTotal &&
+              nc + nxt.c <= cHi &&
+              nc + nxt.C >= cLo &&
+              (minTransmuteCores === 0 || nx + nxt.X >= minTransmuteCores) &&
+              (!hasLimitE || ne <= limitE) &&
+              (!hasLimitV || nv <= limitV) &&
+              (!hasLimitC || nf <= limitC)
+            ) {
+              picked = it;
+              break;
+            }
+          }
+          if (!picked) {
+            ok = false;
+            break;
+          }
+          primalIdx[order[t]] = picked.j;
+          pR += picked.r;
+          pX += picked.x;
+          pC += picked.c;
+          pE += picked.e;
+          pV += picked.v;
+          pF += picked.forge;
+        }
+        if (ok) {
+          recordLeaf(primalIdx, pR, pC, pX, pE, pV, pF);
+        }
+      }
+
+      const dpR = linearBound
+        ? buildKnapsackSuffixDP(orderedLists, 'r', bnbMinCores, targetRelicCores, false)
+        : undefined;
+      const dpX = linearBound
+        ? buildKnapsackSuffixDP(
+            orderedLists,
+            'x',
+            minTransmuteCores,
+            targetTransmuteCores,
+            minTransmuteCores === 0,
+          )
+        : undefined;
+      const dpC = linearBound
+        ? buildKnapsackSuffixDP(orderedLists, 'c', cLo, cHi, false)
+        : undefined;
+
+      let rootUb = Infinity;
+      if (linearBound) {
+        let ub = rootRem.value;
+        const dR = dpR?.[0]?.[0];
+        if (dR !== undefined && dR < ub) ub = dR;
+        const dX = dpX?.[0]?.[0];
+        if (dX !== undefined && dX < ub) ub = dX;
+        const dC = dpC?.[0]?.[0];
+        if (dC !== undefined && dC < ub) ub = dC;
+        rootUb = initVal + ub;
+      }
+
+      return {
+        share,
+        groupTuple,
+        slotMaxCores,
+        cLo,
+        cHi,
+        hasBound: Boolean(linearBound),
+        initVal,
+        rootUb,
+        splitDepth,
+        splitHint: linearBound?.splitHint,
+        order,
+        orderedLists,
+        suf,
+        dpR,
+        dpX,
+        dpC,
+      };
+    };
+
+    const preparedSubproblems: PreparedSubproblem[] = [];
+
+    for (let gi = 0; gi < groupCombos.length; gi++) {
+      const rawGroupTuple = groupCombos[gi];
+      const comboShare = rawGroupTuple.reduce(
+        (acc, g, s) => (acc * g.length) / slotTotals[s],
+        1,
+      );
+
+      const rawMaxCores = rawGroupTuple.map((g, s) => {
+        let m = 0;
+        for (let i = 0; i < g.length; i++) {
+          const v = slotCands[s][g[i]].cores;
+          if (v > m) m = v;
+        }
+        return m;
+      });
+      const totalMaxCores = rawMaxCores.reduce((a, b) => a + b, 0);
+      if (totalMaxCores < bnbMinCores) {
+        progressRatio += comboShare;
+        continue;
+      }
+
+      // 按无损下界 bnbMinCores 裁掉单槽不可能达成下界的低核候选，显著收窄 lme2 负属性跨零区间
+      const groupTuple = rawGroupTuple.map((g, s) => {
+        const minSlotC = bnbMinCores - (totalMaxCores - rawMaxCores[s]);
+        if (minSlotC <= 0) return g;
+        return g.filter((idx) => slotCands[s][idx].cores >= minSlotC);
+      });
+      if (groupTuple.some((g) => g.length === 0)) {
+        progressRatio += comboShare;
+        continue;
+      }
+      const slotMaxCores = groupTuple.map((g, s) => {
+        let m = 0;
+        for (let i = 0; i < g.length; i++) {
+          const v = slotCands[s][g[i]].cores;
+          if (v > m) m = v;
+        }
+        return m;
+      });
+
+      let minChaosAll = 0;
+      let maxChaosAll = 0;
       for (let s = 0; s < slotCount; s++) {
-        const cand = slotCands[s][indices[s]];
-        const origSlot = searchOrder[s];
-        canonicalStates[origSlot] = cand.state;
-        cores += cand.cores;
-        tCores += cand.transmuteCores;
-        eCores += cand.eCores;
-        vCores += cand.vCores;
-        cCores += cand.cCores;
-        if (cand.isSS) chaos += cand.state.c;
-        if (cand.packedStats.length > 0) {
-          addPackedStats(statBuf, cand.packedStats);
-          appliedPackedBuf[appliedLen++] = cand.packedStats;
+        let lo = Infinity;
+        let hi = -Infinity;
+        const g = groupTuple[s];
+        for (let i = 0; i < g.length; i++) {
+          const cand = slotCands[s][g[i]];
+          const ch = cand.isSS ? cand.state.c : 0;
+          if (ch < lo) lo = ch;
+          if (ch > hi) hi = ch;
+        }
+        minChaosAll += lo;
+        maxChaosAll += hi;
+      }
+
+      const wPos = searchPosBySlot.Weapon;
+      const hasTwinLance = slotCands[wPos][groupTuple[wPos][0]].state.gearId === 'Twin Lance';
+
+      const cfpIntervals: Array<[number, number]> = [];
+      for (let c = minChaosAll; c <= maxChaosAll; ) {
+        let end = c;
+        while (end < maxChaosAll && cfpEqual(c, end + 1, hasTwinLance)) {
+          end++;
+        }
+        cfpIntervals.push([c, end]);
+        c = end + 1;
+      }
+
+      const intervalShare = comboShare / Math.max(1, cfpIntervals.length);
+      for (let ci = 0; ci < cfpIntervals.length; ci++) {
+        const [cLo, cHi] = cfpIntervals[ci];
+        const sub = prepareOneSubproblem(groupTuple, slotMaxCores, cLo, cHi, intervalShare, 0);
+        if (sub) {
+          preparedSubproblems.push(sub);
+        } else {
+          progressRatio += intervalShare;
         }
       }
-      const cfpPacked =
-        canonicalStates[0].gearId === 'Twin Lance'
-          ? PRECOMPILED_CFP_PACKED[Math.min(60, chaos)]
-          : undefined;
-      if (cfpPacked && cfpPacked.length > 0) {
-        addPackedStats(statBuf, cfpPacked);
-        appliedPackedBuf[appliedLen++] = cfpPacked;
-      }
-      evaluatedStates++;
-      const mult = evaluateBufferExact(statBuf, canonicalStates, chaos, rt, ws);
-      for (let i = appliedLen - 1; i >= 0; i--) {
-        subPackedStats(statBuf, appliedPackedBuf[i]);
-      }
-      recordCandidate(indices, mult, cores, tCores, eCores, vCores, cCores, chaos);
-      return { mult, cores, tCores, eCores, vCores, cCores, chaos };
-    };
-
-    // Stage 1A: 基底 (e,v,c) 6 层帕累托 DP（按 usedCores × xEligibleCount × CFP阶梯 分桶，保留多装备流派多样性）
-    interface BaseNode {
-      gIdxs: number[];
-      gearMask: number;
-      cores: number;
-      eCores: number;
-      vCores: number;
-      cCores: number;
-      chaos: number;
-      xCnt: number;
-      score: number;
-    }
-    const baseSuffixMaxC = new Int32Array(slotCount + 1);
-    for (let s = slotCount - 1; s >= 0; s--) {
-      let m = 0;
-      for (const g of baseGroups[s]) if (g.cores > m) m = g.cores;
-      baseSuffixMaxC[s] = baseSuffixMaxC[s + 1] + m;
-    }
-
-    let baseFrontier: BaseNode[] = [
-      { gIdxs: [], gearMask: 0, cores: 0, eCores: 0, vCores: 0, cCores: 0, chaos: 0, xCnt: 0, score: 0 },
-    ];
-    const wantX = targetTransmuteCores > 0;
-    const perBucketKeep = wantX ? 4 : 6;
-    const minBaseCores = Math.max(minRelicCores, effectiveMinRelicCores > 0 ? effectiveMinRelicCores - 6 : 0);
-
-    for (let s = 0; s < slotCount; s++) {
-      const buckets = new Map<number, BaseNode[]>();
-      const remMax = baseSuffixMaxC[s + 1];
-      const groups = baseGroups[s];
-      for (let fi = 0; fi < baseFrontier.length; fi++) {
-        const node = baseFrontier[fi];
-        for (let gi = 0; gi < groups.length; gi++) {
-          const g = groups[gi];
-          const nc = node.cores + g.cores;
-          if (nc > targetRelicCores || nc + remMax < minBaseCores) continue;
-          const ne = node.eCores + g.eCores;
-          const nv = node.vCores + g.vCores;
-          const nch = node.cCores + g.cCores;
-          if (hasLimitE && ne > limitE) continue;
-          if (hasLimitV && nv > limitV) continue;
-          if (hasLimitC && nch > limitC) continue;
-          const nChaos = node.chaos + g.chaos;
-          const nXCnt = node.xCnt + (g.canX ? 1 : 0);
-          const nGearMask = node.gearMask * 3 + (g.gearIndex % 3);
-          // 轻微奖励混沌总星以覆盖 CFP 9/18/24/39/48/54 关键阶梯
-          const nScore = node.score + g.proxyScore + nChaos * 0.004;
-          const cfpTier = Math.min(3, Math.floor(nChaos / 15));
-          const bKey = (nc * 8 + (wantX ? nXCnt : 0)) * 4 + cfpTier;
-          let arr = buckets.get(bKey);
-          if (!arr) {
-            arr = [];
-            buckets.set(bKey, arr);
-          }
-          if (arr.length < perBucketKeep) {
-            arr.push({
-              gIdxs: [...node.gIdxs, gi],
-              gearMask: nGearMask,
-              cores: nc,
-              eCores: ne,
-              vCores: nv,
-              cCores: nch,
-              chaos: nChaos,
-              xCnt: nXCnt,
-              score: nScore,
-            });
-            if (arr.length === perBucketKeep) arr.sort((a, b) => b.score - a.score);
-          } else if (nScore > arr[arr.length - 1].score) {
-            arr[arr.length - 1] = {
-              gIdxs: [...node.gIdxs, gi],
-              gearMask: nGearMask,
-              cores: nc,
-              eCores: ne,
-              vCores: nv,
-              cCores: nch,
-              chaos: nChaos,
-              xCnt: nXCnt,
-              score: nScore,
-            };
-            arr.sort((a, b) => b.score - a.score);
-          }
-        }
-      }
-      baseFrontier = [];
-      for (const arr of buckets.values()) {
-        for (let k = 0; k < arr.length; k++) baseFrontier.push(arr[k]);
-      }
-      req.onProgress?.(Math.min(18, Math.round(((s + 1) / slotCount) * 18)));
       if (!syncMode) yield;
     }
 
-    // 挑选 Top 64 多样化基底（按 xCnt 与 gearMask 双层限额，确保 S/SS 混搭与各神炼解锁数均被覆盖）
-    baseFrontier.sort((a, b) => b.score - a.score || b.cores - a.cores);
-    const selectedBases: BaseNode[] = [];
-    const seenBaseKey = new Set<string>();
-    const perXCntPicked = new Int32Array(slotCount + 1);
-    const perGearMaskPicked = new Map<number, number>();
-    const maxPerXCnt = wantX ? 16 : 64;
-    const maxPerMask = 16;
-    for (const b of baseFrontier) {
-      if (selectedBases.length >= 64) break;
-      if (perXCntPicked[b.xCnt] >= maxPerXCnt) continue;
-      const mc = perGearMaskPicked.get(b.gearMask) ?? 0;
-      if (mc >= maxPerMask) continue;
-      const k = b.gIdxs.join(',');
-      if (seenBaseKey.has(k)) continue;
-      seenBaseKey.add(k);
-      perXCntPicked[b.xCnt]++;
-      perGearMaskPicked.set(b.gearMask, mc + 1);
-      selectedBases.push(b);
-    }
-    for (const b of baseFrontier) {
-      if (selectedBases.length >= 64) break;
-      const k = b.gIdxs.join(',');
-      if (seenBaseKey.has(k)) continue;
-      seenBaseKey.add(k);
-      selectedBases.push(b);
-    }
-
-    // Stage 1B: 对每个选中的基底执行精确 6 槽 X 神炼分配 DP
-    interface SeedEntry {
-      indices: Int32Array;
-      mult: number;
-    }
-    const seedPool: SeedEntry[] = [];
-    const tmpIdx = new Int32Array(slotCount);
-
-    // 将当前配装（若合法）也纳入种子池兜底
-    {
-      let ok = true;
-      let curC = 0;
-      let curT = 0;
-      for (let s = 0; s < slotCount; s++) {
-        const curSt = req.currentLoadout[searchOrder[s] === 0 ? 'Weapon' : GEAR_SLOT_ORDER[searchOrder[s]]];
-        const found = slotCands[s].findIndex(
-          (c) =>
-            c.state.gearId === curSt.gearId &&
-            c.state.e === curSt.e &&
-            c.state.v === curSt.v &&
-            c.state.c === curSt.c &&
-            c.state.x === curSt.x &&
-            c.state.baseAf === curSt.baseAf &&
-            Boolean(c.state.stashChaos) === Boolean(curSt.stashChaos)
-        );
-        if (found < 0) {
-          ok = false;
-          break;
-        }
-        tmpIdx[s] = found;
-        curC += slotCands[s][found].cores;
-        curT += slotCands[s][found].transmuteCores;
-      }
-      if (ok && curC <= targetRelicCores && curT <= targetTransmuteCores) {
-        const r = evalFullIndices(tmpIdx);
-        seedPool.push({ indices: new Int32Array(tmpIdx), mult: r.mult });
-      }
-    }
-
-    for (let bi = 0; bi < selectedBases.length; bi++) {
-      const base = selectedBases[bi];
-      const baseGroupsChosen = base.gIdxs.map((gi, s) => baseGroups[s][gi]);
-      if (!wantX) {
-        for (let s = 0; s < slotCount; s++) tmpIdx[s] = baseGroupsChosen[s].repIdx;
-        const r = evalFullIndices(tmpIdx);
-        seedPool.push({ indices: new Int32Array(tmpIdx), mult: r.mult });
-      } else {
-        // 6 层 X 分配 DP：每槽只枚举本基底的 candIndices（<=11 档），按 usedT 分桶保留 Top 2
-        const maxBudgetT = Math.min(targetTransmuteCores, effectiveMaxTotal - base.cores);
-        interface XNode {
-          idxs: number[];
-          t: number;
-          e: number;
-          v: number;
-          score: number;
-        }
-        let xFrontier: XNode[] = [{ idxs: [], t: 0, e: 0, v: 0, score: 0 }];
-        const xSufMaxT = new Int32Array(slotCount + 1);
-        for (let s = slotCount - 1; s >= 0; s--) {
-          let mt = 0;
-          for (const ci of baseGroupsChosen[s].candIndices) {
-            const tc = tCoresArr[s][ci];
-            if (tc > mt) mt = tc;
-          }
-          xSufMaxT[s] = xSufMaxT[s + 1] + mt;
-        }
-        for (let s = 0; s < slotCount; s++) {
-          const cIndices = baseGroupsChosen[s].candIndices;
-          const nextMap = new Map<number, XNode[]>();
-          const remT = xSufMaxT[s + 1];
-          for (let fi = 0; fi < xFrontier.length; fi++) {
-            const xn = xFrontier[fi];
-            for (let k = 0; k < cIndices.length; k++) {
-              const ci = cIndices[k];
-              const nt = xn.t + tCoresArr[s][ci];
-              if (nt > maxBudgetT) continue;
-              if (minTransmuteCores > 0 && nt + remT < minTransmuteCores) continue;
-              const ne = xn.e + eCoresArr[s][ci];
-              const nv = xn.v + vCoresArr[s][ci];
-              if (hasLimitE && ne > limitE) continue;
-              if (hasLimitV && nv > limitV) continue;
-              const xLv = slotCands[s][ci].state.x;
-              // 真实边际对数增益为主 + 极小阶梯平滑项防同分抖动
-              const xBonus = candXGain[s][ci] + xLv * 1e-4;
-              const nScore = xn.score + xBonus;
-              let arr = nextMap.get(nt);
-              if (!arr) {
-                arr = [];
-                nextMap.set(nt, arr);
-              }
-              if (arr.length < 3) {
-                arr.push({ idxs: [...xn.idxs, ci], t: nt, e: ne, v: nv, score: nScore });
-                if (arr.length === 3) arr.sort((a, b) => b.score - a.score);
-              } else if (nScore > arr[2].score) {
-                arr[2] = { idxs: [...xn.idxs, ci], t: nt, e: ne, v: nv, score: nScore };
-                arr.sort((a, b) => b.score - a.score);
-              }
-            }
-          }
-          xFrontier = [];
-          for (const arr of nextMap.values()) {
-            for (let k = 0; k < arr.length; k++) xFrontier.push(arr[k]);
-          }
-        }
-
-        // 用精确 evaluateBufferExact 评出该基底下的最优 X 分配
-        let bestMult = -1;
-        let bestIdxs: Int32Array | null = null;
-        // 优先评估高 usedT（排在后面），全量评估 xFrontier（至多 ~84 条）
-        for (let xi = xFrontier.length - 1; xi >= 0; xi--) {
-          const xn = xFrontier[xi];
-          for (let s = 0; s < slotCount; s++) tmpIdx[s] = xn.idxs[s];
-          const r = evalFullIndices(tmpIdx);
-          if (r.mult > bestMult) {
-            bestMult = r.mult;
-            bestIdxs = new Int32Array(tmpIdx);
-          }
-        }
-        if (bestIdxs) {
-          seedPool.push({ indices: bestIdxs, mult: bestMult });
-        }
-      }
-      if (bi % 4 === 0) {
-        req.onProgress?.(18 + Math.round(((bi + 1) / Math.max(1, selectedBases.length)) * 22));
-        if (!syncMode) yield;
-      }
-    }
-
-    // Stage 2: 挑选 Top 12 差异化种子（优先按装备组合流派分层，确保 S/SS 混搭均参与全穷举 2-Slot 打磨）
-    seedPool.sort((a, b) => b.mult - a.mult);
-    const uniqueSeeds: SeedEntry[] = [];
-    const seenSeed = new Set<string>();
-    const seedMaskCnt = new Map<string, number>();
-    const makeGearMask = (idxs: Int32Array): string => {
-      let m = '';
-      for (let s = 0; s < slotCount; s++) m += `${slotCands[s][idxs[s]].gearIndex},`;
-      return m;
+    // 全局 Best-First 队列：先探索上界最高的子问题；若因 lme2 负属性跨零导致间隙 > 0.30，则按神炼星级/单槽区间无损二分收紧
+    const sortQueueDesc = () => {
+      preparedSubproblems.sort((a, b) => {
+        if (a.hasBound !== b.hasBound) return a.hasBound ? -1 : 1;
+        if (b.rootUb !== a.rootUb) return b.rootUb - a.rootUb;
+        return Math.abs(a.cLo - equippedCfp) - Math.abs(b.cLo - equippedCfp);
+      });
     };
-    for (const sd of seedPool) {
-      const k = sd.indices.join(',');
-      if (seenSeed.has(k)) continue;
-      const gm = makeGearMask(sd.indices);
-      const cnt = seedMaskCnt.get(gm) ?? 0;
-      if (cnt >= 3) continue;
-      seenSeed.add(k);
-      seedMaskCnt.set(gm, cnt + 1);
-      uniqueSeeds.push(sd);
-      if (uniqueSeeds.length >= 12) break;
-    }
-    for (const sd of seedPool) {
-      if (uniqueSeeds.length >= 12) break;
-      const k = sd.indices.join(',');
-      if (seenSeed.has(k)) continue;
-      seenSeed.add(k);
-      uniqueSeeds.push(sd);
-    }
+    sortQueueDesc();
 
-    const totalSeeds = Math.max(1, uniqueSeeds.length);
-    let globalBestIndices: Int32Array | null = uniqueSeeds[0]?.indices ? new Int32Array(uniqueSeeds[0].indices) : null;
-    let globalBestMult = uniqueSeeds[0]?.mult ?? -1;
-
-    for (let si = 0; si < uniqueSeeds.length; si++) {
-      const curIdx = new Int32Array(uniqueSeeds[si].indices);
-      let curMult = uniqueSeeds[si].mult;
-
-      for (let round = 0; round < 6; round++) {
-        let improved = false;
-
-        for (let s1 = 0; s1 < slotCount; s1++) {
-          for (let s2 = s1 + 1; s2 < slotCount; s2++) {
-            // 预累加其余 4 个固定槽位
-            let fixedC = 0;
-            let fixedT = 0;
-            let fixedE = 0;
-            let fixedV = 0;
-            let fixedCh = 0;
-            let fixedChaos = 0;
-            const fixedPacked: PackedStatPairs[] = [];
-            for (let s = 0; s < slotCount; s++) {
-              if (s === s1 || s === s2) continue;
-              const cand = slotCands[s][curIdx[s]];
-              canonicalStates[searchOrder[s]] = cand.state;
-              fixedC += cand.cores;
-              fixedT += cand.transmuteCores;
-              fixedE += cand.eCores;
-              fixedV += cand.vCores;
-              fixedCh += cand.cCores;
-              if (cand.isSS) fixedChaos += cand.state.c;
-              if (cand.packedStats.length > 0) {
-                addPackedStats(statBuf, cand.packedStats);
-                fixedPacked.push(cand.packedStats);
-              }
-            }
-
-            const remC = targetRelicCores - fixedC;
-            const remT = targetTransmuteCores - fixedT;
-            const cands1 = slotCands[s1];
-            const cands2 = slotCands[s2];
-            const c1Arr = coresArr[s1];
-            const c2Arr = coresArr[s2];
-            const t1Arr = tCoresArr[s1];
-            const t2Arr = tCoresArr[s2];
-            const dom2 = !hasMatLimit ? nextDominated[s2] : null;
-            const origSlot1 = searchOrder[s1];
-            const origSlot2 = searchOrder[s2];
-
-            const maxIdx1 =
-              remC < 0
-                ? -1
-                : c1Arr[lengths[s1] - 1] <= remC
-                  ? lengths[s1] - 1
-                  : coresLookup[s1][remC];
-
-            let bestI1 = curIdx[s1];
-            let bestI2 = curIdx[s2];
-            let bestPairMult = curMult;
-
-            for (let i1 = maxIdx1; i1 >= 0; i1--) {
-              const t1 = t1Arr[i1];
-              if (t1 > remT) continue;
-              const c1 = c1Arr[i1];
-              const remC2 = Math.min(remC - c1, effectiveMaxTotal - fixedC - fixedT - c1 - t1);
-              if (remC2 < 0) continue;
-              const remT2 = remT - t1;
-              const cand1 = cands1[i1];
-              const e1 = fixedE + cand1.eCores;
-              const v1 = fixedV + cand1.vCores;
-              const ch1 = fixedCh + cand1.cCores;
-              if (hasLimitE && e1 > limitE) continue;
-              if (hasLimitV && v1 > limitV) continue;
-              if (hasLimitC && ch1 > limitC) continue;
-
-              const upper2 =
-                c2Arr[lengths[s2] - 1] <= remC2 ? lengths[s2] - 1 : coresLookup[s2][remC2];
-              const minNeed2 = passMinCores - fixedC - c1;
-              const lower2 =
-                minNeed2 <= c2Arr[0]
-                  ? 0
-                  : minNeed2 > c2Arr[lengths[s2] - 1]
-                    ? lengths[s2]
-                    : coresLookup[s2][minNeed2 - 1] + 1;
-              if (upper2 < lower2) continue;
-
-              canonicalStates[origSlot1] = cand1.state;
-              if (cand1.packedStats.length > 0) addPackedStats(statBuf, cand1.packedStats);
-              const chaos1 = fixedChaos + (cand1.isSS ? cand1.state.c : 0);
-
-              for (let i2 = upper2; i2 >= lower2; i2--) {
-                const t2 = t2Arr[i2];
-                if (t2 > remT2) continue;
-                const totT = fixedT + t1 + t2;
-                if (minTransmuteCores > 0 && totT < minTransmuteCores) continue;
-                const totC = fixedC + c1 + c2Arr[i2];
-                if (totC + totT > effectiveMaxTotal) continue;
-                if (dom2 !== null) {
-                  const d2 = dom2[i2];
-                  if (d2 >= 0 && d2 <= upper2 && t2Arr[d2] <= remT2 && fixedC + c1 + c2Arr[d2] + fixedT + t1 + t2Arr[d2] <= effectiveMaxTotal) {
-                    continue;
-                  }
-                }
-                const cand2 = cands2[i2];
-                const totE = e1 + cand2.eCores;
-                const totV = v1 + cand2.vCores;
-                const totCh = ch1 + cand2.cCores;
-                if (hasLimitE && totE > limitE) continue;
-                if (hasLimitV && totV > limitV) continue;
-                if (hasLimitC && totCh > limitC) continue;
-
-                canonicalStates[origSlot2] = cand2.state;
-                const totChaos = chaos1 + (cand2.isSS ? cand2.state.c : 0);
-                if (cand2.packedStats.length > 0) addPackedStats(statBuf, cand2.packedStats);
-                const cfp =
-                  canonicalStates[0].gearId === 'Twin Lance'
-                    ? PRECOMPILED_CFP_PACKED[Math.min(60, totChaos)]
-                    : undefined;
-                if (cfp && cfp.length > 0) addPackedStats(statBuf, cfp);
-
-                evaluatedStates++;
-                const m = evaluateBufferExact(statBuf, canonicalStates, totChaos, rt, ws);
-
-                if (cfp && cfp.length > 0) subPackedStats(statBuf, cfp);
-                if (cand2.packedStats.length > 0) subPackedStats(statBuf, cand2.packedStats);
-
-                if (m > bestPairMult * (1 + 1e-12)) {
-                  bestPairMult = m;
-                  bestI1 = i1;
-                  bestI2 = i2;
-                  tmpIdx.set(curIdx);
-                  tmpIdx[s1] = i1;
-                  tmpIdx[s2] = i2;
-                  recordCandidate(tmpIdx, m, totC, totT, totE, totV, totCh, totChaos);
-                } else if (canAcceptHeap(heap, m, totC)) {
-                  tmpIdx.set(curIdx);
-                  tmpIdx[s1] = i1;
-                  tmpIdx[s2] = i2;
-                  recordCandidate(tmpIdx, m, totC, totT, totE, totV, totCh, totChaos);
-                }
-              }
-
-              if (cand1.packedStats.length > 0) subPackedStats(statBuf, cand1.packedStats);
-            }
-
-            for (let k = fixedPacked.length - 1; k >= 0; k--) {
-              subPackedStats(statBuf, fixedPacked[k]);
-            }
-
-            if (bestI1 !== curIdx[s1] || bestI2 !== curIdx[s2]) {
-              curIdx[s1] = bestI1;
-              curIdx[s2] = bestI2;
-              curMult = bestPairMult;
-              improved = true;
-            }
+    while (preparedSubproblems.length > 0) {
+      const sub = preparedSubproblems.shift()!;
+      if (sub.hasBound && sub.rootUb < floorT) {
+        progressRatio += sub.share;
+        reportBnbProgress('正在进行核心与神炼精确寻优');
+        continue;
+      }
+      // 若间隙偏大（如 lme2 高减益跨零点或低分母高曲率），按平衡加权最大跳变点无损二分，彻底消除跨零与曲率松弛
+      const subCombos = sub.groupTuple.reduce((acc, g) => acc * g.length, 1);
+      if (
+        sub.hasBound &&
+        sub.splitDepth < 5 &&
+        subCombos > 500_000 &&
+        sub.rootUb - floorT > 0.08 * BNB_SCALE &&
+        sub.splitHint
+      ) {
+        const { slot: splitSlot, scores } = sub.splitHint;
+        const origG = sub.groupTuple[splitSlot];
+        const paired = origG.map((idx, i) => ({ idx, sc: scores[i] ?? 0 }));
+        paired.sort((a, b) => a.sc - b.sc);
+        // 用平衡权重 jump * min(i, n - i) 选切点，避免只剥离 2~3 个极端元素
+        let bestCut = -1;
+        let bestWeightedJump = 0;
+        const nPaired = paired.length;
+        for (let i = 1; i < nPaired; i++) {
+          const jump = paired[i].sc - paired[i - 1].sc;
+          if (jump <= 1e-6) continue;
+          const weight = jump * Math.min(i, nPaired - i);
+          if (weight > bestWeightedJump) {
+            bestWeightedJump = weight;
+            bestCut = i;
           }
+        }
+        if (bestCut > 0 && bestCut < nPaired) {
+          const leftG = paired.slice(0, bestCut).map((p) => p.idx);
+          const rightG = paired.slice(bestCut).map((p) => p.idx);
+          const makeChild = (part: number[]) => {
+            const nextTuple = sub.groupTuple.slice();
+            nextTuple[splitSlot] = part;
+            const nextMaxC = sub.slotMaxCores.slice();
+            let m = 0;
+            for (let i = 0; i < part.length; i++) {
+              const v = slotCands[splitSlot][part[i]].cores;
+              if (v > m) m = v;
+            }
+            nextMaxC[splitSlot] = m;
+            return prepareOneSubproblem(
+              nextTuple,
+              nextMaxC,
+              sub.cLo,
+              sub.cHi,
+              sub.share * (part.length / origG.length),
+              sub.splitDepth + 1,
+            );
+          };
+          const childL = makeChild(leftG);
+          const childR = makeChild(rightG);
+          let pushed = false;
+          if (childL && (!childL.hasBound || childL.rootUb >= floorT)) {
+            preparedSubproblems.push(childL);
+            pushed = true;
+          } else if (childL) {
+            progressRatio += childL.share;
+          }
+          if (childR && (!childR.hasBound || childR.rootUb >= floorT)) {
+            preparedSubproblems.push(childR);
+            pushed = true;
+          } else if (childR) {
+            progressRatio += childR.share;
+          }
+          if (pushed) sortQueueDesc();
           if (!syncMode) yield;
+          continue;
+        }
+      }
+
+      const { cLo, cHi, hasBound, initVal, order, orderedLists, suf, dpR, dpX, dpC } = sub;
+      const lastSlotIdx = order[slotCount - 1];
+      const lastBuckets: Array<Map<number, BnbItem[]> | undefined> = [];
+      const lastList = orderedLists[slotCount - 1];
+      for (let i = 0; i < lastList.length; i++) {
+        const it = lastList[i];
+        let xMap = lastBuckets[it.c];
+        if (!xMap) {
+          xMap = new Map<number, BnbItem[]>();
+          lastBuckets[it.c] = xMap;
+        }
+        const arr = xMap.get(it.x);
+        if (arr) arr.push(it);
+        else xMap.set(it.x, [it]);
+      }
+
+      const dfsInner = (
+        depth: number,
+        valAcc: number,
+        usedR: number,
+        usedX: number,
+        usedC: number,
+        usedE: number,
+        usedV: number,
+        usedForge: number,
+      ): void => {
+        const rem = suf[depth];
+        if (
+          usedR + rem.r > targetRelicCores ||
+          usedR + rem.R < bnbMinCores ||
+          usedX + rem.x > targetTransmuteCores ||
+          usedR + usedX + rem.r + rem.x > effectiveMaxTotal ||
+          usedC + rem.c > cHi ||
+          usedC + rem.C < cLo ||
+          (minTransmuteCores > 0 && usedX + rem.X < minTransmuteCores) ||
+          (hasLimitE && usedE > limitE) ||
+          (hasLimitV && usedV > limitV) ||
+          (hasLimitC && usedForge > limitC)
+        ) {
+          return;
         }
 
-        if (!improved) break;
-      }
-
-      if (curMult > globalBestMult) {
-        globalBestMult = curMult;
-        globalBestIndices = new Int32Array(curIdx);
-      }
-      req.onProgress?.(40 + Math.round(((si + 1) / totalSeeds) * 52));
-    }
-
-    // 最终 3-Slot 跨 CFP 阶梯微调（在冠军解上对核心邻域做 C(6,3)=20 组 3 槽联合跳跃）
-    if (globalBestIndices) {
-      const curIdx = new Int32Array(globalBestIndices);
-      let curMult = globalBestMult;
-      // 每槽选取距冠军核心 [-18, +18] 内各 (cores, x) 代表候选（限 24 条），覆盖跨混沌阶梯互换
-      const nearCandsBySlot: number[][] = [];
-      for (let s = 0; s < slotCount; s++) {
-        const centerC = coresArr[s][curIdx[s]];
-        const centerT = tCoresArr[s][curIdx[s]];
-        const picked: number[] = [];
-        for (let i = lengths[s] - 1; i >= 0; i--) {
-          if (Math.abs(coresArr[s][i] - centerC) <= 18 && Math.abs(tCoresArr[s][i] - centerT) <= 16) {
-            picked.push(i);
-            if (picked.length >= 22) break;
-          }
+        if (hasBound) {
+          let ub = rem.value;
+          const dR = dpR?.[depth]?.[usedR];
+          if (dR !== undefined && dR < ub) ub = dR;
+          const dX = dpX?.[depth]?.[usedX];
+          if (dX !== undefined && dX < ub) ub = dX;
+          const dC = dpC?.[depth]?.[usedC];
+          if (dC !== undefined && dC < ub) ub = dC;
+          if (valAcc + ub < floorT) return;
         }
-        if (!picked.includes(curIdx[s])) picked.push(curIdx[s]);
-        nearCandsBySlot.push(picked);
-      }
 
-      for (let s1 = 0; s1 < slotCount; s1++) {
-        for (let s2 = s1 + 1; s2 < slotCount; s2++) {
-          for (let s3 = s2 + 1; s3 < slotCount; s3++) {
-            let fixedC = 0;
-            let fixedT = 0;
-            let fixedE = 0;
-            let fixedV = 0;
-            let fixedCh = 0;
-            let fixedChaos = 0;
-            const fixedPacked: PackedStatPairs[] = [];
-            for (let s = 0; s < slotCount; s++) {
-              if (s === s1 || s === s2 || s === s3) continue;
-              const cand = slotCands[s][curIdx[s]];
-              canonicalStates[searchOrder[s]] = cand.state;
-              fixedC += cand.cores;
-              fixedT += cand.transmuteCores;
-              fixedE += cand.eCores;
-              fixedV += cand.vCores;
-              fixedCh += cand.cCores;
-              if (cand.isSS) fixedChaos += cand.state.c;
-              if (cand.packedStats.length > 0) {
-                addPackedStats(statBuf, cand.packedStats);
-                fixedPacked.push(cand.packedStats);
-              }
-            }
-            const o1 = searchOrder[s1];
-            const o2 = searchOrder[s2];
-            const o3 = searchOrder[s3];
-            let best1 = curIdx[s1];
-            let best2 = curIdx[s2];
-            let best3 = curIdx[s3];
-            let best3Mult = curMult;
-
-            for (const i1 of nearCandsBySlot[s1]) {
-              const c1 = coresArr[s1][i1];
-              const t1 = tCoresArr[s1][i1];
-              if (fixedC + c1 > targetRelicCores || fixedT + t1 > targetTransmuteCores) continue;
-              const cand1 = slotCands[s1][i1];
-              canonicalStates[o1] = cand1.state;
-              if (cand1.packedStats.length > 0) addPackedStats(statBuf, cand1.packedStats);
-              const chaos1 = fixedChaos + (cand1.isSS ? cand1.state.c : 0);
-
-              for (const i2 of nearCandsBySlot[s2]) {
-                const c12 = fixedC + c1 + coresArr[s2][i2];
-                const t12 = fixedT + t1 + tCoresArr[s2][i2];
-                if (c12 > targetRelicCores || t12 > targetTransmuteCores) continue;
-                const cand2 = slotCands[s2][i2];
-                canonicalStates[o2] = cand2.state;
-                if (cand2.packedStats.length > 0) addPackedStats(statBuf, cand2.packedStats);
-                const chaos12 = chaos1 + (cand2.isSS ? cand2.state.c : 0);
-
-                for (const i3 of nearCandsBySlot[s3]) {
-                  const totC = c12 + coresArr[s3][i3];
-                  const totT = t12 + tCoresArr[s3][i3];
-                  if (totC > targetRelicCores || totT > targetTransmuteCores) continue;
-                  if (totC < passMinCores || (minTransmuteCores > 0 && totT < minTransmuteCores)) continue;
-                  if (totC + totT > effectiveMaxTotal) continue;
-                  const cand3 = slotCands[s3][i3];
-                  const totE = fixedE + cand1.eCores + cand2.eCores + cand3.eCores;
-                  const totV = fixedV + cand1.vCores + cand2.vCores + cand3.vCores;
-                  const totCh = fixedCh + cand1.cCores + cand2.cCores + cand3.cCores;
-                  if (hasLimitE && totE > limitE) continue;
-                  if (hasLimitV && totV > limitV) continue;
-                  if (hasLimitC && totCh > limitC) continue;
-
-                  canonicalStates[o3] = cand3.state;
-                  const totChaos = chaos12 + (cand3.isSS ? cand3.state.c : 0);
-                  if (cand3.packedStats.length > 0) addPackedStats(statBuf, cand3.packedStats);
-                  const cfp =
-                    canonicalStates[0].gearId === 'Twin Lance'
-                      ? PRECOMPILED_CFP_PACKED[Math.min(60, totChaos)]
-                      : undefined;
-                  if (cfp && cfp.length > 0) addPackedStats(statBuf, cfp);
-
-                  evaluatedStates++;
-                  const m = evaluateBufferExact(statBuf, canonicalStates, totChaos, rt, ws);
-
-                  if (cfp && cfp.length > 0) subPackedStats(statBuf, cfp);
-                  if (cand3.packedStats.length > 0) subPackedStats(statBuf, cand3.packedStats);
-
-                  if (m > best3Mult * (1 + 1e-12)) {
-                    best3Mult = m;
-                    best1 = i1;
-                    best2 = i2;
-                    best3 = i3;
-                    tmpIdx.set(curIdx);
-                    tmpIdx[s1] = i1;
-                    tmpIdx[s2] = i2;
-                    tmpIdx[s3] = i3;
-                    recordCandidate(tmpIdx, m, totC, totT, totE, totV, totCh, totChaos);
-                  }
+        if (depth === slotCount - 1) {
+          const cStart = Math.max(0, cLo - usedC);
+          const cEnd = cHi - usedC;
+          for (let addC = cStart; addC <= cEnd; addC++) {
+            const xMap = lastBuckets[addC];
+            if (!xMap) continue;
+            xMap.forEach((items, addX) => {
+              const totX = usedX + addX;
+              if (totX > targetTransmuteCores) return;
+              if (minTransmuteCores > 0 && totX < minTransmuteCores) return;
+              for (let k = 0; k < items.length; k++) {
+                const it = items[k];
+                if (hasBound && valAcc + it.value < floorT) break;
+                const totR = usedR + it.r;
+                if (
+                  totR < bnbMinCores ||
+                  totR > targetRelicCores ||
+                  totR + totX > effectiveMaxTotal
+                ) {
+                  continue;
                 }
-                if (cand2.packedStats.length > 0) subPackedStats(statBuf, cand2.packedStats);
+                const totE = usedE + it.e;
+                const totV = usedV + it.v;
+                const totF = usedForge + it.forge;
+                if (
+                  (hasLimitE && totE > limitE) ||
+                  (hasLimitV && totV > limitV) ||
+                  (hasLimitC && totF > limitC)
+                ) {
+                  continue;
+                }
+                chosenLeaf[lastSlotIdx] = it.j;
+                recordLeaf(chosenLeaf, totR, usedC + it.c, totX, totE, totV, totF);
               }
-              if (cand1.packedStats.length > 0) subPackedStats(statBuf, cand1.packedStats);
-            }
-
-            for (let k = fixedPacked.length - 1; k >= 0; k--) {
-              subPackedStats(statBuf, fixedPacked[k]);
-            }
-
-            if (best1 !== curIdx[s1] || best2 !== curIdx[s2] || best3 !== curIdx[s3]) {
-              curIdx[s1] = best1;
-              curIdx[s2] = best2;
-              curIdx[s3] = best3;
-              curMult = best3Mult;
-            }
+            });
           }
+          return;
         }
+
+        const slotPos = order[depth];
+        const list = orderedLists[depth];
+        const nextMaxVal = suf[depth + 1].value;
+        for (let i = 0; i < list.length; i++) {
+          const it = list[i];
+          if (hasBound && valAcc + it.value + nextMaxVal < floorT) break;
+          chosenLeaf[slotPos] = it.j;
+          dfsInner(
+            depth + 1,
+            valAcc + it.value,
+            usedR + it.r,
+            usedX + it.x,
+            usedC + it.c,
+            usedE + it.e,
+            usedV + it.v,
+            usedForge + it.forge,
+          );
+        }
+      };
+
+      const rootSlot = order[0];
+      const rootList = orderedLists[0];
+      const nextMaxVal = suf[1].value;
+      for (let i = 0; i < rootList.length; i++) {
+        const it = rootList[i];
+        if (hasBound && initVal + it.value + nextMaxVal < floorT) break;
+        chosenLeaf[rootSlot] = it.j;
+        dfsInner(1, initVal + it.value, it.r, it.x, it.c, it.e, it.v, it.forge);
         if (!syncMode) yield;
       }
+
+      progressRatio += sub.share;
+      reportBnbProgress('正在进行核心与神炼精确寻优');
+      if (!syncMode) yield;
     }
-    req.onProgress?.(98);
   }
 
   const dfsSync = (
@@ -2022,10 +3004,10 @@ function* optimizeGearCoreGenerator(
     }
   }
 
-  const useDecoupledSolver = !req.generateCurve && estimateFeasibleCombos() > 1_200_000;
+  const useExactBnB = !req.generateCurve && estimateFeasibleCombos() > 50_000;
 
-  if (useDecoupledSolver) {
-    yield* runDecoupledHighBudgetSolver();
+  if (useExactBnB) {
+    yield* runExactBranchAndBoundSolver();
   } else if (syncMode) {
     dfsSync(0, 0, 0, 0, 0, 0, 0, 0);
     if (req.generateCurve && effectiveSearchMaxCores > targetRelicCores) {
@@ -2091,21 +3073,25 @@ function* optimizeGearCoreGenerator(
       (!hasLimitC || curC <= limitC)
     ) {
       const curKey = makeCanonKey(curCanonIndices);
-      if (!heapSeenKeys.has(curKey) && canAcceptHeap(heap, baseline.multiplier, curCores)) {
+      if (!heapSeenKeys.has(curKey) && canAcceptHeap(heap, baseline.multiplier, curCores, curT)) {
         heapSeenKeys.add(curKey);
-        heap.tryPush({
-          canonicalIndices: curCanonIndices,
-          multiplier: baseline.multiplier,
-          cores: curCores,
-          transmuteCores: curT,
-          eCores: curE,
-          vCores: curV,
-          cCores: curC,
-          chaosStars: curChaos,
-          transmuteMask: 0,
-          transmuteEffects: null,
-          transmuteConditions: null,
-        });
+        heap.tryUpsertByKey(
+          {
+            canonicalIndices: curCanonIndices,
+            dedupKey: makeEquipDedupKey(curCanonIndices, curChaos),
+            multiplier: baseline.multiplier,
+            cores: curCores,
+            transmuteCores: curT,
+            eCores: curE,
+            vCores: curV,
+            cCores: curC,
+            chaosStars: curChaos,
+            transmuteMask: 0,
+            transmuteEffects: null,
+            transmuteConditions: null,
+          },
+          getSolutionDedupKey,
+        );
       }
     }
   }
@@ -2223,7 +3209,7 @@ function* optimizeGearCoreGenerator(
   }
 
   if (req.onProgress) {
-    req.onProgress(100);
+    req.onProgress(100, '正在生成推荐配装');
   }
 
   return {

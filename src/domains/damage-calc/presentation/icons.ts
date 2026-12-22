@@ -144,6 +144,9 @@ export const DAMAGE_CALC_ICONS = {
   skillGuardianE: '/game-assets/accessories/parts/twinborn-guardian.png',
   skillLaserE: '/game-assets/accessories/parts/twin-laser.png',
   skillMolotovE: '/game-assets/accessories/parts/twinborn-molotov.png',
+  skillIceArrow: '/game-assets/skills/active/ice-arrow.png',
+  expBean: '/game-assets/ui-common/exp-bean.png',
+  lv20Badge: '/game-assets/ui-common/lv20-badge.png',
   mineCrystal: '/game-assets/items/consumables/lunar-mine-crystal.png',
 
   // 科技配件与谐振芯片图标（全量 PNG 真源）

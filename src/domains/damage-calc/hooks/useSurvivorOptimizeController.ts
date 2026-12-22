@@ -3,6 +3,7 @@ import type { DankePlatformAdapter } from '../../../platform';
 import {
   COMMON_HERO_IDS,
   HERO_DATABASE,
+  getDefaultSurvivorOptTeamworkPool,
   type SurvivorHeroId,
 } from '../constants/hero-database';
 import type { CombatContext } from '../engine/multiplier';
@@ -89,7 +90,7 @@ export function useSurvivorOptimizeController({
   );
   const [baselineSurvivors, setBaselineSurvivors] = useState<
     PersistedDamageCalcState['survivors'] | null
-  >(() => initialCache?.baselineSurvivors ?? null);
+  >(() => initialCache?.baselineSurvivors ?? (initialCache?.result ? state.survivors : null));
   const [errorText, setErrorText] = useState('');
 
   const appliedIdx = useMemo(() => {
@@ -182,13 +183,13 @@ export function useSurvivorOptimizeController({
     (heroId: SurvivorHeroId) => {
       const base = state.survivorOpt.teamworkPool
         ? [...state.survivorOpt.teamworkPool]
-        : [...state.survivors.teamworkIds];
+        : getDefaultSurvivorOptTeamworkPool(state.survivors.stars);
       const next = base.includes(heroId)
         ? base.filter((id) => id !== heroId)
         : [...base, heroId];
       patchSurvivorOpt({ teamworkPool: next });
     },
-    [state.survivorOpt.teamworkPool, state.survivors.teamworkIds, patchSurvivorOpt],
+    [state.survivorOpt.teamworkPool, state.survivors.stars, patchSurvivorOpt],
   );
 
   const cancelRunning = useCallback(() => {
@@ -233,7 +234,7 @@ export function useSurvivorOptimizeController({
     const activeTeamworkPool =
       opt.teamworkPool && opt.teamworkPool.length > 0
         ? opt.teamworkPool
-        : [...state.survivors.teamworkIds];
+        : getDefaultSurvivorOptTeamworkPool(state.survivors.stars);
 
     try {
       const res = await runOptimizer(

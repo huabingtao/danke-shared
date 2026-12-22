@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildCombatContextWithTechs,
+  buildSlotCandidates,
   createDefaultItemOptimizeMap,
   createDefaultLoadout,
+  createInitialDamageCalcState,
+  evaluateLoadout,
   runGearCoreOptimizer,
   runGearCoreOptimizerAsync,
 } from '../src/domains/damage-calc';
@@ -205,6 +209,234 @@ describe('Phase 2: 6部位装备核心合理优化分配算法与收益曲线 (A
     expect(res!.topBuilds[0].remainingCores.relicCores).toBe(
       99999999 - res!.topBuilds[0].usedCores.relicCores
     );
+  });
+
+  it('精确分支定界求解器 (Exact BnB) 与穷举 DFS 在含背包与神炼预算下求得完全一致的全局最优解', () => {
+    for (const mode of ['lme1', 'lme2'] as const) {
+      const st = createInitialDamageCalcState();
+      st.context.gameMode = mode;
+      if (mode === 'lme2') {
+        st.context.lmeStatsOverrides = { shieldDamage: -700, chilled: -500 };
+        st.skills['Laser Mode'] = false;
+      }
+      const ctx = buildCombatContextWithTechs(st);
+      const itemEntries = createDefaultItemOptimizeMap();
+      itemEntries['Judgment Necklace']!.state = 'stash';
+      itemEntries['Stardust Sash']!.state = 'stash';
+      for (const id of ['Voidwaker Emblem', 'Twisting Belt', 'Voidwaker Handguards'] as const) {
+        if (itemEntries[id]) itemEntries[id]!.min.base = 3;
+      }
+
+      const commonReq = {
+        currentLoadout: st.loadout,
+        budget: {
+          relicCores: 48,
+          transmuteCores: 4,
+          eCores: 0,
+          vCores: 0,
+          cCores: 0,
+        },
+        context: ctx,
+        itemEntries,
+        topN: 3,
+      };
+      // generateCurve=false 走 Exact BnB，generateCurve=true 走穷举 DFS
+      const bnbRes = runGearCoreOptimizer({ ...commonReq, generateCurve: false });
+      const dfsRes = runGearCoreOptimizer({ ...commonReq, generateCurve: true, curveMaxCores: 48 });
+
+      expect(bnbRes.topBuilds.length).toBeGreaterThan(0);
+      expect(dfsRes.topBuilds.length).toBeGreaterThan(0);
+      expect(bnbRes.topBuilds[0].multiplier).toBeCloseTo(dfsRes.topBuilds[0].multiplier, 4);
+      expect(bnbRes.topBuilds[0].usedCores.relicCores).toBe(dfsRes.topBuilds[0].usedCores.relicCores);
+      expect(bnbRes.topBuilds[0].usedCores.transmuteCores).toBe(
+        dfsRes.topBuilds[0].usedCores.transmuteCores
+      );
+    }
+  });
+
+  it(
+    '244 神器核 / 55 神炼核高预算下全局最优解严格起始配装无关，且同步与异步输出一致',
+    { timeout: 15000 },
+    async () => {
+      const st = createInitialDamageCalcState();
+      const ctx = buildCombatContextWithTechs(st);
+      const itemEntries = createDefaultItemOptimizeMap();
+      itemEntries['Judgment Necklace']!.state = 'stash';
+      itemEntries['Stardust Sash']!.state = 'stash';
+      for (const id of ['Voidwaker Emblem', 'Twisting Belt', 'Voidwaker Handguards'] as const) {
+        if (itemEntries[id]) itemEntries[id]!.min.base = 3;
+      }
+
+      const altStart = {
+        Weapon: { slot: 'Weapon' as const, gearId: 'Twin Lance' as const, e: 5, v: 4, c: 8, x: 1, baseAf: 0 },
+        Armor: { slot: 'Armor' as const, gearId: 'Evervoid Armor' as const, e: 4, v: 4, c: 8, x: 5, baseAf: 0 },
+        Necklace: { slot: 'Necklace' as const, gearId: 'Voidwaker Emblem' as const, e: 0, v: 0, c: 2, x: 0, baseAf: 3, stashChaos: true },
+        Belt: { slot: 'Belt' as const, gearId: 'Twisting Belt' as const, e: 0, v: 0, c: 2, x: 0, baseAf: 3, stashChaos: true },
+        Gloves: { slot: 'Gloves' as const, gearId: 'Moonscar Bracer' as const, e: 5, v: 4, c: 8, x: 11, baseAf: 0 },
+        Boots: { slot: 'Boots' as const, gearId: 'Glacial Warboots' as const, e: 5, v: 4, c: 8, x: 0, baseAf: 0 },
+      };
+
+      const rFromInit = runGearCoreOptimizer({
+        currentLoadout: st.loadout,
+        budget: { relicCores: 244, transmuteCores: 55, eCores: 0, vCores: 0, cCores: 0 },
+        context: ctx,
+        itemEntries,
+        topN: 5,
+      });
+      const rFromAlt = runGearCoreOptimizer({
+        currentLoadout: altStart,
+        budget: { relicCores: 244, transmuteCores: 55, eCores: 0, vCores: 0, cCores: 0 },
+        context: ctx,
+        itemEntries,
+        topN: 5,
+      });
+      const rAsync = await runGearCoreOptimizerAsync({
+        currentLoadout: st.loadout,
+        budget: { relicCores: 244, transmuteCores: 55, eCores: 0, vCores: 0, cCores: 0 },
+        context: ctx,
+        itemEntries,
+        topN: 5,
+      });
+
+      expect(rFromInit.topBuilds[0].multiplier).toBeCloseTo(rFromAlt.topBuilds[0].multiplier, 4);
+      expect(rAsync).not.toBeNull();
+      expect(rAsync!.topBuilds[0].multiplier).toBe(rFromInit.topBuilds[0].multiplier);
+      expect(rAsync!.topBuilds[0].loadout).toEqual(rFromInit.topBuilds[0].loadout);
+    }
+  );
+
+  it(
+    '244 神器核 / 55 神炼核在 lme2 重度护盾减益且未开激光模式下精确搜出月殇护手 X11 全局最优解',
+    { timeout: 15000 },
+    () => {
+      const st = createInitialDamageCalcState();
+      st.context.gameMode = 'lme2';
+      st.context.lmeStatsOverrides = {
+        shieldDamage: -900,
+        chilled: -800,
+        poisoned: -500,
+        weakened: -500,
+      };
+      st.skills['Laser Mode'] = false;
+      const ctx = buildCombatContextWithTechs(st);
+      const itemEntries = createDefaultItemOptimizeMap();
+      itemEntries['Judgment Necklace']!.state = 'stash';
+      itemEntries['Stardust Sash']!.state = 'stash';
+      for (const id of ['Voidwaker Emblem', 'Twisting Belt', 'Voidwaker Handguards'] as const) {
+        if (itemEntries[id]) itemEntries[id]!.min.base = 3;
+      }
+
+      const oldPlan = {
+        Weapon: { slot: 'Weapon' as const, gearId: 'Twin Lance' as const, e: 4, v: 4, c: 8, x: 6, baseAf: 0 },
+        Armor: { slot: 'Armor' as const, gearId: 'Evervoid Armor' as const, e: 4, v: 4, c: 8, x: 5, baseAf: 0 },
+        Necklace: { slot: 'Necklace' as const, gearId: 'Voidwaker Emblem' as const, e: 0, v: 0, c: 4, x: 0, baseAf: 3, stashChaos: true },
+        Belt: { slot: 'Belt' as const, gearId: 'Twisting Belt' as const, e: 0, v: 0, c: 4, x: 0, baseAf: 3, stashChaos: true },
+        Gloves: { slot: 'Gloves' as const, gearId: 'Moonscar Bracer' as const, e: 5, v: 4, c: 7, x: 9, baseAf: 0 },
+        Boots: { slot: 'Boots' as const, gearId: 'Glacial Warboots' as const, e: 5, v: 4, c: 8, x: 1, baseAf: 0 },
+      };
+      const refX11Plan = {
+        Weapon: { slot: 'Weapon' as const, gearId: 'Twin Lance' as const, e: 5, v: 4, c: 8, x: 1, baseAf: 0 },
+        Armor: { slot: 'Armor' as const, gearId: 'Evervoid Armor' as const, e: 4, v: 4, c: 8, x: 5, baseAf: 0 },
+        Necklace: { slot: 'Necklace' as const, gearId: 'Voidwaker Emblem' as const, e: 0, v: 0, c: 2, x: 0, baseAf: 3, stashChaos: true },
+        Belt: { slot: 'Belt' as const, gearId: 'Twisting Belt' as const, e: 0, v: 0, c: 2, x: 0, baseAf: 3, stashChaos: true },
+        Gloves: { slot: 'Gloves' as const, gearId: 'Moonscar Bracer' as const, e: 5, v: 4, c: 8, x: 11, baseAf: 0 },
+        Boots: { slot: 'Boots' as const, gearId: 'Glacial Warboots' as const, e: 5, v: 4, c: 8, x: 0, baseAf: 0 },
+      };
+
+      const oldEval = evaluateLoadout(oldPlan, ctx);
+      const refEval = evaluateLoadout(refX11Plan, ctx);
+      const optRes = runGearCoreOptimizer({
+        currentLoadout: st.loadout,
+        budget: { relicCores: 244, transmuteCores: 55, eCores: 0, vCores: 0, cCores: 0 },
+        context: ctx,
+        itemEntries,
+        topN: 5,
+      });
+
+      expect(optRes.topBuilds[0].multiplier).toBeGreaterThanOrEqual(refEval.multiplier);
+      expect(optRes.topBuilds[0].multiplier).toBeGreaterThan(oldEval.multiplier);
+      expect(optRes.topBuilds[0].loadout.Gloves.x).toBeGreaterThanOrEqual(11);
+    }
+  );
+
+  it('勾选使用同部位 SS 装备 (enabled) 时，若 S 装也启用，同样允许生成穿 S 装 + SS 放背包的混沌候选 (对齐 sio-tools)', () => {
+    const st = createInitialDamageCalcState();
+    const ctx = buildCombatContextWithTechs(st);
+    const budget = { relicCores: 200, transmuteCores: 50, eCores: 99999, vCores: 99999, cCores: 99999 };
+
+    // 1) 腰带/项链/手套均设为 enabled，应同时包含 SS 直穿与 S+SS放背包(stashChaos)候选
+    const entriesEnabled = createDefaultItemOptimizeMap();
+    entriesEnabled['Stardust Sash']!.state = 'enabled';
+    entriesEnabled['Stardust Sash']!.min.c = 2;
+    entriesEnabled['Stardust Sash']!.max.c = 6;
+    entriesEnabled['Judgment Necklace']!.state = 'enabled';
+    entriesEnabled['Judgment Necklace']!.max.c = 4;
+    entriesEnabled['Moonscar Bracer']!.state = 'enabled';
+    entriesEnabled['Moonscar Bracer']!.max.c = 4;
+
+    const beltCands = buildSlotCandidates('Belt', st.loadout.Belt, budget, ctx, undefined, entriesEnabled);
+    const neckCands = buildSlotCandidates('Necklace', st.loadout.Necklace, budget, ctx, undefined, entriesEnabled);
+    const glovesCands = buildSlotCandidates('Gloves', st.loadout.Gloves, budget, ctx, undefined, entriesEnabled);
+
+    expect(beltCands.some((c) => c.state.gearId === 'Stardust Sash')).toBe(true);
+    expect(
+      beltCands.some(
+        (c) => c.state.gearId === 'Twisting Belt' && c.state.stashChaos && c.state.c >= 2 && c.state.c <= 6,
+      ),
+    ).toBe(true);
+    expect(
+      neckCands.some(
+        (c) => c.state.gearId === 'Voidwaker Emblem' && c.state.stashChaos && c.state.c > 0 && c.state.c <= 4,
+      ),
+    ).toBe(true);
+    expect(
+      glovesCands.some(
+        (c) => c.state.gearId === 'Voidwaker Handguards' && c.state.stashChaos && c.state.c > 0 && c.state.c <= 4,
+      ),
+    ).toBe(true);
+
+    // 2) 若将 SS 腰带设为 disabled，则既不穿 SS 也不生成 stashChaos 候选
+    const entriesDisabled = createDefaultItemOptimizeMap();
+    entriesDisabled['Stardust Sash']!.state = 'disabled';
+    const beltDisabledCands = buildSlotCandidates(
+      'Belt',
+      st.loadout.Belt,
+      budget,
+      ctx,
+      undefined,
+      entriesDisabled,
+    );
+    expect(beltDisabledCands.some((c) => c.state.gearId === 'Stardust Sash')).toBe(false);
+    expect(beltDisabledCands.some((c) => c.state.stashChaos)).toBe(false);
+  });
+
+  it('开启 strictZeroMaterialLimits 时，0 严格限制对应材料消耗为 0，正整数严格封顶', () => {
+    const st = createInitialDamageCalcState();
+    const ctx = buildCombatContextWithTechs(st);
+    const itemEntries = createDefaultItemOptimizeMap();
+
+    // 永恒核心严格为 0，破坏核心上限 30，混乱核心严格为 0
+    const resZeroE = runGearCoreOptimizer({
+      currentLoadout: st.loadout,
+      budget: {
+        relicCores: 40,
+        transmuteCores: 5,
+        eCores: 0,
+        vCores: 30,
+        cCores: 0,
+        strictZeroMaterialLimits: true,
+      },
+      context: ctx,
+      itemEntries,
+      topN: 5,
+    });
+
+    expect(resZeroE.topBuilds.length).toBeGreaterThan(0);
+    for (const build of resZeroE.topBuilds) {
+      expect(build.usedCores.eCores).toBe(0);
+      expect(build.usedCores.vCores).toBeLessThanOrEqual(30);
+      expect(build.usedCores.cCores).toBe(0);
+    }
   });
 });
 

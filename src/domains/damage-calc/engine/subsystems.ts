@@ -527,7 +527,7 @@ export function resolveCombatRuntime(
     const eArr = new Float64Array(14);
     const cdArr = new Float64Array(14);
     for (let xLv = 0; xLv <= 13; xLv++) {
-      const ci = bestTransmuteCondition(slotName, xLv, hasSkillFn, noCrit);
+      const ci = bestTransmuteCondition(slotName, xLv, hasSkillFn, noCrit, gameMode);
       const cd = ci >= 0 ? conds[ci]?.cd : undefined;
       cArr[xLv] = ci;
       eArr[xLv] = getTransmuteEffectValue(cd);

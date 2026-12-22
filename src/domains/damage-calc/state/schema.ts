@@ -26,6 +26,7 @@ import {
   type WhitelistedGearId,
 } from '../constants/gear-whitelist';
 import { SIMPLE_MODE_DEFAULT_PRESET } from '../constants/simple-mode-defaults';
+import { INITIAL_DAMAGE_CALC_PRESET } from '../constants/initial-config';
 import {
   EE_SCHEDULE_NONE,
   resolveEeScheduleById,
@@ -35,8 +36,8 @@ import {
 import {
   ALL_HERO_IDS,
   DEFAULT_SURVIVOR_OPT_MAIN_IDS,
+  DEFAULT_SURVIVOR_OPT_SYNERGY_IDS,
   HERO_DATABASE,
-  SYNERGY_ELIGIBLE_HERO_IDS,
   type SurvivorHeroId,
 } from '../constants/hero-database';
 import { ALL_TECH_PARTS } from '../constants/tech-database';
@@ -58,7 +59,6 @@ import {
 } from '../engine/mount-eval';
 import {
   DEFAULT_COMBAT_CONTEXT,
-  computeSlotStaticStats,
   createDefaultLoadout,
   evaluateLoadout,
   type CombatContext,
@@ -114,6 +114,12 @@ export const TIER_META: Record<DamageCalcTierKey, { label: string; max: number }
 export interface OptimizeBudgetInput {
   relicCores: number;
   transmuteCores: number;
+  /** 永恒核心上限；undefined 表示不限，0 表示严格没有该材料 */
+  eCores?: number;
+  /** 破坏核心上限；undefined 表示不限，0 表示严格没有该材料 */
+  vCores?: number;
+  /** 混乱核心上限；undefined 表示不限，0 表示严格没有该材料 */
+  cCores?: number;
 }
 
 export interface SavedOptimizationConfig {
@@ -200,22 +206,33 @@ export type DamageCalcInputMode = 'simple' | 'normal';
 export interface SimpleModePanelSnapshot {
   /** 图 1：基础攻击（游戏详细属性面板总值，含当前装备） */
   baseAtk: number;
+  /** 图 1：基础生命（展示比对） */
+  baseHp?: number;
   /** 图 1：攻击加成（%，如 575 表示 +575%） */
   atkPercent: number;
+  /** 图 1：生命加成（%，展示比对） */
+  hpPercent?: number;
   /** 图 1：最终攻击（游戏详细属性面板总值，含当前装备） */
   finalAtk: number;
+  /** 图 1：最终生命（展示比对） */
+  finalHp?: number;
   /** 图 1：面板暴击率（%） */
   critRate?: number;
   /** 图 1：面板暴击伤害（%，含游戏固有 200% 底数） */
   critDamage?: number;
   /** 图 1：面板技能伤害（%） */
   skillDamage?: number;
+  /** 图 1：护盾增伤（%，展示比对） */
+  shieldDamage?: number;
   /** 图 2：5 项异常增伤（%） */
   poisoned?: number;
   weakened?: number;
   chilled?: number;
   laceration?: number;
   divineFire?: number;
+  /** 图 2：移动速度与上限（展示比对） */
+  moveSpeed?: number;
+  moveSpeedCap?: number;
   /** 图 2：宠物攻击力（展示参考） */
   petAtk?: number;
   /** 图 2：异宠同步率（%） */
@@ -314,14 +331,14 @@ export function createDefaultSurvivorState(): SurvivorConfigState {
 
 export function createDefaultSurvivorOptConfig(): SurvivorOptConfigState {
   return {
-    totalAwakeningCores: 195,
-    remainSShards: 1200,
-    remainSpShards: 900,
+    totalAwakeningCores: 50,
+    remainSShards: 500,
+    remainSpShards: 50,
     minHarmonyLevel: 0,
     maxHarmonyLevel: 100,
     matrixCoresBudget: 0,
     mainPool: [...DEFAULT_SURVIVOR_OPT_MAIN_IDS],
-    synergyPool: [...SYNERGY_ELIGIBLE_HERO_IDS],
+    synergyPool: [...DEFAULT_SURVIVOR_OPT_SYNERGY_IDS],
     teamworkPool: null,
   };
 }
@@ -356,7 +373,15 @@ export function getGearShortName(id: WhitelistedGearId): string {
 
 export function formatNumber(value: number, digits = 0): string {
   if (!Number.isFinite(value)) return '0';
-  return value.toLocaleString('zh-CN', { maximumFractionDigits: digits });
+  const safeDigits = Math.max(0, Math.min(20, Math.floor(digits)));
+  const factor = Math.pow(10, safeDigits);
+  const rounded = Math.round((value + Number.EPSILON * (value >= 0 ? 1 : -1)) * factor) / factor;
+  const fixed = Object.is(rounded, -0) ? (0).toFixed(safeDigits) : rounded.toFixed(safeDigits);
+  const [intPart, fracPart] = fixed.split('.');
+  const withCommas = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  if (!fracPart) return withCommas;
+  const trimmedFrac = fracPart.replace(/0+$/, '');
+  return trimmedFrac ? `${withCommas}.${trimmedFrac}` : withCommas;
 }
 
 const GAME_NUMBER_SCALES: readonly [string, number][] = [
@@ -469,6 +494,28 @@ export function syncSimplePanelToNormalContext(
   };
 }
 
+let cachedSimpleDefaultPeripherals: Pick<
+  PersistedDamageCalcState,
+  'techPreset' | 'techPresets' | 'skills' | 'survivors' | 'collectibles' | 'pets' | 'mounts' | 'guild'
+> | null = null;
+
+function getSimpleDefaultPeripherals() {
+  if (!cachedSimpleDefaultPeripherals) {
+    const init = createInitialDamageCalcState();
+    cachedSimpleDefaultPeripherals = {
+      techPreset: init.techPreset,
+      techPresets: init.techPresets,
+      skills: init.skills,
+      survivors: init.survivors,
+      collectibles: init.collectibles,
+      pets: init.pets,
+      mounts: init.mounts,
+      guild: init.guild,
+    };
+  }
+  return cachedSimpleDefaultPeripherals;
+}
+
 export function buildCombatContextWithTechs(
   state: Pick<PersistedDamageCalcState, 'context' | 'techPreset' | 'techPresets' | 'skills'> & {
     survivors?: SurvivorConfigState;
@@ -495,15 +542,22 @@ export function buildCombatContextWithTechs(
         ? null
         : resolveEeScheduleById(state.context.eeScheduleId) ?? resolveExactTodayEeBoss()
       : null;
-  const eeMeta = resolvedEeEntry ? resolveEeScheduleMeta(resolvedEeEntry) : null;
+  const eeMeta = resolvedEeEntry
+    ? resolveEeScheduleMeta(resolvedEeEntry, state.context.eeGroup)
+    : null;
 
   const resolvedGuild = sanitizeGuildConfig(state.guild);
 
-  // 简单模式分流：完全忽略用户手工填写的外围模块，仅采用预留默认底板 + 详细属性截图残差
+  // 简单模式分流：完全忽略用户手工填写的外围模块（与全量模式隔离），
+  // 统一继承固定默认外围底板（保证校准前后隐藏乘区与技能直伤连贯，不会因校准清零导致牌子断崖下跌），
+  // 再用详细属性截图残差精准对齐攻击/暴击/暴伤/技伤/5项异常增伤（零重复叠加）。
   if (state.inputMode === 'simple' && state.simplePanel?.hasPage1) {
     const panel = state.simplePanel;
-    const presetSv = SIMPLE_MODE_DEFAULT_PRESET.survivors;
-    const presetCol = SIMPLE_MODE_DEFAULT_PRESET.collectibles;
+    const defaults = getSimpleDefaultPeripherals();
+    const defaultTechs = defaults.techPresets[defaults.techPreset] ?? defaults.techPresets.A;
+    const defaultGuild = sanitizeGuildConfig(defaults.guild);
+    const presetSv = SIMPLE_MODE_DEFAULT_PRESET.survivors ?? defaults.survivors;
+    const presetCol = SIMPLE_MODE_DEFAULT_PRESET.collectibles ?? defaults.collectibles;
 
     const heroes: Record<string, { stars: number; level: number }> = {};
     let matrixLevel = 0;
@@ -532,6 +586,7 @@ export function buildCombatContextWithTechs(
         atkBase: 0,
         atkFinal: 0,
         maxGear: state.context.equipLevel ?? 230,
+        clanLevel: defaultGuild.clanLevel,
         ...(eeMeta
           ? {
               eeBoss: eeMeta.eeBoss,
@@ -563,12 +618,17 @@ export function buildCombatContextWithTechs(
       heroes,
       collectibles: collectiblesRecord,
       customSets: customSetsRecord,
+      techs: defaultTechs,
+      skills: defaults.skills,
+      xenoPets: defaults.pets,
+      mountsConfig: defaults.mounts,
       evoTree: { ...EVO_TREE_FULL },
       turf: {
-        lme1Damage: [...resolvedGuild.turf.lme1Damage],
-        lme2Damage: [...resolvedGuild.turf.lme2Damage],
+        atkEquipPercent: [...defaultGuild.turf.atkEquipPercent],
+        atkHeroPercent: [...defaultGuild.turf.atkHeroPercent],
+        lme1Damage: [...defaultGuild.turf.lme1Damage],
+        lme2Damage: [...defaultGuild.turf.lme2Damage],
       },
-      guildPanelBaked: true,
       lmeStatsOverrides: activeLmeOverrides,
     });
 
@@ -593,40 +653,17 @@ export function buildCombatContextWithTechs(
       accountProfile: baseProfile,
     };
 
-    // 汇总锚定装备的静态大厅属性，以准确扣除装备自身贡献
-    let anchorAtkEquip = 0;
-    let anchorAtkEquipPct = 0;
-    let anchorAtkFinal = 0;
-    let anchorAtkPct = 0;
-    let anchorCritRate = 0;
-    let anchorCritDamage = 0;
-    let anchorSkillDamage = 0;
-    let anchorPoisoned = 0;
-    let anchorWeakened = 0;
-    let anchorChilled = 0;
-    let anchorLaceration = 0;
-    let anchorDivineFire = 0;
+    // 评估「固定默认外围 + 锚定装备」的总面板贡献，用残差精准对齐到截图数值（零重复叠加）
+    const anchorEval = evaluateLoadout(panel.anchorLoadout, anchorCtx);
+    const anchorAtkInfo = computeAttackBreakdown({
+      externalBaseAtk: 0,
+      externalFinalAtk: 0,
+      stats: anchorEval.finalStats,
+    });
 
-    for (const slot of GEAR_SLOT_ORDER) {
-      const st = computeSlotStaticStats(panel.anchorLoadout[slot], anchorCtx);
-      anchorAtkEquip += st.atkEquip ?? 0;
-      anchorAtkEquipPct += st.atkEquipPercent ?? 0;
-      anchorAtkFinal += st.atkFinal ?? 0;
-      anchorAtkPct += st.atkPercent ?? 0;
-      anchorCritRate += st.critRate ?? 0;
-      anchorCritDamage += st.critDamage ?? 0;
-      anchorSkillDamage += st.skillDamage ?? 0;
-      anchorPoisoned += st.poisoned ?? 0;
-      anchorWeakened += st.weakened ?? 0;
-      anchorChilled += st.chilled ?? 0;
-      anchorLaceration += st.laceration ?? 0;
-      anchorDivineFire += st.divineFire ?? 0;
-    }
-
-    const anchorAtkEquipTotal = anchorAtkEquip * (anchorAtkEquipPct / 100 + 1);
-    const residualAtkBase = Math.max(0, panel.baseAtk - anchorAtkEquipTotal);
-    const residualAtkFinal = Math.max(0, panel.finalAtk - anchorAtkFinal);
-    const residualAtkPercent = panel.atkPercent - anchorAtkPct;
+    const residualAtkBase = Math.max(0, panel.baseAtk - anchorAtkInfo.baseAtk);
+    const residualAtkFinal = Math.max(0, panel.finalAtk - anchorAtkInfo.finalAtk);
+    const residualAtkPercent = panel.atkPercent - anchorAtkInfo.atkPercent;
 
     const finalProfile = {
       ...baseProfile,
@@ -637,11 +674,20 @@ export function buildCombatContextWithTechs(
       },
     };
 
-    const hasPoison = (panel.poisoned ?? 0) > 0;
-    const hasWeak = (panel.weakened ?? 0) > 0;
-    const hasChill = (panel.chilled ?? 0) > 0;
-    const hasLac = (panel.laceration ?? 0) > 0;
-    const hasFire = (panel.divineFire ?? 0) > 0;
+    const anchorCritRate = anchorEval.finalStats.critRate ?? 0;
+    const anchorExtraCritDamage = Math.max(0, (anchorEval.finalStats.critDamage ?? 200) - 200);
+    const anchorSkillDamage = anchorEval.finalStats.skillDamage ?? 0;
+    const anchorPoisoned = anchorEval.finalStats.poisoned ?? 0;
+    const anchorWeakened = anchorEval.finalStats.weakened ?? 0;
+    const anchorChilled = anchorEval.finalStats.chilled ?? 0;
+    const anchorLaceration = anchorEval.finalStats.laceration ?? 0;
+    const anchorDivineFire = anchorEval.finalStats.divineFire ?? 0;
+
+    const hasPoison = panel.poisoned !== undefined && panel.poisoned > 0;
+    const hasWeak = panel.weakened !== undefined && panel.weakened > 0;
+    const hasChill = panel.chilled !== undefined && panel.chilled > 0;
+    const hasLac = panel.laceration !== undefined && panel.laceration > 0;
+    const hasFire = panel.divineFire !== undefined && panel.divineFire > 0;
 
     return {
       ...DEFAULT_COMBAT_CONTEXT,
@@ -651,14 +697,16 @@ export function buildCombatContextWithTechs(
       baseAtkPercent: residualAtkPercent,
       baseCritRate: panel.critRate !== undefined ? panel.critRate - anchorCritRate : 0,
       baseCritDamage:
-        panel.critDamage !== undefined ? Math.max(200, panel.critDamage - anchorCritDamage) : 200,
+        panel.critDamage !== undefined
+          ? Math.max(200, panel.critDamage - anchorExtraCritDamage)
+          : 200,
       baseSkillDamage:
-        panel.skillDamage !== undefined ? Math.max(0, panel.skillDamage - anchorSkillDamage) : 0,
-      basePoisoned: hasPoison ? Math.max(0, (panel.poisoned ?? 0) - anchorPoisoned) : 0,
-      baseWeakened: hasWeak ? Math.max(0, (panel.weakened ?? 0) - anchorWeakened) : 0,
-      baseChilled: hasChill ? Math.max(0, (panel.chilled ?? 0) - anchorChilled) : 0,
-      baseLaceration: hasLac ? Math.max(0, (panel.laceration ?? 0) - anchorLaceration) : 0,
-      baseDivineFire: hasFire ? Math.max(0, (panel.divineFire ?? 0) - anchorDivineFire) : 0,
+        panel.skillDamage !== undefined ? panel.skillDamage - anchorSkillDamage : 0,
+      basePoisoned: hasPoison ? (panel.poisoned ?? 0) - anchorPoisoned : 0,
+      baseWeakened: hasWeak ? (panel.weakened ?? 0) - anchorWeakened : 0,
+      baseChilled: hasChill ? (panel.chilled ?? 0) - anchorChilled : 0,
+      baseLaceration: hasLac ? (panel.laceration ?? 0) - anchorLaceration : 0,
+      baseDivineFire: hasFire ? (panel.divineFire ?? 0) - anchorDivineFire : 0,
       basePoisonedUptime: hasPoison ? 1 : 0,
       baseWeakenedUptime: hasWeak ? 1 : 0,
       baseChilledUptime: hasChill ? 1 : 0,
@@ -810,20 +858,97 @@ export function buildCostSummaryItems(snapshot: DamageSnapshot): CostSummaryItem
 }
 
 export function createInitialDamageCalcState(): PersistedDamageCalcState {
-  const techPresets = createDefaultTechPresets();
+  const baseTechPresets = createDefaultTechPresets();
+  const preset = INITIAL_DAMAGE_CALC_PRESET as unknown as {
+    loadout?: LoadoutMap;
+    context?: Partial<CombatContext>;
+    techPreset?: TechPresetId;
+    techPresetA?: Record<string, unknown>;
+    skills?: Record<string, boolean>;
+    techOpt?: Partial<TechOptConfigState>;
+    survivors?: unknown;
+    collectibles?: unknown;
+    pets?: unknown;
+    mounts?: unknown;
+    guild?: unknown;
+  };
+
+  const mergedPresetA = { ...baseTechPresets.A };
+  if (preset.techPresetA && typeof preset.techPresetA === 'object') {
+    for (const partId of ALL_TECH_PARTS) {
+      const raw = preset.techPresetA[partId] as Partial<TechEntryConfig> | undefined;
+      if (raw && typeof raw === 'object') {
+        const validMode =
+          typeof raw.mode === 'string' && raw.mode.trim().length > 0
+            ? raw.mode
+            : mergedPresetA[partId].mode;
+        mergedPresetA[partId] = {
+          ...mergedPresetA[partId],
+          ...raw,
+          mode: validMode,
+          slots: Array.isArray(raw.slots) && raw.slots.length >= 3
+            ? [raw.slots[0], raw.slots[1], raw.slots[2]]
+            : [...mergedPresetA[partId].slots],
+        };
+      }
+    }
+  }
+  const techPresets: Record<TechPresetId, TechPresetMap> = {
+    ...baseTechPresets,
+    A: mergedPresetA,
+  };
+
+  const defaultLoadout = createDefaultLoadout();
+  const loadout: LoadoutMap = { ...defaultLoadout };
+  if (preset.loadout && typeof preset.loadout === 'object') {
+    for (const slot of GEAR_SLOT_ORDER) {
+      const g = preset.loadout[slot];
+      if (g && typeof g === 'object') {
+        loadout[slot] = { ...defaultLoadout[slot], ...g, slot };
+      }
+    }
+  }
+
+  const defaultTechOpt = createDefaultTechOptConfig();
+  const techOpt: TechOptConfigState = {
+    ...defaultTechOpt,
+    ...(preset.techOpt ?? {}),
+    enabledForms: {
+      ...defaultTechOpt.enabledForms,
+      ...(preset.techOpt?.enabledForms ?? {}),
+    },
+    fodder: {
+      ...defaultTechOpt.fodder,
+      ...(preset.techOpt?.fodder ?? {}),
+    },
+  };
+
   return {
-    loadout: createDefaultLoadout(),
-    context: { ...DEFAULT_COMBAT_CONTEXT, gameMode: 'lme', calcMode: 'damage' },
-    techPreset: 'A',
+    loadout,
+    context: {
+      ...DEFAULT_COMBAT_CONTEXT,
+      ...(preset.context ?? {}),
+      gameMode: 'lme',
+      calcMode: preset.context?.calcMode === 'multiplier' ? 'multiplier' : 'damage',
+      revives: Array.isArray(preset.context?.revives)
+        ? [...preset.context.revives]
+        : [...(DEFAULT_COMBAT_CONTEXT.revives ?? [0, 0, 0])],
+    },
+    techPreset: preset.techPreset ?? 'A',
     techPresets,
-    skills: createDefaultSkillsState(techPresets.A),
-    techOpt: createDefaultTechOptConfig(),
-    survivors: createDefaultSurvivorState(),
+    skills: {
+      ...createDefaultSkillsState(techPresets.A),
+      ...(preset.skills ?? {}),
+    },
+    techOpt,
+    survivors: preset.survivors ? sanitizeSurvivorState(preset.survivors) : createDefaultSurvivorState(),
     survivorOpt: createDefaultSurvivorOptConfig(),
-    collectibles: createDefaultCollectibleState(),
+    collectibles: preset.collectibles
+      ? sanitizeCollectibleState(preset.collectibles)
+      : createDefaultCollectibleState(),
     collectibleOpt: createDefaultCollectibleOptConfig(),
     collapsed: {
-      equip: true,
+      equip: false,
       tech: true,
       skills: true,
       survivors: true,
@@ -836,10 +961,10 @@ export function createInitialDamageCalcState(): PersistedDamageCalcState {
       mounts: true,
       guild: true,
     },
-    pets: createDefaultXenoPetsState(),
+    pets: preset.pets ? sanitizeXenoPetsState(preset.pets) : createDefaultXenoPetsState(),
     petOpt: createDefaultPetOptConfig(),
-    mounts: createEmptyMountsState(),
-    guild: createFullGuildConfig(),
+    mounts: preset.mounts ? sanitizeMountsState(preset.mounts) : createEmptyMountsState(),
+    guild: preset.guild ? sanitizeGuildConfig(preset.guild) : createFullGuildConfig(),
   };
 }
 
@@ -1190,6 +1315,15 @@ export function sanitizeSavedOptimization(raw: unknown): SavedOptimizationConfig
   ) {
     return undefined;
   }
+  const eCores = isFiniteInt(cfg.budget.eCores, 0, MAX_CORE_BUDGET_INPUT)
+    ? cfg.budget.eCores
+    : undefined;
+  const vCores = isFiniteInt(cfg.budget.vCores, 0, MAX_CORE_BUDGET_INPUT)
+    ? cfg.budget.vCores
+    : undefined;
+  const cCores = isFiniteInt(cfg.budget.cCores, 0, MAX_CORE_BUDGET_INPUT)
+    ? cfg.budget.cCores
+    : undefined;
 
   const validStates = new Set(['enabled', 'stash', 'disabled']);
   const sanitizedEntries: ItemOptimizeMap = {};
@@ -1225,8 +1359,10 @@ export function sanitizeSavedOptimization(raw: unknown): SavedOptimizationConfig
         base: Math.max(min.base, clampBound(eObj.max?.base, maxBase, maxBase)),
       };
 
+      const rawState = eObj.state as 'enabled' | 'stash' | 'disabled';
       sanitizedEntries[id] = {
-        state: eObj.state as 'enabled' | 'stash' | 'disabled',
+        // S 装备无混沌融合，不允许保留 stash 状态
+        state: gear.rarity === 'S' && rawState === 'stash' ? 'disabled' : rawState,
         min,
         max,
       };
@@ -1235,7 +1371,13 @@ export function sanitizeSavedOptimization(raw: unknown): SavedOptimizationConfig
 
   return {
     entries: sanitizedEntries,
-    budget: { relicCores: relic, transmuteCores: transmute },
+    budget: {
+      relicCores: relic,
+      transmuteCores: transmute,
+      ...(eCores !== undefined ? { eCores } : {}),
+      ...(vCores !== undefined ? { vCores } : {}),
+      ...(cCores !== undefined ? { cCores } : {}),
+    },
   };
 }
 

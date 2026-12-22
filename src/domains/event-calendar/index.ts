@@ -331,10 +331,7 @@ function formatDurationDaysHoursMins(totalMinutes: number): string {
   if (days > 0) {
     return `${days}天${hours}小时${remMins}分`;
   }
-  if (hours > 0) {
-    return `${hours}小时${remMins}分`;
-  }
-  return `${remMins}分`;
+  return `${String(hours).padStart(2, '0')}:${String(remMins).padStart(2, '0')}`;
 }
 
 /**

@@ -62,16 +62,21 @@ export interface ResourceBudget {
   minTransmuteCores?: number;
   /** 可用神炼核心总数 (Transmute Cores) */
   transmuteCores: number;
-  /** 可用永恒核心材料上限 (0 或不传表示不限 99999) */
+  /** 可用永恒核心材料上限 (未开启 strictZeroMaterialLimits 时 0 表示不限；开启时 0 表示严格为 0，1e9 表示不限) */
   eCores: number;
-  /** 可用破坏核心材料上限 (0 或不传表示不限 99999) */
+  /** 可用破坏核心材料上限 (未开启 strictZeroMaterialLimits 时 0 表示不限；开启时 0 表示严格为 0，1e9 表示不限) */
   vCores: number;
-  /** 可用混乱核心材料上限 (0 或不传表示不限 99999) */
+  /** 可用混乱核心材料上限 (未开启 strictZeroMaterialLimits 时 0 表示不限；开启时 0 表示严格为 0，1e9 表示不限) */
   cCores: number;
   /** 可选：神器+神炼合并总核心上限 */
   maxTotalCores?: number;
   /** 神炼核心兑换模式: none | buy (1神器=3神炼) | sell (3神炼=1神器) */
   exchangeMode?: 'none' | 'buy' | 'sell';
+  /**
+   * 为 true 时将 eCores/vCores/cCores 的 0 严格视为「上限为 0（没有该材料）」；
+   * 未传或 false 时保持旧版 sio-tools 兼容约定（0 表示不限）。
+   */
+  strictZeroMaterialLimits?: boolean;
 }
 
 export type ItemOptimizeState = 'enabled' | 'stash' | 'disabled';
@@ -127,10 +132,17 @@ export function buildSlotCandidates(
     allowedGears.push('Armor of Quietus');
   }
 
-  // 决定参与搜索的装备 ID 列表
+  // 决定参与搜索的装备 ID 列表（1:1 对齐 sio-tools mod 619194：ee 模式下若破坏项链启用，则神罚项链仅用于放背包）
   let gearIdsToTest: WhitelistedGearId[] = [];
   if (itemEntries) {
     for (const gid of allowedGears) {
+      if (
+        rt.gameMode === 'ee' &&
+        gid === 'Judgment Necklace' &&
+        itemEntries['Voidwaker Emblem']?.state === 'enabled'
+      ) {
+        continue;
+      }
       const entry = itemEntries[gid];
       if (!entry || entry.state === 'enabled') {
         gearIdsToTest.push(gid);
@@ -147,9 +159,15 @@ export function buildSlotCandidates(
     }
   }
 
-  // 检查同部位 SS 装备是否处于 stash（穿 S 装备时允许背包 SS 提供混沌融合星级）
+  // 检查同部位 SS 装备是否允许放背包提供混沌融合星级（只要未设为 disabled 即同时考虑穿 S + SS 放背包，1:1 对齐 sio-tools）
   const ssGearId = allowedGears.find((gid) => WHITELISTED_GEARS[gid]?.rarity === 'SS');
   const ssEntry = ssGearId && itemEntries ? itemEntries[ssGearId] : undefined;
+  const allowSsStash = Boolean(
+    ssEntry &&
+      ssEntry.state !== 'disabled' &&
+      ssGearId &&
+      WHITELISTED_GEARS[ssGearId]?.af.c,
+  );
 
   for (const gearId of gearIdsToTest) {
     const gear = WHITELISTED_GEARS[gearId];
@@ -169,9 +187,9 @@ export function buildSlotCandidates(
         gearId === 'Voidwaker Handguards' && rt.gameMode === 'ee' ? Math.min(2, maxBase) : maxBase;
       const baseSteps = [Math.max(minBase, preferredBase)];
 
-      const allowStash = ssEntry?.state === 'stash';
-      const stashCMin = allowStash ? Math.max(0, Math.min(10, ssEntry.min.c)) : 0;
-      const stashCMax = allowStash ? Math.max(stashCMin, Math.min(10, ssEntry.max.c)) : 0;
+      const allowStash = allowSsStash;
+      const stashCMin = allowStash && ssEntry ? Math.max(0, Math.min(10, ssEntry.min.c)) : 0;
+      const stashCMax = allowStash && ssEntry ? Math.max(stashCMin, Math.min(10, ssEntry.max.c)) : 0;
 
       for (const baseAf of baseSteps) {
         for (const legStep of LEGEND_STASH_CANDIDATES) {
@@ -316,9 +334,9 @@ export function buildSlotCandidates(
         const minBase = curEntry ? curEntry.min.base : 0;
         const maxBase = curEntry ? curEntry.max.base : 3;
         const stashC = currentSlotState.stashChaos ? currentSlotState.c : 0;
-        const allowStash = ssEntry?.state === 'stash';
-        const minStashC = allowStash ? ssEntry.min.c : 0;
-        const maxStashC = allowStash ? ssEntry.max.c : 0;
+        const allowStash = allowSsStash;
+        const minStashC = allowStash && ssEntry ? ssEntry.min.c : 0;
+        const maxStashC = allowStash && ssEntry ? ssEntry.max.c : 0;
         if (
           currentSlotState.baseAf < minBase ||
           currentSlotState.baseAf > maxBase ||

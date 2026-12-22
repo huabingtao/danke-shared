@@ -513,6 +513,52 @@ export const SYNERGY_ELIGIBLE_HERO_IDS: readonly SurvivorHeroId[] = [
   ...COMMON_HERO_IDS,
 ];
 
+/** 默认协同特工优化候选（全部 S 特工 + 科萌、金） */
+export const DEFAULT_SURVIVOR_OPT_SYNERGY_IDS: readonly SurvivorHeroId[] = [
+  ...S_HERO_IDS,
+  'Common',
+  'King',
+];
+
+/** 后台常驻生效、不占用连携槽位的特工 */
+export const BACKGROUND_PASSIVE_HERO_IDS: readonly SurvivorHeroId[] = [
+  'Donatello',
+  'Vulcan',
+];
+
+const BACKGROUND_PASSIVE_HERO_SET = new Set<SurvivorHeroId>(BACKGROUND_PASSIVE_HERO_IDS);
+
+/** 虽未直接写入 stars[>=7] 静态属性但拥有特殊连携效果、可占用连携槽位的特工 */
+export const SPECIAL_TEAMWORK_HERO_IDS: readonly SurvivorHeroId[] = [
+  'Elaine',
+  'April',
+  'Splinter',
+];
+
+const SPECIAL_TEAMWORK_HERO_SET = new Set<SurvivorHeroId>(SPECIAL_TEAMWORK_HERO_IDS);
+
+/** 判断特工是否具备连携槽位资格（排除伏尔甘、蓝龟等后台常驻及海底联动特工） */
+export function isTeamworkEligibleHero(id: SurvivorHeroId): boolean {
+  const def = HERO_DATABASE[id];
+  if (!def || def.isBikiniBottom) return false;
+  if (BACKGROUND_PASSIVE_HERO_SET.has(id)) return false;
+  if (SPECIAL_TEAMWORK_HERO_SET.has(id)) return true;
+  return Object.entries(def.stars).some(
+    ([reqStr, statObj]) => Number(reqStr) >= 7 && statObj && Object.keys(statObj).length > 0,
+  );
+}
+
+/** 默认连携技能优化候选（全部已觉醒且可上连携槽的 SP 特工 + 全部 S 特工，排除蓝龟/伏尔甘） */
+export function getDefaultSurvivorOptTeamworkPool(
+  stars: Partial<Record<SurvivorHeroId, number>>,
+): SurvivorHeroId[] {
+  const awakenedSp = SP_HERO_IDS.filter(
+    (id) => isTeamworkEligibleHero(id) && (stars[id] ?? 0) >= 7,
+  );
+  const eligibleS = S_HERO_IDS.filter((id) => isTeamworkEligibleHero(id));
+  return Array.from(new Set<SurvivorHeroId>([...awakenedSp, ...eligibleS]));
+}
+
 /** 1:1 复刻 SIO DATABASE.harmony */
 export const HARMONY_STAR_MILESTONES: Readonly<Record<number, PartialHeroStats>> = {
   1: { critRate: 2 },
@@ -694,7 +740,7 @@ export const AWAKENING_CORES_COUNT = {
   Common: [0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 5, 7, 12] as readonly number[],
   S: [0, 0, 0, 0, 0, 0, 0, 1, 2, 4, 8, 15, 30, 30, 30] as readonly number[],
   SP: [0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1] as readonly number[],
-  matrix: [0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3] as readonly number[],
+  matrix: [0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4] as readonly number[],
   synergy: SYNERGY_AWAKEN_STEP,
 } as const;
 
@@ -706,7 +752,7 @@ export const AWAKENING_CORES_COUNT_CUMULATED = {
   synergy: buildCumulated(AWAKENING_CORES_COUNT.synergy),
 } as const;
 
-export const MATRIX_CORES_COUNT: readonly number[] = [0, 25, 30, 35, 40, 45, 55, 65, 75, 90, 105, 120];
+export const MATRIX_CORES_COUNT: readonly number[] = [0, 25, 30, 35, 40, 45, 55, 65, 75, 90, 90, 90];
 export const MATRIX_CORES_COUNT_CUMULATED: readonly number[] = buildCumulated(MATRIX_CORES_COUNT);
 
 export const SHARDS_COUNT = {

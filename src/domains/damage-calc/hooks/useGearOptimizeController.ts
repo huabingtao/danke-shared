@@ -42,6 +42,11 @@ const NEXT_OPTIMIZE_STATE: Record<ItemOptimizeState, ItemOptimizeState> = {
   disabled: 'enabled',
 };
 
+export interface GearCoreBudgetLink {
+  readBudget?: () => { relicCores: number; transmuteCores: number } | null;
+  writeBudget?: (patch: { relicCores?: number; transmuteCores?: number }) => void;
+}
+
 export interface UseGearOptimizeControllerParams {
   platform: DankePlatformAdapter;
   state: PersistedDamageCalcState;
@@ -51,6 +56,7 @@ export interface UseGearOptimizeControllerParams {
   setActiveSheet: (sheet: DamageSheetKind) => void;
   runOptimizer?: typeof runGearCoreOptimizerAsync;
   cache?: OptimizeCacheConfig;
+  coreBudgetLink?: GearCoreBudgetLink;
 }
 
 interface GearOptCachePayload {
@@ -59,6 +65,45 @@ interface GearOptCachePayload {
   selectedIdx: number;
   baselineLoadout: LoadoutMap | null;
   isUnderBudget: boolean;
+  contextKey?: string;
+}
+
+function buildGearOptContextKey(state: PersistedDamageCalcState): string {
+  const normalizedGameMode =
+    state.context.gameMode === 'ee'
+      ? 'ee'
+      : state.context.gameMode === 'lme2'
+        ? 'lme2'
+        : 'lme1';
+  return sliceFingerprint({
+    gameMode: normalizedGameMode,
+    lmeStatsOverrides: state.context.lmeStatsOverrides ?? {},
+    eeScheduleId: state.context.eeScheduleId ?? '',
+    eeGroup: state.context.eeGroup ?? 5,
+    inputMode: state.inputMode ?? 'normal',
+    atkBase: state.context.atkBase ?? 0,
+    atkFinal: state.context.atkFinal ?? 0,
+    simplePanel: state.simplePanel
+      ? {
+          hasPage1: state.simplePanel.hasPage1,
+          hasPage2: state.simplePanel.hasPage2,
+          baseAtk: state.simplePanel.baseAtk,
+          atkPercent: state.simplePanel.atkPercent,
+          finalAtk: state.simplePanel.finalAtk,
+          critRate: state.simplePanel.critRate,
+          critDamage: state.simplePanel.critDamage,
+          skillDamage: state.simplePanel.skillDamage,
+          poisoned: state.simplePanel.poisoned,
+          weakened: state.simplePanel.weakened,
+          chilled: state.simplePanel.chilled,
+          laceration: state.simplePanel.laceration,
+          divineFire: state.simplePanel.divineFire,
+          petAtk: state.simplePanel.petAtk,
+          xenoSyncRate: state.simplePanel.xenoSyncRate,
+          anchorLoadout: state.simplePanel.anchorLoadout,
+        }
+      : null,
+  });
 }
 
 function isGearOptCachePayload(raw: unknown): raw is GearOptCachePayload {
@@ -73,9 +118,12 @@ function isGearOptCachePayload(raw: unknown): raw is GearOptCachePayload {
 function createDefaultOptimizeMapWithS3(): ItemOptimizeMap {
   const map = createDefaultItemOptimizeMap(ALL_DAMAGE_GEAR_IDS);
   for (const id of ALL_DAMAGE_GEAR_IDS) {
-    if (WHITELISTED_GEARS[id]?.rarity === 'S' && map[id]) {
-      map[id]!.min.base = 3;
-      map[id]!.max.base = 3;
+    const entry = map[id];
+    if (!entry) continue;
+    entry.state = id === 'Judgment Necklace' ? 'stash' : 'enabled';
+    if (WHITELISTED_GEARS[id]?.rarity === 'S') {
+      entry.min.base = 3;
+      entry.max.base = 3;
     }
   }
   return map;
@@ -90,17 +138,35 @@ export function useGearOptimizeController({
   setActiveSheet,
   runOptimizer = runGearCoreOptimizerAsync,
   cache,
+  coreBudgetLink,
 }: UseGearOptimizeControllerParams) {
-  const [initialCache] = useState(() =>
-    readOptimizeCache(cache, 'gear', isGearOptCachePayload),
-  );
+  const currentContextKey = useMemo(() => buildGearOptContextKey(state), [
+    state.context.gameMode,
+    state.context.lmeStatsOverrides,
+    state.context.eeScheduleId,
+    state.context.eeGroup,
+    state.context.atkBase,
+    state.context.atkFinal,
+    state.inputMode,
+    state.simplePanel,
+  ]);
+  const [initialCache] = useState(() => {
+    const raw = readOptimizeCache(cache, 'gear', isGearOptCachePayload);
+    if (!raw) return null;
+    if (raw.contextKey && raw.contextKey !== currentContextKey) return null;
+    return raw;
+  });
   const [optSide, setOptSide] = useState<OptimizeEditSide>('max');
   const [optEntries, setOptEntries] = useState<ItemOptimizeMap>(() =>
     createDefaultOptimizeMapWithS3(),
   );
   const [optRelicInput, setOptRelicInput] = useState('0');
   const [optTransmuteInput, setOptTransmuteInput] = useState('0');
+  const [optEternalInput, setOptEternalInput] = useState('');
+  const [optVoidInput, setOptVoidInput] = useState('');
+  const [optChaosInput, setOptChaosInput] = useState('');
   const [optProgress, setOptProgress] = useState(0);
+  const [optStageText, setOptStageText] = useState('正在运行装备对比');
   const [optElapsedMs, setOptElapsedMs] = useState(0);
   const [optPaused, setOptPaused] = useState(false);
   const [optPlanLoadouts, setOptPlanLoadouts] = useState<LoadoutMap[]>(
@@ -119,8 +185,26 @@ export function useGearOptimizeController({
   const [optIsUnderBudget, setOptIsUnderBudget] = useState(
     () => initialCache?.isUnderBudget ?? false,
   );
+  const [optPlanContextKey, setOptPlanContextKey] = useState<string | null>(
+    () => (initialCache ? (initialCache.contextKey ?? currentContextKey) : null),
+  );
   const optRunIdRef = useRef(0);
   const optPausedRef = useRef(false);
+  const prevContextKeyRef = useRef(currentContextKey);
+
+  // 切换玩法模式（远征/对战/回响）、对战减益、回响Boss或简约/全量模式时，自动失效旧装备优化方案
+  useEffect(() => {
+    if (prevContextKeyRef.current === currentContextKey) return;
+    prevContextKeyRef.current = currentContextKey;
+    if (optPlanContextKey !== null && optPlanContextKey !== currentContextKey) {
+      setOptPlanLoadouts([]);
+      setOptPlanBudget(null);
+      setOptSelectedIdx(0);
+      setOptBaselineLoadout(null);
+      setOptIsUnderBudget(false);
+      setOptPlanContextKey(null);
+    }
+  }, [currentContextKey, optPlanContextKey]);
 
   const optPlans = useMemo<OptimizeResultPreview[]>(() => {
     if (!optPlanBudget || optPlanLoadouts.length === 0) return [];
@@ -137,6 +221,11 @@ export function useGearOptimizeController({
     return optPlanLoadouts.findIndex((l) => sliceFingerprint(l) === curFp);
   }, [optPlanLoadouts, state.loadout]);
 
+  const optIsAtBaseline = useMemo(() => {
+    if (!optBaselineLoadout) return false;
+    return sliceFingerprint(state.loadout) === sliceFingerprint(optBaselineLoadout);
+  }, [optBaselineLoadout, state.loadout]);
+
   const optResult = optPlans[optSelectedIdx] ?? optPlans[0] ?? null;
 
   useEffect(() => {
@@ -150,6 +239,7 @@ export function useGearOptimizeController({
       selectedIdx: optSelectedIdx,
       baselineLoadout: optBaselineLoadout,
       isUnderBudget: optIsUnderBudget,
+      contextKey: optPlanContextKey ?? currentContextKey,
     });
   }, [
     cache,
@@ -158,6 +248,8 @@ export function useGearOptimizeController({
     optSelectedIdx,
     optBaselineLoadout,
     optIsUnderBudget,
+    optPlanContextKey,
+    currentContextKey,
   ]);
 
   useEffect(() => {
@@ -204,44 +296,92 @@ export function useGearOptimizeController({
         if (isS && min.base === 0 && max.base === 3) {
           min.base = 3;
         }
-        // 若用户当前正在使用该 SS 作为背包混沌，而旧缓存将其禁用，则自动恢复为 stash
-        const nextState: ItemOptimizeState =
-          activeStashSS.has(id) && savedEntry.state === 'disabled'
-            ? 'stash'
-            : equippedIds.includes(id) && savedEntry.state === 'disabled'
+        // 若用户当前正在使用该 SS 作为背包混沌，而旧缓存将其禁用，则自动恢复为 stash；S 装无混沌禁止处于 stash
+        const normalizedSavedState: ItemOptimizeState =
+          isS && savedEntry.state === 'stash'
+            ? equippedIds.includes(id)
               ? 'enabled'
-              : savedEntry.state;
+              : 'disabled'
+            : savedEntry.state;
+        const nextState: ItemOptimizeState =
+          activeStashSS.has(id) && normalizedSavedState === 'disabled'
+            ? 'stash'
+            : equippedIds.includes(id) && normalizedSavedState === 'disabled'
+              ? 'enabled'
+              : normalizedSavedState;
         defaults[id] = {
           state: nextState,
           min,
           max,
         };
       } else if (defaults[id]) {
-        defaults[id]!.state = equippedIds.includes(id)
-          ? 'enabled'
-          : activeStashSS.has(id)
+        defaults[id]!.state =
+          id === 'Judgment Necklace'
             ? 'stash'
-            : 'disabled';
+            : activeStashSS.has(id) && !equippedIds.includes(id)
+              ? 'stash'
+              : 'enabled';
       }
     }
 
-    // 预算默认至少不低于当前装备总核心，避免升级/导入后沿用过小旧预算跑出降配负收益
-    const budget = saved?.budget
+    // 优先使用「我的核心」联动库存；未启用过「我的核心」时沿用原有预算与当前装备下限逻辑
+    const linkedBudget = coreBudgetLink?.readBudget?.() ?? null;
+    const savedMaterialLimits = {
+      ...(saved?.budget?.eCores !== undefined ? { eCores: saved.budget.eCores } : {}),
+      ...(saved?.budget?.vCores !== undefined ? { vCores: saved.budget.vCores } : {}),
+      ...(saved?.budget?.cCores !== undefined ? { cCores: saved.budget.cCores } : {}),
+    };
+    const budget: OptimizeBudgetInput = linkedBudget
       ? {
-          relicCores: Math.max(saved.budget.relicCores, snapshot.totalCores.cores),
-          transmuteCores: Math.max(saved.budget.transmuteCores, snapshot.totalCores.transmuteCores),
+          relicCores: linkedBudget.relicCores,
+          transmuteCores: linkedBudget.transmuteCores,
+          ...savedMaterialLimits,
         }
-      : {
-          relicCores: snapshot.totalCores.cores,
-          transmuteCores: snapshot.totalCores.transmuteCores,
-        };
+      : saved?.budget
+        ? {
+            relicCores: Math.max(saved.budget.relicCores, snapshot.totalCores.cores),
+            transmuteCores: Math.max(saved.budget.transmuteCores, snapshot.totalCores.transmuteCores),
+            ...savedMaterialLimits,
+          }
+        : {
+            relicCores: snapshot.totalCores.cores,
+            transmuteCores: snapshot.totalCores.transmuteCores,
+          };
+
+    const budgetChangedFromPlan =
+      optPlanLoadouts.length > 0 &&
+      optPlanBudget !== null &&
+      (optPlanBudget.relicCores !== budget.relicCores ||
+        optPlanBudget.transmuteCores !== budget.transmuteCores ||
+        optPlanBudget.eCores !== budget.eCores ||
+        optPlanBudget.vCores !== budget.vCores ||
+        optPlanBudget.cCores !== budget.cCores);
+    if (budgetChangedFromPlan) {
+      setOptPlanLoadouts([]);
+      setOptPlanBudget(null);
+      setOptSelectedIdx(0);
+      setOptBaselineLoadout(null);
+      setOptIsUnderBudget(false);
+      setOptPlanContextKey(null);
+    }
 
     setOptEntries(defaults);
     setOptRelicInput(String(budget.relicCores));
     setOptTransmuteInput(String(budget.transmuteCores));
+    setOptEternalInput(budget.eCores !== undefined ? String(budget.eCores) : '');
+    setOptVoidInput(budget.vCores !== undefined ? String(budget.vCores) : '');
+    setOptChaosInput(budget.cCores !== undefined ? String(budget.cCores) : '');
     setOptSide('max');
-    setActiveSheet(optPlanLoadouts.length > 0 ? 'opt-result' : 'opt-config');
-  }, [state.optimization, state.loadout, snapshot.totalCores, setActiveSheet, optPlanLoadouts.length]);
+    setActiveSheet(optPlanLoadouts.length > 0 && !budgetChangedFromPlan ? 'opt-result' : 'opt-config');
+  }, [
+    state.optimization,
+    state.loadout,
+    snapshot.totalCores,
+    setActiveSheet,
+    optPlanLoadouts.length,
+    optPlanBudget,
+    coreBudgetLink,
+  ]);
 
   const reopenOptimizeConfig = useCallback(() => {
     optPausedRef.current = false;
@@ -254,8 +394,13 @@ export function useGearOptimizeController({
     setOptEntries((prev) => {
       const entry = prev[gearId];
       if (!entry) return prev;
-      const nextState = NEXT_OPTIMIZE_STATE[entry.state];
       const isS = WHITELISTED_GEARS[gearId]?.rarity === 'S';
+      // S 装备无混沌融合，不允许切换到「放背包 (stash)」，仅在佩戴与禁用间切换
+      const nextState: ItemOptimizeState = isS
+        ? entry.state === 'enabled'
+          ? 'disabled'
+          : 'enabled'
+        : NEXT_OPTIMIZE_STATE[entry.state];
       const nextMin =
         isS && nextState === 'enabled' && entry.min.base === 0 && entry.max.base === 3
           ? { ...entry.min, base: 3 }
@@ -288,6 +433,41 @@ export function useGearOptimizeController({
     [optSide],
   );
 
+  const handleOptRelicInputChange = useCallback(
+    (next: string) => {
+      setOptRelicInput(next);
+      const parsed = parseNonNegInt(next);
+      if (parsed !== null && parsed <= MAX_CORE_BUDGET_INPUT) {
+        coreBudgetLink?.writeBudget?.({ relicCores: parsed });
+      }
+    },
+    [coreBudgetLink],
+  );
+
+  const handleOptTransmuteInputChange = useCallback(
+    (next: string) => {
+      setOptTransmuteInput(next);
+      const parsed = parseNonNegInt(next);
+      if (parsed !== null && parsed <= MAX_CORE_BUDGET_INPUT) {
+        coreBudgetLink?.writeBudget?.({ transmuteCores: parsed });
+      }
+    },
+    [coreBudgetLink],
+  );
+
+  const resetOptBudget = useCallback(() => {
+    const linkedBudget = coreBudgetLink?.readBudget?.() ?? null;
+    const nextRelic = linkedBudget ? linkedBudget.relicCores : snapshot.totalCores.cores;
+    const nextTransmute = linkedBudget
+      ? linkedBudget.transmuteCores
+      : snapshot.totalCores.transmuteCores;
+    setOptRelicInput(String(nextRelic));
+    setOptTransmuteInput(String(nextTransmute));
+    setOptEternalInput('');
+    setOptVoidInput('');
+    setOptChaosInput('');
+  }, [coreBudgetLink, snapshot.totalCores.cores, snapshot.totalCores.transmuteCores]);
+
   const startOptimize = useCallback(async () => {
     const relicCores = parseNonNegInt(optRelicInput);
     const transmuteCores = parseNonNegInt(optTransmuteInput);
@@ -301,6 +481,21 @@ export function useGearOptimizeController({
       return;
     }
 
+    const parseOptionalMaterial = (raw: string): { ok: true; value: number | undefined } | { ok: false } => {
+      const trimmed = raw.trim();
+      if (trimmed === '') return { ok: true, value: undefined };
+      const parsed = parseNonNegInt(trimmed);
+      if (parsed === null || parsed > MAX_CORE_BUDGET_INPUT) return { ok: false };
+      return { ok: true, value: parsed };
+    };
+    const eRes = parseOptionalMaterial(optEternalInput);
+    const vRes = parseOptionalMaterial(optVoidInput);
+    const cRes = parseOptionalMaterial(optChaosInput);
+    if (!eRes.ok || !vRes.ok || !cRes.ok) {
+      platform.feedback.toast(`材料上限需在 0 ~ ${MAX_CORE_BUDGET_INPUT} 之间，留空表示不限`);
+      return;
+    }
+
     const emptySlot = SIO_SLOT_ORDER.find(
       (slot) => !DAMAGE_SLOT_OPTIONS[slot].some((id) => optEntries[id]?.state === 'enabled'),
     );
@@ -310,30 +505,86 @@ export function useGearOptimizeController({
     }
 
     const entriesSnapshot = cloneItemOptimizeMap(optEntries);
-    const budget: OptimizeBudgetInput = { relicCores, transmuteCores };
+    const budget: OptimizeBudgetInput = {
+      relicCores,
+      transmuteCores,
+      ...(eRes.value !== undefined ? { eCores: eRes.value } : {}),
+      ...(vRes.value !== undefined ? { vCores: vRes.value } : {}),
+      ...(cRes.value !== undefined ? { cCores: cRes.value } : {}),
+    };
     const baselineLoadoutSnapshot = state.loadout;
     persistState({ ...state, optimization: { entries: entriesSnapshot, budget } });
+    coreBudgetLink?.writeBudget?.({ relicCores, transmuteCores });
 
     const runId = ++optRunIdRef.current;
     const startedAt = nowMs();
     optPausedRef.current = false;
     setOptPaused(false);
-    setOptProgress(0);
+    setOptProgress(4);
+    setOptStageText('正在筛选部位候选方案');
     setOptElapsedMs(0);
     setActiveSheet('opt-running');
 
+    // 平滑动画驱动器：避免求解器在 50~150ms 内快速收敛时 React 批处理导致进度条“直接跳过”
+    let realPct = 0;
+    let visualPct = 4;
+    let hasStageFromSolver = false;
+    const smoothTimer = setInterval(() => {
+      if (optRunIdRef.current !== runId) {
+        clearInterval(smoothTimer);
+        return;
+      }
+      if (optPausedRef.current) return;
+
+      const cap = realPct >= 100 ? 100 : Math.max(realPct, 28);
+      if (visualPct < cap) {
+        const step =
+          realPct >= 100
+            ? Math.max(12, Math.ceil((100 - visualPct) * 0.45))
+            : visualPct < realPct
+              ? Math.max(3, Math.ceil((realPct - visualPct) * 0.35))
+              : 2;
+        visualPct = Math.min(cap, visualPct + step);
+        setOptProgress(Math.round(visualPct));
+        if (!hasStageFromSolver && realPct < 100) {
+          if (visualPct >= 16) {
+            setOptStageText('正在进行核心与神炼方案对比');
+          }
+        }
+      }
+      setOptElapsedMs(Math.round(nowMs() - startedAt));
+    }, 50);
+
     try {
+      // 让出主线程 40ms，确保视图层先完成从「优化设置」到「进度条界面」的渲染切换后再开始计算
+      await new Promise((r) => setTimeout(r, 40));
+      if (optRunIdRef.current !== runId) {
+        clearInterval(smoothTimer);
+        return;
+      }
+
       const res = await runOptimizer(
         {
           currentLoadout: baselineLoadoutSnapshot,
           context: evalContext,
           itemEntries: entriesSnapshot,
-          budget: { ...budget, eCores: 99999, vCores: 99999, cCores: 99999 },
+          budget: {
+            relicCores: budget.relicCores,
+            transmuteCores: budget.transmuteCores,
+            eCores: budget.eCores ?? 1e9,
+            vCores: budget.vCores ?? 1e9,
+            cCores: budget.cCores ?? 1e9,
+            strictZeroMaterialLimits: true,
+          },
           topN: 5,
           generateCurve: false,
-          onProgress: (pct) => {
+          onProgress: (pct, stageText) => {
             if (optRunIdRef.current === runId) {
-              setOptProgress(pct);
+              realPct = Math.max(realPct, pct);
+              if (stageText) {
+                hasStageFromSolver = true;
+                setOptStageText(stageText);
+              }
               setOptElapsedMs(Math.round(nowMs() - startedAt));
             }
           },
@@ -345,7 +596,27 @@ export function useGearOptimizeController({
         },
       );
 
-      if (!res || optRunIdRef.current !== runId) return;
+      if (!res || optRunIdRef.current !== runId) {
+        clearInterval(smoothTimer);
+        return;
+      }
+
+      // 确保进度条有完整可见的推进动画至 100% 再切入结果页
+      realPct = 100;
+      setOptStageText('正在生成推荐配装');
+      const minAnimMs = 520;
+      while (optRunIdRef.current === runId && (visualPct < 100 || nowMs() - startedAt < minAnimMs)) {
+        await new Promise((r) => setTimeout(r, 50));
+        if (optRunIdRef.current !== runId) {
+          clearInterval(smoothTimer);
+          return;
+        }
+      }
+      clearInterval(smoothTimer);
+      if (optRunIdRef.current !== runId) return;
+      setOptProgress(100);
+      await new Promise((r) => setTimeout(r, 140));
+      if (optRunIdRef.current !== runId) return;
 
       const validPlans: OptimizeResultPreview[] = [];
       for (const build of res.topBuilds) {
@@ -357,7 +628,10 @@ export function useGearOptimizeController({
         const nextSnapshot = evaluateDamageSnapshot(loadout, evalContext);
         if (
           nextSnapshot.totalCores.cores > budget.relicCores ||
-          nextSnapshot.totalCores.transmuteCores > budget.transmuteCores
+          nextSnapshot.totalCores.transmuteCores > budget.transmuteCores ||
+          (budget.eCores !== undefined && nextSnapshot.totalCores.eCores > budget.eCores) ||
+          (budget.vCores !== undefined && nextSnapshot.totalCores.vCores > budget.vCores) ||
+          (budget.cCores !== undefined && nextSnapshot.totalCores.cCores > budget.cCores)
         ) {
           continue;
         }
@@ -375,18 +649,27 @@ export function useGearOptimizeController({
       setOptBaselineLoadout(baselineLoadoutSnapshot);
       setOptIsUnderBudget(
         budget.relicCores < res.baseline.totalCores.cores ||
-          budget.transmuteCores < res.baseline.totalCores.transmuteCores,
+          budget.transmuteCores < res.baseline.totalCores.transmuteCores ||
+          (budget.eCores !== undefined && budget.eCores < res.baseline.totalCores.eCores) ||
+          (budget.vCores !== undefined && budget.vCores < res.baseline.totalCores.vCores) ||
+          (budget.cCores !== undefined && budget.cCores < res.baseline.totalCores.cCores),
       );
+      setOptPlanContextKey(currentContextKey);
       setOptElapsedMs(Math.round(nowMs() - startedAt));
       setActiveSheet('opt-result');
     } catch {
       if (optRunIdRef.current === runId) {
         setActiveSheet('opt-error');
       }
+    } finally {
+      clearInterval(smoothTimer);
     }
   }, [
     optRelicInput,
     optTransmuteInput,
+    optEternalInput,
+    optVoidInput,
+    optChaosInput,
     optEntries,
     state,
     evalContext,
@@ -394,6 +677,8 @@ export function useGearOptimizeController({
     setActiveSheet,
     platform,
     runOptimizer,
+    currentContextKey,
+    coreBudgetLink,
   ]);
 
   const applyOptimizeResult = useCallback(
@@ -430,10 +715,18 @@ export function useGearOptimizeController({
     setOptSide,
     optEntries,
     optRelicInput,
-    setOptRelicInput,
+    setOptRelicInput: handleOptRelicInputChange,
     optTransmuteInput,
-    setOptTransmuteInput,
+    setOptTransmuteInput: handleOptTransmuteInputChange,
+    optEternalInput,
+    setOptEternalInput,
+    optVoidInput,
+    setOptVoidInput,
+    optChaosInput,
+    setOptChaosInput,
+    resetOptBudget,
     optProgress,
+    optStageText,
     optElapsedMs,
     optPaused,
     optResult,
@@ -441,6 +734,7 @@ export function useGearOptimizeController({
     optSelectedIdx,
     setOptSelectedIdx,
     optAppliedIdx,
+    optIsAtBaseline,
     optBaselineLoadout,
     optIsUnderBudget,
     cancelRunningOptimize,

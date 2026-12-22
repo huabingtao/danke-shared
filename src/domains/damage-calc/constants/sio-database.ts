@@ -4,6 +4,7 @@
  */
 
 import type { GearSlotType, StatMap } from './gear-whitelist';
+import type { SioGameMode } from '../types/account-profile';
 
 export const MATCH_DURATION = 180;
 export const REVIVAL_INV_DURATION = 2;
@@ -78,40 +79,55 @@ export interface SioTransmuteCondition {
   cd: 10 | 15;
   skills?: readonly string[];
   crit?: boolean;
+  /** 纯首领战（远征/回响）中均无法触发（如击杀小怪） */
+  bossUnavailable?: boolean;
+  /** 仅远征模式（LME）中无法触发，回响（EE）可正常触发（如拾取经验豆） */
+  lmeUnavailable?: boolean;
 }
 
 /**
- * 1:1 复刻 mod 151404 TRANSMUTE_CONDITIONS（全 6 部位，含 Boots 冰霜战靴）
+ * 1:1 依据 5.5.0 官方解包表 SurpassLevel.csv + SurpassTrigger.csv 的全 6 部位完整触发条件（每部位 5 项：1/1/2/6/10 星解锁）
  */
 export const SIO_TRANSMUTE_CONDITIONS: Record<GearSlotType, readonly SioTransmuteCondition[]> = {
   Weapon: [
     { level: 1, icon: 'items/twin_lance_v', cd: 15 },
+    { level: 1, icon: 'skill/forcefield_mode_e', cd: 15, skills: ['Forcefield Mode', 'Forcefield'] },
+    { level: 2, icon: 'monster_boss', cd: 15, bossUnavailable: true },
     { level: 6, icon: 'skill/drone_mode_e', cd: 10, skills: ['Drone Mode', 'Drone'] },
     { level: 10, icon: 'items/twin_lance_e', cd: 10 },
   ],
   Armor: [
     { level: 1, icon: 'stats/shield_up', cd: 15 },
-    { level: 6, icon: 'skill/lightning_mode_e', cd: 10, skills: ['Lightning Mode'] },
+    { level: 1, icon: 'skill/boomerang_mode_e', cd: 15, skills: ['Boomerang Mode', 'Boomerang'] },
+    { level: 2, icon: 'stats/shield_percent', cd: 15 },
+    { level: 6, icon: 'skill/lightning_mode_e', cd: 10, skills: ['Lightning Mode', 'Lightning'] },
     { level: 10, icon: 'stats/shield_percent', cd: 10 },
   ],
   Necklace: [
     { level: 1, icon: 'items/judgment_necklace', cd: 15 },
-    { level: 6, icon: 'skill/durian_mode_e', cd: 10, skills: ['Durian Mode'] },
-    { level: 10, icon: 'star_2', cd: 10 },
+    { level: 1, icon: 'skill/soccer_mode_e', cd: 15, skills: ['Soccer Mode', 'Soccer Ball'] },
+    { level: 2, icon: 'exp_bean', cd: 15, lmeUnavailable: true },
+    { level: 6, icon: 'skill/durian_mode_e', cd: 10, skills: ['Durian Mode', 'Durian'] },
+    { level: 10, icon: 'lv20_badge', cd: 10 },
   ],
   Belt: [
     { level: 1, icon: 'items/stardust_sash', cd: 15 },
-    { level: 6, icon: 'skill/drill_shot_mode_e', cd: 10, skills: ['Drill Shot Mode'] },
+    { level: 1, icon: 'skill/rocket_mode_e', cd: 15, skills: ['Rocket Mode', 'Rocket', 'RPG'] },
+    { level: 2, icon: 'items/stardust_sash', cd: 15 },
+    { level: 6, icon: 'skill/drill_shot_mode_e', cd: 10, skills: ['Drill Shot Mode', 'Drill Shot'] },
     { level: 10, icon: 'pets/skills/atk', cd: 10 },
   ],
   Gloves: [
-    { level: 1, icon: 'skill/guardian_mode_e', cd: 15, skills: ['Guardian Mode'] },
+    { level: 1, icon: 'monster_boss', cd: 15, bossUnavailable: true },
+    { level: 1, icon: 'skill/guardian_mode_e', cd: 15, skills: ['Guardian Mode', 'Guardian'] },
     { level: 2, icon: 'pets/skills/motivation', cd: 15, crit: true },
-    { level: 6, icon: 'skill/laser_mode_e', cd: 10, skills: ['Laser Mode'] },
+    { level: 6, icon: 'skill/laser_mode_e', cd: 10, skills: ['Laser Mode', 'Laser'] },
     { level: 10, icon: 'pets/skills/motivation', cd: 10, crit: true },
   ],
   Boots: [
     { level: 1, icon: 'items/glacial_warboots', cd: 15 },
+    { level: 1, icon: 'skill/brick_mode_e', cd: 15, skills: ['Brick Mode', 'Brick'] },
+    { level: 2, icon: 'skill/ice_arrow', cd: 15 },
     { level: 6, icon: 'skill/molotov_mode_e', cd: 10, skills: ['Molotov Mode', 'Molotov'] },
     { level: 10, icon: 'mine_crystal', cd: 10 },
   ],
@@ -124,13 +140,19 @@ export const SIO_TRANSMUTE_CONDITIONS: Record<GearSlotType, readonly SioTransmut
 export function allowedTransmuteConditions(
   slot: GearSlotType,
   xLevel: number,
-  hasSkill: (skillName: string) => boolean
+  hasSkill: (skillName: string) => boolean,
+  gameMode: SioGameMode = 'lme'
 ): Array<SioTransmuteCondition & { key: number }> {
   const list = SIO_TRANSMUTE_CONDITIONS[slot] ?? [];
   const result: Array<SioTransmuteCondition & { key: number }> = [];
   for (let i = 0; i < list.length; i++) {
     const cond = list[i];
-    if (cond.level <= xLevel && (!cond.skills || cond.skills.some(hasSkill))) {
+    if (
+      cond.level <= xLevel &&
+      !cond.bossUnavailable &&
+      !(cond.lmeUnavailable && gameMode !== 'ee') &&
+      (!cond.skills || cond.skills.some(hasSkill))
+    ) {
       result.push({ ...cond, key: i });
     }
   }
@@ -141,15 +163,29 @@ export function bestTransmuteCondition(
   slot: GearSlotType,
   xLevel: number,
   hasSkill: (skillName: string) => boolean,
-  noCrit = false
+  noCrit = false,
+  gameMode: SioGameMode = 'lme'
 ): number {
-  const allowed = allowedTransmuteConditions(slot, xLevel, hasSkill);
+  const allowed = allowedTransmuteConditions(slot, xLevel, hasSkill, gameMode);
   let best: (SioTransmuteCondition & { key: number }) | null = null;
   for (let i = 0; i < allowed.length; i++) {
     const cand = allowed[i];
     if (noCrit && cand.crit) continue;
-    if (!best || cand.cd <= best.cd) {
+    if (!best) {
       best = cand;
+      continue;
+    }
+    if (cand.cd < best.cd) {
+      best = cand;
+    } else if (cand.cd === best.cd) {
+      // 同冷却优先选择无前置技能依赖（自带/通用）或更高阶无条件触发项
+      const bestHasSkill = Boolean(best.skills?.length);
+      const candHasSkill = Boolean(cand.skills?.length);
+      if (bestHasSkill && !candHasSkill) {
+        best = cand;
+      } else if (bestHasSkill === candHasSkill && cand.level >= 10) {
+        best = cand;
+      }
     }
   }
   return best ? best.key : -1;

@@ -1,17 +1,14 @@
 /**
- * 《弹壳特攻队》特工分配优化器（SIO 同款精确星级组合 + 同调区间内寻优 + 时间片异步调度）
+ * 《弹壳特攻队》特工分配优化器（SIO 1:1 联合搜索 + 帕累托/Matrix DP + 双速模式）
  * 核心业务约束：
  * 1. 特工觉醒核心：按账号所有核心总数（含已投入）全局重分配（覆盖 S/SP/普通觉醒 + 同调 + 矩阵）。
  * 2. S 特工碎片：自动叠加上阵/已投入的 S 碎片 + 背包剩余 S 碎片，S 特工支持完全重置重分配。
  * 3. SP 特工碎片：SP 特工不可重置降星（严格保持 stars >= 当前星级），仅用背包剩余 SP 碎片向上升星。
- * 4. 协同槽严格排除 SP 特工（只允许 S + 普通）；所有有协同词条的特工无截断全量配对并双向评估左右槽。
+ * 4. 协同槽严格排除 SP 特工（只允许 S + 普通）；同人同时出现在同调与连携槽时共用星级、不重复扣费。
  * 5. 同调等级严格落在 [minHarmonyLevel, maxHarmonyLevel] 区间内，绝不越界。
+ * 6. 默认 speedMode='fast'（SIO 同款激进剪枝）；单测/高精度场景可传 speedMode='normal'。
  */
 
-import {
-  GEAR_SLOT_ORDER,
-  WHITELISTED_GEARS,
-} from '../constants/gear-whitelist';
 import {
   ALL_HERO_IDS,
   AWAKENING_CORES_COUNT_CUMULATED,
@@ -19,8 +16,10 @@ import {
   DEFAULT_SURVIVOR_OPT_MAIN_IDS,
   HARMONY_LEVEL_STATS,
   HERO_DATABASE,
+  isTeamworkEligibleHero,
   MATRIX_CORES_COUNT_CUMULATED,
   MATRIX_DATABASE,
+  MATRIX_MAX_LEVEL,
   SHARDS_COUNT_CUMULATED,
   SYNERGY_ELIGIBLE_HERO_IDS,
   SYNERGY_MILESTONE_LEVELS,
@@ -28,28 +27,20 @@ import {
   UI_VISIBLE_HERO_IDS,
   type SurvivorHeroId,
 } from '../constants/hero-database';
-import { STAT_INDEX, createStatBuffer, type StatKey } from '../constants/stat-keys';
 import {
-  aggregateSurvivors,
   calcHarmonyLevels,
   calcSingleHeroCost,
   calcSurvivorResourceSummary,
   calcTeamworkSlotCount,
   resolveMatrixSquadState,
 } from '../engine/hero-eval';
-import {
-  computeSlotStaticStats,
-  createFastEvalWorkspace,
-  evaluateBufferExact,
-  evaluateLoadout,
-  type CombatContext,
-  type LoadoutMap,
-} from '../engine/multiplier';
-import { sumThresholdStats } from '../engine/stat-vector';
-import { resolveCombatRuntime } from '../engine/subsystems';
-import { createEmptyAccountProfile, type HeroEntryConfig } from '../types/account-profile';
+import type { CombatContext, LoadoutMap } from '../engine/multiplier';
+import type { HeroEntryConfig } from '../types/account-profile';
 import { nowMs } from '../utils/now';
+import { createFastHeroEvaluator } from './survivor-fast-eval';
 import { runGeneratorTimeSliced, type TimeSliceOptions } from './time-sliced-runner';
+
+export type SurvivorOptimizerSpeedMode = 'fast' | 'normal';
 
 export interface SurvivorOptimizeInput {
   loadout: LoadoutMap;
@@ -76,6 +67,8 @@ export interface SurvivorOptimizeInput {
   synergyPool: readonly SurvivorHeroId[];
   teamworkPool: readonly SurvivorHeroId[];
   topN?: number;
+  /** 搜索速度档位：默认 'fast'（对齐 SIO 默认） */
+  speedMode?: SurvivorOptimizerSpeedMode;
 }
 
 export interface SurvivorOptimizeProgress {
@@ -115,11 +108,54 @@ export interface SurvivorOptimizeResult {
   elapsedMs: number;
 }
 
-const S_TRIO_STARS = [5, 6, 7, 8, 9, 10, 11, 12, 13, 14] as const;
-const COMMON_TRIO_STARS = [5, 6, 7, 8, 9, 10, 11, 12] as const;
-const SP_MILESTONES = [5, 6, 7, 8, 9, 10, 11, 12] as const;
-const S_TEAMWORK_MILESTONES = [5, 6, 7, 8, 10, 12, 14] as const;
-const MATRIX_RED_THRESHOLDS = new Set<number>(MATRIX_DATABASE.map((m) => m.needStars));
+interface StarChoice {
+  stars: number;
+  cores: number;
+  sShards: number;
+  spShards: number;
+}
+
+interface BenchUpgradePlan {
+  mask: number;
+  shards: number;
+  stars: Int8Array; // indexed by S_HERO_IDS position (0..5)
+  atkHeroPct: number;
+}
+
+interface MatrixDpPlan {
+  stars: number[];
+  cores: number;
+  shards: number;
+  level: number;
+  statsId: number;
+}
+
+interface MatrixDpResult {
+  names: SurvivorHeroId[];
+  indices: number[];
+  plans: MatrixDpPlan[];
+}
+
+interface HeapBuildEntry {
+  mainIdx: number;
+  leftIdx: number;
+  rightIdx: number;
+  teamworkIds: SurvivorHeroId[];
+  synergyLevel: number;
+  matrixLevel: number;
+  matrixCores: number;
+  stars: Int32Array;
+  score: number;
+  awakeningCoresUsed: number;
+  sShardsUsed: number;
+  spShardsAdded: number;
+  tieKey: string;
+}
+
+const S_COUNT = S_HERO_IDS.length;
+const MATRIX_CACHE_LIMIT = 4096;
+const SCORE_EPS = 1e-12;
+const MATRIX_RED_NEED: readonly number[] = MATRIX_DATABASE.map((m) => m.needStars);
 
 function sanitizeHeroStar(id: SurvivorHeroId, value: number | undefined): number {
   const def = HERO_DATABASE[id];
@@ -138,153 +174,246 @@ function buildHeroesMap(stars: Record<SurvivorHeroId, number>): Record<string, H
   return out;
 }
 
-function getHeroTrioStars(id: SurvivorHeroId, minStar: number): number[] {
-  const def = HERO_DATABASE[id];
-  const raw = def.rarity === 'S' ? S_TRIO_STARS : COMMON_TRIO_STARS;
-  const out: number[] = [];
-  if (minStar >= 0 && minStar <= def.starsLimit) {
-    out.push(minStar);
+function compareBuildBetter(a: HeapBuildEntry, b: HeapBuildEntry): number {
+  const diff = a.score - b.score;
+  const tol = SCORE_EPS * Math.max(1, Math.abs(a.score), Math.abs(b.score));
+  if (Math.abs(diff) > tol) return diff > 0 ? 1 : -1;
+  if (a.awakeningCoresUsed !== b.awakeningCoresUsed) {
+    return a.awakeningCoresUsed < b.awakeningCoresUsed ? 1 : -1;
   }
-  for (let i = 0; i < raw.length; i++) {
-    const st = raw[i];
-    if (st >= minStar && st <= def.starsLimit && !out.includes(st)) {
-      out.push(st);
-    }
+  if (a.sShardsUsed !== b.sShardsUsed) {
+    return a.sShardsUsed < b.sShardsUsed ? 1 : -1;
   }
-  out.sort((a, b) => a - b);
-  return out;
-}
-
-function getHeroExtraMilestones(id: SurvivorHeroId, minStar: number): number[] {
-  const def = HERO_DATABASE[id];
-  const raw =
-    def.rarity === 'S'
-      ? S_TEAMWORK_MILESTONES
-      : def.rarity === 'SP'
-        ? SP_MILESTONES
-        : COMMON_TRIO_STARS;
-  const out: number[] = [];
-  if (minStar >= 0 && minStar <= def.starsLimit) out.push(minStar);
-  for (let i = 0; i < raw.length; i++) {
-    const st = raw[i];
-    if (st >= minStar && st <= def.starsLimit && !out.includes(st)) {
-      out.push(st);
-    }
+  if (a.tieKey !== b.tieKey) {
+    return a.tieKey < b.tieKey ? 1 : -1;
   }
-  out.sort((a, b) => a - b);
-  return out;
-}
-
-interface LineupCandidate {
-  mainId: SurvivorHeroId;
-  leftId: SurvivorHeroId;
-  rightId: SurvivorHeroId;
-  /** 有序候选连携槽列表（最多 4 格，实际按 calcTeamworkSlotCount(mainStars) 截取生效） */
-  teamworkIds: SurvivorHeroId[];
-}
-
-function toTeamworkRecord(ids: readonly SurvivorHeroId[]): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (let i = 0; i < ids.length; i++) {
-    out[String(i)] = ids[i];
-  }
-  return out;
-}
-
-function generateTeamworkCombosForMain(
-  pool: readonly SurvivorHeroId[],
-  currentTeamwork: readonly SurvivorHeroId[],
-  baseStars: Record<SurvivorHeroId, number>,
-  mainId: SurvivorHeroId,
-): SurvivorHeroId[][] {
-  const rawUnique = Array.from(
-    new Set(pool.filter((id) => id in HERO_DATABASE && id !== mainId)),
-  );
-  // 伏尔甘/多纳泰罗不占连携格即可全局生效，候选充足时优先把连携格留给必须上槽的强力特工
-  const nonGlobal = rawUnique.filter((id) => id !== 'Vulcan' && id !== 'Donatello');
-  const unique = nonGlobal.length >= 4 ? nonGlobal : rawUnique;
-
-  if (unique.length === 0) {
-    return [currentTeamwork.filter((id) => id !== mainId).slice(0, 4)];
-  }
-
-  const priorityScore = (id: SurvivorHeroId): number => {
-    let sc = baseStars[id] ?? 0;
-    if (currentTeamwork.includes(id)) sc += 25;
-    if (id === 'Taloxa' || id === 'Venato') sc += 22;
-    if (id === 'Raphael' || id === 'Michelangelo' || id === 'Nezha' || id === 'Loki') {
-      sc += 21;
-    }
-    if (id === 'Master Yang' || id === 'Metalia' || id === 'Joey') sc += 16;
-    if (id === 'Elaine') sc += 14;
-    if (id === 'King' || id === 'Worm' || id === 'Common') sc += 8;
-    return sc;
-  };
-
-  const sorted = [...unique].sort((a, b) => priorityScore(b) - priorityScore(a));
-  if (sorted.length <= 4) {
-    return [sorted];
-  }
-
-  const trimmed = sorted.slice(0, 7);
-  const combos: SurvivorHeroId[][] = [];
-  const seen = new Set<string>();
-
-  const pushCombo = (arr: SurvivorHeroId[]) => {
-    const uniq = Array.from(new Set(arr)).slice(0, 4);
-    if (uniq.length === 0) return;
-    const key = [...uniq].sort().join('|');
-    if (seen.has(key)) return;
-    seen.add(key);
-    // 保持按价值降序，确保 12~13★ 取前 3 格、14★ 觉8 展开全部 4 格均是最优顺序
-    uniq.sort((a, b) => priorityScore(b) - priorityScore(a));
-    combos.push(uniq);
-  };
-
-  const curValid = currentTeamwork.filter((id) => unique.includes(id));
-  if (curValid.length >= 4) {
-    pushCombo(curValid.slice(0, 4));
-  } else if (curValid.length > 0) {
-    const fill = sorted.filter((id) => !curValid.includes(id));
-    pushCombo([...curValid, ...fill].slice(0, 4));
-  }
-
-  for (let i = 0; i < trimmed.length; i++) {
-    for (let j = i + 1; j < trimmed.length; j++) {
-      for (let k = j + 1; k < trimmed.length; k++) {
-        for (let l = k + 1; l < trimmed.length; l++) {
-          pushCombo([trimmed[i], trimmed[j], trimmed[k], trimmed[l]]);
-          if (combos.length >= 20) return combos;
-        }
-      }
-    }
-  }
-  return combos;
+  return 0;
 }
 
 /**
- * 构建协同槽候选列表（严格排除 SP；完整保留全部有协同词条的特工，绝不截断丢弃凛音/塔洛西娅等）
+ * 打包除主战外的 4 个最高红星值为 16-bit 整数（对齐 SIO en()）
  */
-function buildHarmonyCandidates(
-  synergyPool: readonly SurvivorHeroId[],
-  baseStars: Record<SurvivorHeroId, number>,
-): SurvivorHeroId[] {
-  const rawSynPool = (
-    synergyPool.length > 0 ? synergyPool : SYNERGY_ELIGIBLE_HERO_IDS
-  ).filter((id) => id in HERO_DATABASE && HERO_DATABASE[id].rarity !== 'SP');
-
-  const unique = Array.from(new Set(rawSynPool));
-  const withHarmony = unique.filter((id) => id in HARMONY_LEVEL_STATS);
-  const withoutHarmony = unique
-    .filter((id) => !(id in HARMONY_LEVEL_STATS))
-    .sort((a, b) => (baseStars[b] ?? 0) - (baseStars[a] ?? 0));
-
-  // 有协同词条的全部保留（最多 8 个），无协同词条的普通特工最多补 1 个高星代表即可
-  const result = [...withHarmony];
-  if (withoutHarmony.length > 0 && result.length < 9) {
-    result.push(withoutHarmony[0]);
+function packTop4Red(packed: number, val: number): number {
+  let out = 0;
+  let cur = val;
+  for (let shift = 12; shift >= 0; shift -= 4) {
+    const slot = (packed >> shift) & 15;
+    out |= Math.max(cur, slot) << shift;
+    cur = Math.min(cur, slot);
   }
-  return result;
+  return out;
+}
+
+function unpackTop4Sum(packed: number): number {
+  let sum = 0;
+  for (let shift = 12; shift >= 0; shift -= 4) {
+    sum += (packed >> shift) & 15;
+  }
+  return sum;
+}
+
+function resolveMatrixRedLevelForStars(
+  stars: Int32Array,
+  heroIndex: Record<SurvivorHeroId, number>,
+  mainId: SurvivorHeroId,
+  maxFundedMatrixLv: number,
+): number {
+  let sixCount = 0;
+  let mainRed = 0;
+  let top4 = 0;
+  for (let i = 0; i < S_COUNT; i++) {
+    const id = S_HERO_IDS[i];
+    const st = Math.min(stars[heroIndex[id]], HERO_DATABASE[id].starsLimit);
+    if (st >= 6) sixCount++;
+    const red = Math.max(0, st - 6);
+    if (id === mainId) mainRed = red;
+    else top4 = packTop4Red(top4, red);
+  }
+  if (sixCount < 3) return 0;
+  const totalRed = mainRed + unpackTop4Sum(top4);
+  let lv = 0;
+  for (let m = 0; m < MATRIX_RED_NEED.length; m++) {
+    const mlv = m + 1;
+    if (mlv <= maxFundedMatrixLv && MATRIX_RED_NEED[m] <= totalRed) lv = mlv;
+  }
+  return lv;
+}
+
+function makeStarChoice(id: SurvivorHeroId, stars: number, baseStars: number): StarChoice {
+  const def = HERO_DATABASE[id];
+  const cur = calcSingleHeroCost(id, baseStars);
+  const nxt = calcSingleHeroCost(id, stars);
+  if (def.rarity === 'S') {
+    // S 特工可重置：按绝对累计消耗计算
+    return { stars, cores: nxt.cores, sShards: nxt.shards, spShards: 0 };
+  }
+  if (def.rarity === 'SP') {
+    // SP 特工不可降星：核心按绝对累计计入全局核心池，SP 碎片按增量计入 remainSpShards
+    return {
+      stars,
+      cores: nxt.cores,
+      sShards: 0,
+      spShards: Math.max(0, nxt.shards - cur.shards),
+    };
+  }
+  // 普通特工：不耗 S/SP 碎片，仅核心计入全局池
+  return { stars, cores: nxt.cores, sShards: 0, spShards: 0 };
+}
+
+function getMainStarChoices(id: SurvivorHeroId, curStars: number): StarChoice[] {
+  const def = HERO_DATABASE[id];
+  const minSt =
+    def.rarity === 'SP'
+      ? curStars
+      : def.rarity === 'Common'
+        ? Math.min(6, curStars)
+        : curStars >= 1
+          ? 1
+          : 0;
+  const raw =
+    def.rarity === 'S'
+      ? [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+      : def.rarity === 'SP'
+        ? [5, 6, 7, 8, 9, 10, 11, 12]
+        : [5, 6, 7, 8, 9, 10, 11, 12];
+  const set = new Set<number>();
+  if (minSt <= def.starsLimit) set.add(minSt);
+  for (const st of raw) {
+    if (st >= minSt && st <= def.starsLimit) set.add(st);
+  }
+  return Array.from(set)
+    .sort((a, b) => a - b)
+    .map((st) => makeStarChoice(id, st, curStars))
+    .sort((a, b) => a.cores - b.cores || a.stars - b.stars);
+}
+
+function getHarmonyStarChoices(id: SurvivorHeroId, curStars: number): StarChoice[] {
+  const def = HERO_DATABASE[id];
+  const minSt =
+    def.rarity === 'SP'
+      ? curStars
+      : def.rarity === 'Common'
+        ? Math.min(6, curStars)
+        : curStars >= 1
+          ? 1
+          : 0;
+  const raw = def.rarity === 'S' ? [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14] : [5, 6, 7, 8, 9, 10, 11, 12];
+  const set = new Set<number>();
+  if (minSt <= def.starsLimit) set.add(minSt);
+  for (const st of raw) {
+    if (st >= minSt && st <= def.starsLimit) set.add(st);
+  }
+  return Array.from(set)
+    .sort((a, b) => a - b)
+    .map((st) => makeStarChoice(id, st, curStars))
+    .sort((a, b) => a.cores - b.cores || a.stars - b.stars);
+}
+
+function getTeamworkStarChoices(id: SurvivorHeroId, curStars: number): StarChoice[] {
+  const def = HERO_DATABASE[id];
+  const minSt = def.rarity === 'SP' ? Math.max(curStars, 7) : 7;
+  const raw =
+    def.rarity === 'S'
+      ? [7, 8, 10, 12, 14]
+      : def.rarity === 'SP'
+        ? [7, 8, 10, 12]
+        : [7, 8, 10, 12];
+  const set = new Set<number>();
+  if (def.rarity === 'SP' && curStars >= 7 && curStars <= def.starsLimit) {
+    set.add(curStars);
+  }
+  for (const st of raw) {
+    if (st >= minSt && st <= def.starsLimit) set.add(st);
+  }
+  return Array.from(set)
+    .sort((a, b) => a - b)
+    .map((st) => makeStarChoice(id, st, curStars))
+    .sort((a, b) => a.cores - b.cores || a.stars - b.stars);
+}
+
+function getExtraSpStarChoices(id: SurvivorHeroId, curStars: number): StarChoice[] {
+  const def = HERO_DATABASE[id];
+  const set = new Set<number>([curStars]);
+  for (const st of [5, 7, 8, 10, 12]) {
+    if (st > curStars && st <= def.starsLimit) set.add(st);
+  }
+  return Array.from(set)
+    .sort((a, b) => a - b)
+    .map((st) => makeStarChoice(id, st, curStars))
+    .sort((a, b) => a.cores - b.cores || a.spShards - b.spShards || a.stars - b.stars);
+}
+
+/**
+ * 构建非 Matrix 模式下的 S 特工 1~5★ 帕累托支配表（对齐 SIO le()）
+ * 仅保留 S 特工 0 / 1 / 5 星的碎片升级组合（0 核心消耗），按 shards 升序。
+ */
+function buildBenchSParetoTable(
+  unlockedSMask: number,
+): (mask: number, remShards: number) => BenchUpgradePlan[] {
+  const sCost1 = SHARDS_COUNT_CUMULATED.S[1];
+  const sCost5 = SHARDS_COUNT_CUMULATED.S[5];
+
+  let all: BenchUpgradePlan[] = [
+    { mask: 0, shards: 0, stars: new Int8Array(S_COUNT), atkHeroPct: 0 },
+  ];
+
+  for (let i = 0; i < S_COUNT; i++) {
+    const bit = 1 << i;
+    const extraTo5 = (unlockedSMask & bit) !== 0 ? sCost5 - sCost1 : sCost5;
+    const next: BenchUpgradePlan[] = [];
+    for (let j = 0; j < all.length; j++) {
+      const p = all[j];
+      next.push(p);
+      // 5★ 仅增加 +8% atkHeroPercent
+      const st5 = new Int8Array(p.stars);
+      st5[i] = 5;
+      next.push({
+        mask: p.mask | bit,
+        shards: p.shards + extraTo5,
+        stars: st5,
+        atkHeroPct: p.atkHeroPct + 8,
+      });
+    }
+    all = next;
+  }
+
+  all.sort((a, b) => a.shards - b.shards || b.atkHeroPct - a.atkHeroPct);
+
+  const cache: Array<Array<{ shards: number; plans: BenchUpgradePlan[] }> | undefined> = new Array(
+    1 << S_COUNT,
+  );
+
+  return (mask: number, remShards: number): BenchUpgradePlan[] => {
+    let entries = cache[mask];
+    if (!entries) {
+      entries = [];
+      let bestAtk = -1;
+      for (let i = 0; i < all.length; i++) {
+        const p = all[i];
+        if ((p.mask & mask) !== 0) continue;
+        if (p.atkHeroPct <= bestAtk) continue;
+        bestAtk = p.atkHeroPct;
+        if (entries.length > 0 && entries[entries.length - 1].shards === p.shards) {
+          entries.pop();
+        }
+        entries.push({ shards: p.shards, plans: [p] });
+      }
+      if (entries.length === 0) {
+        entries.push({
+          shards: 0,
+          plans: [{ mask: 0, shards: 0, stars: new Int8Array(S_COUNT), atkHeroPct: 0 }],
+        });
+      }
+      cache[mask] = entries;
+    }
+    // 二分或顺序找最后一个 shards <= remShards
+    let picked = entries[0].plans;
+    for (let i = 1; i < entries.length; i++) {
+      if (entries[i].shards <= remShards) picked = entries[i].plans;
+      else break;
+    }
+    return picked;
+  };
 }
 
 /**
@@ -294,9 +423,9 @@ function buildSynergyCandidateTable(
   enabled: boolean,
   minLv: number,
   maxLv: number,
-): { floorLv: number; capLv: number; levels: number[] } {
+): { floorLv: number; capLv: number; levels: number[]; cores: number[]; shards: number[] } {
   if (!enabled) {
-    return { floorLv: 0, capLv: 0, levels: [0] };
+    return { floorLv: 0, capLv: 0, levels: [0], cores: [0], shards: [0] };
   }
   const floorLv = Math.max(0, Math.min(100, Math.floor(minLv)));
   const capLv = Math.max(floorLv, Math.min(100, Math.floor(maxLv)));
@@ -306,7 +435,6 @@ function buildSynergyCandidateTable(
     const lv = SYNERGY_MILESTONE_LEVELS[i];
     if (lv >= floorLv && lv <= capLv) {
       set.add(lv);
-      // 对齐 SIO 2v3xpd4d2a2q6.js L291：60 级前每 5 级才耗核心，+4 级可低成本白嫖攻击力
       if (lv < 60) {
         const plus4 = Math.min(capLv, lv + 4);
         if (plus4 >= floorLv) set.add(plus4);
@@ -314,188 +442,161 @@ function buildSynergyCandidateTable(
     }
   }
 
-  // 若区间极窄（例如 21~25），确保区间内关键整5点/边界都在表内
   const levels = Array.from(set).sort((a, b) => a - b);
-  return { floorLv, capLv, levels };
-}
-
-function findMaxSynergyLevel(
-  remCores: number,
-  remSShards: number,
-  levels: readonly number[],
-): number {
-  for (let i = levels.length - 1; i >= 0; i--) {
-    const lv = levels[i];
-    if (
-      (AWAKENING_CORES_COUNT_CUMULATED.synergy[lv] ?? Infinity) <= remCores &&
-      (SHARDS_COUNT_CUMULATED.synergy[lv] ?? Infinity) <= remSShards
-    ) {
-      return lv;
-    }
-  }
-  return -1;
+  const cores = levels.map((lv) => AWAKENING_CORES_COUNT_CUMULATED.synergy[lv] ?? 0);
+  const shards = levels.map((lv) => SHARDS_COUNT_CUMULATED.synergy[lv] ?? 0);
+  return { floorLv, capLv, levels, cores, shards };
 }
 
 /**
- * 选取若干个不同核心消耗台阶的同调等级（最高可行 + 向下退 1~3 个核心台阶，供精调权衡同调 vs 连携/矩阵）
+ * Matrix 模式 DP 压缩表（对齐 SIO to cache）
  */
-function pickSteppedSynergyLevels(
-  remCores: number,
-  remSShards: number,
-  levels: readonly number[],
-  maxCount = 4,
-): number[] {
-  const out: number[] = [];
-  let lastCoreCost = Infinity;
-  for (let i = levels.length - 1; i >= 0; i--) {
-    const lv = levels[i];
-    const c = AWAKENING_CORES_COUNT_CUMULATED.synergy[lv] ?? Infinity;
-    const s = SHARDS_COUNT_CUMULATED.synergy[lv] ?? Infinity;
-    if (c > remCores || s > remSShards) continue;
-    if (out.length === 0 || c < lastCoreCost) {
-      out.push(lv);
-      lastCoreCost = c;
-      if (out.length >= maxCount) break;
+function buildMatrixBenchDp(
+  heroIndex: Record<SurvivorHeroId, number>,
+  assignedMask: number,
+  assignedStars: Int32Array,
+  mainHero: SurvivorHeroId,
+  maxFundedMatrixLv: number,
+  maxCores: number,
+  maxShards: number,
+): MatrixDpResult {
+  const names: SurvivorHeroId[] = [];
+  const indices: number[] = [];
+  let top4 = 0;
+  let sixCount = 0;
+  let mainRed = 0;
+
+  for (let i = 0; i < S_COUNT; i++) {
+    const id = S_HERO_IDS[i];
+    if ((assignedMask & (1 << i)) === 0) {
+      names.push(id);
+      indices.push(heroIndex[id]);
+      continue;
     }
-  }
-  return out;
-}
-
-/**
- * 预编译固定装备 + 科技 + 技能运行时基座，避免热路径反复执行 resolveCombatRuntime
- */
-function createFastHeroEvaluator(loadout: LoadoutMap, baseContext: CombatContext) {
-  const slots = GEAR_SLOT_ORDER.map((slot) => loadout[slot]);
-  let totalChaosStars = 0;
-  for (const s of slots) {
-    const gear = WHITELISTED_GEARS[s.gearId];
-    if (gear?.rarity === 'SS' || s.stashChaos) {
-      totalChaosStars += Math.min(10, Math.max(0, s.c));
-    }
+    const st = Math.min(assignedStars[heroIndex[id]], HERO_DATABASE[id].starsLimit);
+    if (st >= 6) sixCount++;
+    const red = Math.max(0, st - 6);
+    if (id === mainHero) mainRed = red;
+    else top4 = packTop4Red(top4, red);
   }
 
-  const baseProfile = baseContext.accountProfile ?? createEmptyAccountProfile();
-  const skillsRecord: Record<string, boolean> = { ...(baseProfile.skills ?? {}) };
+  const choices: StarChoice[] = [0, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].map((st) => ({
+    stars: st,
+    cores: AWAKENING_CORES_COUNT_CUMULATED.S[st] ?? 0,
+    sShards: SHARDS_COUNT_CUMULATED.S[st] ?? 0,
+    spShards: 0,
+  }));
+  // 剪掉不可能负担的板凳星级
+  const affordableChoices = choices.filter((ch) => ch.cores <= maxCores && ch.sShards <= maxShards);
+  const needForMaxLv =
+    maxFundedMatrixLv > 0 ? (MATRIX_RED_NEED[maxFundedMatrixLv - 1] ?? 999) : 0;
+  const benchAlreadyMaxed =
+    sixCount >= 3 && mainRed + unpackTop4Sum(top4) >= needForMaxLv;
+  const dpChoices = benchAlreadyMaxed
+    ? affordableChoices.filter((ch) => ch.stars <= 5)
+    : affordableChoices;
 
-  const makeBlankHeroCtx = (mainHero?: string): CombatContext => ({
-    ...baseContext,
-    accountProfile: {
-      ...baseProfile,
-      meta: {
-        ...baseProfile.meta,
-        mainHero,
-        synergy: false,
-        synergyLevel: 0,
-        harmonyL: undefined,
-        harmonyR: undefined,
-        teamwork: undefined,
-        matrixLevel: 0,
-      },
-      heroes: {},
-    },
-  });
-
-  const ctxNormal = makeBlankHeroCtx(undefined);
-  const rtNormal = resolveCombatRuntime(ctxNormal);
-  const rtVenato = resolveCombatRuntime(makeBlankHeroCtx('Venato'));
-
-  const baseBuf = createStatBuffer();
-  for (const [k, v] of Object.entries(rtNormal.baseStaticStats)) {
-    if (v) baseBuf[STAT_INDEX[k as StatKey]] += v;
-  }
-  for (const s of slots) {
-    const staticMap = computeSlotStaticStats(s, ctxNormal, rtNormal);
-    for (const [k, v] of Object.entries(staticMap)) {
-      if (v) baseBuf[STAT_INDEX[k as StatKey]] += v;
-    }
-  }
-  const weaponGear = WHITELISTED_GEARS[loadout.Weapon.gearId];
-  if (weaponGear?.af.cfp && totalChaosStars > 0) {
-    const cfpStats = sumThresholdStats(weaponGear.af.cfp, totalChaosStars);
-    for (const [k, v] of Object.entries(cfpStats)) {
-      if (v) baseBuf[STAT_INDEX[k as StatKey]] += v;
-    }
+  interface DpState {
+    stars: number[];
+    cores: number;
+    shards: number;
+    top4: number;
+    six: number;
+    fiveSig: number;
   }
 
-  const workBuf = createStatBuffer();
-  const ws = createFastEvalWorkspace();
+  let states: DpState[] = [
+    { stars: [], cores: 0, shards: 0, top4, six: Math.min(3, sixCount), fiveSig: 0 },
+  ];
 
-  return {
-    scoreFast(
-      stars: Record<SurvivorHeroId, number>,
-      mainId: SurvivorHeroId,
-      leftId: SurvivorHeroId,
-      rightId: SurvivorHeroId,
-      teamworkIds: readonly SurvivorHeroId[],
-      synergyEnabled: boolean,
-      synergyLevel: number,
-      matrixCores: number,
-    ): { score: number; matrixLevel: number } {
-      const heroes = buildHeroesMap(stars);
-      const matrixState = resolveMatrixSquadState(heroes, mainId, synergyEnabled, { matrixCores });
-      const heroProfile = {
-        ...baseProfile,
-        meta: {
-          ...baseProfile.meta,
-          mainHero: mainId,
-          synergy: synergyEnabled,
-          synergyLevel: synergyEnabled ? synergyLevel : 0,
-          harmonyL: synergyEnabled ? leftId : undefined,
-          harmonyR: synergyEnabled ? rightId : undefined,
-          teamwork: toTeamworkRecord(teamworkIds),
-          matrixLevel: matrixState.effectiveLevel,
-        },
-        heroes,
-      };
-      const agg = aggregateSurvivors(heroProfile, skillsRecord, rtNormal.gameMode);
+  const minOneChoice: StarChoice = {
+    stars: 1,
+    cores: AWAKENING_CORES_COUNT_CUMULATED.S[1] ?? 0,
+    sShards: SHARDS_COUNT_CUMULATED.S[1] ?? 0,
+    spShards: 0,
+  };
 
-      workBuf.set(baseBuf);
-      for (const [k, v] of Object.entries(agg.stats)) {
-        if (typeof v === 'number' && Number.isFinite(v) && v !== 0) {
-          workBuf[STAT_INDEX[k as StatKey]] += v;
+  for (let ui = 0; ui < names.length; ui++) {
+    const heroMinStar = assignedStars[indices[ui]] >= 1 ? 1 : 0;
+    const heroDpChoices =
+      heroMinStar > 0
+        ? [minOneChoice, ...dpChoices.filter((ch) => ch.stars > heroMinStar)]
+        : dpChoices;
+    const nextMap = new Map<string, DpState>();
+    for (let si = 0; si < states.length; si++) {
+      const cur = states[si];
+      for (let ci = 0; ci < heroDpChoices.length; ci++) {
+        const ch = heroDpChoices[ci];
+        const nc = cur.cores + ch.cores;
+        if (nc > maxCores) break;
+        const ns = cur.shards + ch.sShards;
+        if (ns > maxShards) continue;
+
+        const curSix = cur.six;
+        const curRedSum = mainRed + unpackTop4Sum(cur.top4);
+        if (ch.stars > 5 && curSix >= 3 && curRedSum >= needForMaxLv) continue;
+        const nTop = packTop4Red(cur.top4, Math.max(0, ch.stars - 6));
+        const nSix = Math.min(3, cur.six + (ch.stars >= 6 ? 1 : 0));
+        // 5★ 以上板凳 S 特工均提供 +8% atkHeroPercent，记录人数即可
+        const nFive = cur.fiveSig + (ch.stars >= 5 ? 1 : 0);
+        const key = `${nc}/${nTop}/${nSix}/${nFive}`;
+        const prev = nextMap.get(key);
+        if (!prev || ns < prev.shards) {
+          nextMap.set(key, {
+            stars: [...cur.stars, ch.stars],
+            cores: nc,
+            shards: ns,
+            top4: nTop,
+            six: nSix,
+            fiveSig: nFive,
+          });
         }
       }
-      const rt = mainId === 'Venato' ? rtVenato : rtNormal;
-      const score = evaluateBufferExact(workBuf, slots, totalChaosStars, rt, ws);
-      return { score, matrixLevel: matrixState.effectiveLevel };
-    },
-    scoreExact(
-      stars: Record<SurvivorHeroId, number>,
-      mainId: SurvivorHeroId,
-      leftId: SurvivorHeroId,
-      rightId: SurvivorHeroId,
-      teamworkIds: readonly SurvivorHeroId[],
-      synergyEnabled: boolean,
-      synergyLevel: number,
-      matrixCores: number,
-    ): { score: number; matrixLevel: number } {
-      const heroes = buildHeroesMap(stars);
-      const matrixState = resolveMatrixSquadState(heroes, mainId, synergyEnabled, { matrixCores });
-      const ctx: CombatContext = {
-        ...baseContext,
-        accountProfile: {
-          ...baseProfile,
-          meta: {
-            ...baseProfile.meta,
-            mainHero: mainId,
-            synergy: synergyEnabled,
-            synergyLevel: synergyEnabled ? synergyLevel : 0,
-            harmonyL: synergyEnabled ? leftId : undefined,
-            harmonyR: synergyEnabled ? rightId : undefined,
-            teamwork: toTeamworkRecord(teamworkIds),
-            matrixLevel: matrixState.effectiveLevel,
-          },
-          heroes,
-        },
-      };
-      const ev = evaluateLoadout(loadout, ctx);
-      return { score: ev.multiplier, matrixLevel: matrixState.effectiveLevel };
-    },
-  };
+    }
+    states = Array.from(nextMap.values());
+    if (states.length === 0) break;
+  }
+
+  const outMap = new Map<string, MatrixDpPlan>();
+  for (let i = 0; i < states.length; i++) {
+    const st = states[i];
+    const totalRed = mainRed + unpackTop4Sum(st.top4);
+    let lv = 0;
+    if (st.six >= 3) {
+      for (let m = 0; m < MATRIX_RED_NEED.length; m++) {
+        const mlv = m + 1;
+        if (mlv <= maxFundedMatrixLv && MATRIX_RED_NEED[m] <= totalRed) {
+          lv = mlv;
+        }
+      }
+    }
+    const key = `${st.cores}/${lv}/${st.fiveSig}`;
+    const prev = outMap.get(key);
+    if (!prev || st.shards < prev.shards) {
+      outMap.set(key, {
+        stars: st.stars,
+        cores: st.cores,
+        shards: st.shards,
+        level: lv,
+        statsId: st.fiveSig,
+      });
+    }
+  }
+  // 进一步按 (lv, fiveSig) 支配压缩：同等级同 5★ 人数下只保留最少 cores 的方案
+  const bestByLvFive = new Map<string, MatrixDpPlan>();
+  for (const p of outMap.values()) {
+    const k = `${p.level}/${p.statsId}`;
+    const prev = bestByLvFive.get(k);
+    if (!prev || p.cores < prev.cores || (p.cores === prev.cores && p.shards < prev.shards)) {
+      bestByLvFive.set(k, p);
+    }
+  }
+
+  return { names, indices, plans: Array.from(bestByLvFive.values()) };
 }
 
 /**
- * 异步时间片特工优化器（SIO 同款三特工星级联合枚举 + 协同双向评估 + 同调区间内精确填充）
+ * 异步时间片特工优化器（SIO 1:1 联合搜索 + 帕累托/Matrix DP + speedMode 'fast' | 'normal'）
  */
 export async function runSurvivorOptimizerAsync(
   input: SurvivorOptimizeInput,
@@ -505,6 +606,8 @@ export async function runSurvivorOptimizerAsync(
 ): Promise<SurvivorOptimizeResult | null> {
   const startedAt = nowMs();
   const topN = Math.max(1, Math.min(5, input.topN ?? 3));
+  const speedMode: SurvivorOptimizerSpeedMode = input.speedMode ?? 'fast';
+  const isFast = speedMode === 'fast';
 
   const currentStars = {} as Record<SurvivorHeroId, number>;
   for (let i = 0; i < ALL_HERO_IDS.length; i++) {
@@ -512,7 +615,12 @@ export async function runSurvivorOptimizerAsync(
     currentStars[id] = sanitizeHeroStar(id, input.currentStars[id]);
   }
 
-  const fastEval = createFastHeroEvaluator(input.loadout, input.baseContext);
+  const fastEval = createFastHeroEvaluator({
+    loadout: input.loadout,
+    baseContext: input.baseContext,
+    synergyEnabled: input.currentSynergyEnabled,
+  });
+  const H_IDX = fastEval.heroIndex;
 
   const currentCost = calcSurvivorResourceSummary({
     heroes: buildHeroesMap(currentStars),
@@ -522,6 +630,12 @@ export async function runSurvivorOptimizerAsync(
     matrixCores: input.currentMatrixCores,
   });
 
+  const baselineMatrixState = resolveMatrixSquadState(
+    buildHeroesMap(currentStars),
+    input.currentMainId,
+    input.currentSynergyEnabled,
+    { matrixCores: input.currentMatrixCores },
+  );
   const baselineScore = fastEval.scoreExact(
     currentStars,
     input.currentMainId,
@@ -530,824 +644,1104 @@ export async function runSurvivorOptimizerAsync(
     input.currentTeamworkIds,
     input.currentSynergyEnabled,
     input.currentSynergyLevel,
-    input.currentMatrixCores,
-  ).score;
+    baselineMatrixState.effectiveLevel,
+  );
 
-  // S 特工可重置：总 S 碎片池 = 当前已投入 S 碎片（含当前同调） + 背包剩余 S 碎片
-  // 矩阵能量：总矩阵能量池 = 外部已投入矩阵能量 + 背包剩余矩阵能量
   const totalSShardsPool = currentCost.sShards + Math.max(0, Math.floor(input.remainSShards || 0));
   const totalAwakeningCores = Math.max(0, Math.floor(input.totalAwakeningCores || 0));
   const remainSpShards = Math.max(0, Math.floor(input.remainSpShards || 0));
   const matrixCoresBudget =
     Math.max(0, Math.floor(input.currentMatrixCores || 0)) +
     Math.max(0, Math.floor(input.matrixCoresBudget || 0));
-
-  let lockedSpCores = 0;
-  let lockedSpShardsBase = 0;
-  for (let i = 0; i < ALL_HERO_IDS.length; i++) {
-    const id = ALL_HERO_IDS[i];
-    if (HERO_DATABASE[id].rarity === 'SP') {
-      const c = calcSingleHeroCost(id, currentStars[id]);
-      lockedSpCores += c.cores;
-      lockedSpShardsBase += c.shards;
+  const maxFundedMatrixLv = (() => {
+    if (!input.currentSynergyEnabled) return 0;
+    let lv = 0;
+    while (lv < MATRIX_MAX_LEVEL && MATRIX_CORES_COUNT_CUMULATED[lv + 1] <= matrixCoresBudget) {
+      lv++;
     }
+    return lv;
+  })();
+  const matrixAvailable = input.currentSynergyEnabled && maxFundedMatrixLv > 0;
+
+  const synTable = buildSynergyCandidateTable(
+    input.currentSynergyEnabled,
+    input.minHarmonyLevel ?? 0,
+    input.maxHarmonyLevel ?? 100,
+  );
+  const minSynCores = synTable.cores[0] ?? 0;
+  const minSynShards = synTable.shards[0] ?? 0;
+
+  const sBitByHero = new Int32Array(ALL_HERO_IDS.length);
+  for (let i = 0; i < S_COUNT; i++) {
+    sBitByHero[H_IDX[S_HERO_IDS[i]]] = 1 << i;
   }
+  const sIndices = S_HERO_IDS.map((id) => H_IDX[id]);
 
-  const rawMinLv = input.minHarmonyLevel ?? 0;
-  const rawMaxLv = input.maxHarmonyLevel ?? 100;
-  const synTable = buildSynergyCandidateTable(input.currentSynergyEnabled, rawMinLv, rawMaxLv);
-  const minSynCores = input.currentSynergyEnabled
-    ? (AWAKENING_CORES_COUNT_CUMULATED.synergy[synTable.floorLv] ?? 0)
-    : 0;
-  const minSynShards = input.currentSynergyEnabled
-    ? (SHARDS_COUNT_CUMULATED.synergy[synTable.floorLv] ?? 0)
-    : 0;
-
-  const mainPool = (
-    input.mainPool.length > 0 ? input.mainPool : DEFAULT_SURVIVOR_OPT_MAIN_IDS
-  ).filter((id) => id in HERO_DATABASE);
-  const harmonyCandidates = buildHarmonyCandidates(input.synergyPool, currentStars);
-  const effectiveTwPool =
-    input.teamworkPool.length > 0 ? input.teamworkPool : input.currentTeamworkIds;
-
-  // 空基底星级（SP 锁定当前星级，普通特工默认金 5，其余 S 为 0）
-  const baseBlankStars = {} as Record<SurvivorHeroId, number>;
+  // 锁定 SP 基础核心（SP 特工不可降星，且 Donatello/Vulcan 单独在最内层循环枚举）
+  const baseStarsArr = new Int32Array(ALL_HERO_IDS.length);
+  let lockedOtherSpCores = 0;
+  let unlockedSMask = 0;
+  const sCost1 = SHARDS_COUNT_CUMULATED.S[1];
   for (let i = 0; i < ALL_HERO_IDS.length; i++) {
     const id = ALL_HERO_IDS[i];
     const def = HERO_DATABASE[id];
-    if (def.rarity === 'SP') baseBlankStars[id] = currentStars[id];
-    else if (def.rarity === 'Common') baseBlankStars[id] = COMMON_HERO_IDS.includes(id) ? 5 : 0;
-    else baseBlankStars[id] = 0;
+    if (def.rarity === 'SP') {
+      baseStarsArr[i] = currentStars[id];
+      if (id !== 'Donatello' && id !== 'Vulcan') {
+        lockedOtherSpCores += AWAKENING_CORES_COUNT_CUMULATED.SP[currentStars[id]] ?? 0;
+      }
+    } else if (def.rarity === 'Common') {
+      // 普通特工金星不消耗觉醒核心，不建议无意义降星/升星，锁定不超过 6 的当前星级
+      baseStarsArr[i] = Math.min(6, currentStars[id]);
+    } else {
+      // S 特工：已解锁的最低只能回退到金 1★，未解锁的保持 0★
+      baseStarsArr[i] = currentStars[id] >= 1 ? 1 : 0;
+      if (currentStars[id] >= 1) {
+        unlockedSMask |= sBitByHero[i];
+      }
+    }
   }
 
+  // SP 替补贪心池（对齐 SIO spBench）：未满 5★ 的可见 SP 特工，按升至 5★ 所需 SP 碎片升序
+  const spBench = UI_VISIBLE_HERO_IDS.filter(
+    (id) =>
+      HERO_DATABASE[id].rarity === 'SP' &&
+      currentStars[id] < 5 &&
+      id !== 'Donatello' &&
+      id !== 'Vulcan',
+  )
+    .map((id) => ({
+      id,
+      idx: H_IDX[id],
+      cost: (SHARDS_COUNT_CUMULATED.SP[5] ?? 0) - (SHARDS_COUNT_CUMULATED.SP[currentStars[id]] ?? 0),
+    }))
+    .sort((a, b) => a.cost - b.cost);
+
+  const mainPool = Array.from(
+    new Set(
+      (input.mainPool.length > 0 ? input.mainPool : DEFAULT_SURVIVOR_OPT_MAIN_IDS).filter(
+        (id) => id in HERO_DATABASE,
+      ),
+    ),
+  );
+
+  // 协同池：严格排除 SP，保留所有有协同词条的候选（及用户显式传入的普通特工）
+  const rawSynPool = (
+    input.synergyPool.length > 0 ? input.synergyPool : SYNERGY_ELIGIBLE_HERO_IDS
+  ).filter((id) => id in HERO_DATABASE && HERO_DATABASE[id].rarity !== 'SP');
+  const uniqueSyn = Array.from(new Set(rawSynPool));
+  const withHarmony = uniqueSyn.filter((id) => id in HARMONY_LEVEL_STATS);
+  const withoutHarmony = uniqueSyn.filter((id) => !(id in HARMONY_LEVEL_STATS));
+  const harmonyPool: SurvivorHeroId[] = [
+    ...withHarmony,
+    ...(withoutHarmony.length > 0 ? [withoutHarmony[0]] : []),
+  ];
+
+  // 连携池：排除蓝龟/伏尔甘/海底联动；SP/普通特工需已觉醒(>=7★)才可作为连携候选
+  const rawTwPool =
+    input.teamworkPool.length > 0 ? input.teamworkPool : input.currentTeamworkIds;
+  const twPool = Array.from(
+    new Set(
+      rawTwPool.filter((id) => {
+        if (!isTeamworkEligibleHero(id)) return false;
+        const def = HERO_DATABASE[id];
+        if (def.rarity !== 'S' && currentStars[id] < 7) return false;
+        return true;
+      }),
+    ),
+  );
+
+  // 预计算候选星级表（全部按 cores 升序）
+  const mainChoicesMap = new Map<SurvivorHeroId, StarChoice[]>();
+  for (const id of mainPool) {
+    const ch = getMainStarChoices(id, currentStars[id]);
+    // 快速模式下优先让高星主战先入堆，尽快建立强下界
+    mainChoicesMap.set(id, ch);
+  }
+
+  const harmonyChoicesMap = new Map<SurvivorHeroId, StarChoice[]>();
+  for (const id of harmonyPool) {
+    harmonyChoicesMap.set(id, getHarmonyStarChoices(id, currentStars[id]));
+  }
+
+  const twChoicesMap = new Map<SurvivorHeroId, StarChoice[]>();
+  for (const id of twPool) {
+    twChoicesMap.set(id, getTeamworkStarChoices(id, currentStars[id]));
+  }
+
+  // Donatello & Vulcan 仅在 UI 可见且在用户候选/已有星级相关时向上枚举
+  const donBase = currentStars.Donatello;
+  const vulBase = currentStars.Vulcan;
+  // 快速模式：预过滤 Donatello / Vulcan 不可负担的星级，避免无效内层双循环
+  const donChoices = getExtraSpStarChoices('Donatello', donBase).filter(
+    (c) => c.spShards <= remainSpShards && c.cores + lockedOtherSpCores + minSynCores <= totalAwakeningCores,
+  );
+  const vulChoices = getExtraSpStarChoices('Vulcan', vulBase).filter(
+    (c) => c.spShards <= remainSpShards && c.cores + lockedOtherSpCores + minSynCores <= totalAwakeningCores,
+  );
+  const maxDonVulExtraCores =
+    (donChoices[donChoices.length - 1]?.cores ?? 0) +
+    (vulChoices[vulChoices.length - 1]?.cores ?? 0);
+
+  const benchParetoLookup = buildBenchSParetoTable(unlockedSMask);
+  const matrixDpCache = new Map<string, MatrixDpResult>();
+
+  // Top-K 结果容器（维护堆大小用于上界剪枝 + 按阵型去重）
+  const HEAP_LIMIT = Math.max(6, topN * 2);
+  const heap: HeapBuildEntry[] = [];
+  let worstHeapEntry: HeapBuildEntry | null = null;
   let evaluated = 0;
-  const bestBySignature = new Map<string, SurvivorOptimizedBuild>();
-  const variantPool: SurvivorOptimizedBuild[] = [];
 
-  const registerBuild = (plan: SurvivorOptimizedBuild) => {
-    const sig = `${plan.mainId}|${plan.leftSynergyId}|${plan.rightSynergyId}|${[...plan.teamworkIds].sort().join(',')}`;
-    const existing = bestBySignature.get(sig);
-    if (!existing || plan.score > existing.score) {
-      bestBySignature.set(sig, plan);
+  const isSpByIdx = ALL_HERO_IDS.map((id) => HERO_DATABASE[id].rarity === 'SP');
+  const donIdx = H_IDX.Donatello;
+  const vulIdx = H_IDX.Vulcan;
+  const nezhaIdx = H_IDX.Nezha;
+  const venatoIdx = H_IDX.Venato;
+
+  const pushHeap = (entry: HeapBuildEntry) => {
+    if (heap.length >= HEAP_LIMIT && worstHeapEntry && compareBuildBetter(entry, worstHeapEntry) <= 0) {
+      return;
     }
-    if (variantPool.length < 24 || plan.score > variantPool[variantPool.length - 1].score) {
-      const starSig = `${sig}|${plan.synergyLevel}|${plan.stars[plan.mainId]}-${plan.stars[plan.leftSynergyId]}-${plan.stars[plan.rightSynergyId]}`;
-      const idx = variantPool.findIndex(
-        (v) =>
-          `${v.mainId}|${v.leftSynergyId}|${v.rightSynergyId}|${[...v.teamworkIds].sort().join(',')}|${v.synergyLevel}|${v.stars[v.mainId]}-${v.stars[v.leftSynergyId]}-${v.stars[v.rightSynergyId]}` ===
-          starSig,
-      );
-      if (idx >= 0) {
-        if (plan.score > variantPool[idx].score) variantPool[idx] = plan;
-      } else {
-        variantPool.push(plan);
+    const existingIdx = heap.findIndex((h) => h.tieKey === entry.tieKey);
+    if (existingIdx >= 0) {
+      if (compareBuildBetter(entry, heap[existingIdx]) > 0) {
+        heap[existingIdx] = entry;
       }
-      variantPool.sort((a, b) => b.score - a.score);
-      if (variantPool.length > 24) variantPool.length = 24;
+    } else {
+      heap.push(entry);
     }
+    heap.sort((a, b) => compareBuildBetter(b, a));
+    if (heap.length > HEAP_LIMIT) heap.length = HEAP_LIMIT;
+    worstHeapEntry = heap.length >= HEAP_LIMIT ? heap[heap.length - 1] : null;
   };
 
-  /**
-   * 严格校验预算与同调区间 [floorLv, capLv]，并构建方案对象
-   */
-  const checkBudgetAndBuild = (
-    stars: Record<SurvivorHeroId, number>,
-    lineup: LineupCandidate,
-    synLv: number,
-    matrixCapCores: number,
-  ): SurvivorOptimizedBuild | null => {
-    if (input.currentSynergyEnabled) {
-      if (synLv < synTable.floorLv || synLv > synTable.capLv) return null;
-    } else if (synLv !== 0) {
-      return null;
-    }
-
-    for (let i = 0; i < ALL_HERO_IDS.length; i++) {
-      const id = ALL_HERO_IDS[i];
-      if (HERO_DATABASE[id].rarity === 'SP' && stars[id] < currentStars[id]) {
-        return null;
-      }
-    }
-
-    const cost = calcSurvivorResourceSummary({
-      heroes: buildHeroesMap(stars),
-      synergyEnabled: input.currentSynergyEnabled,
-      synergyLevel: synLv,
-      mainHero: lineup.mainId,
-      matrixCores: matrixCapCores,
-    });
-
-    const spAdded = cost.spShards - lockedSpShardsBase;
-    if (
-      cost.awakeningCores > totalAwakeningCores ||
-      cost.sShards > totalSShardsPool ||
-      spAdded > remainSpShards ||
-      cost.matrixCores > matrixCoresBudget
-    ) {
-      return null;
-    }
-
-    const activeSlotCount = calcTeamworkSlotCount(stars[lineup.mainId] ?? 0);
-    const activeTw = lineup.teamworkIds
-      .filter((id) => id !== lineup.mainId)
-      .slice(0, activeSlotCount);
-
-    evaluated++;
-    const ev = fastEval.scoreFast(
-      stars,
-      lineup.mainId,
-      lineup.leftId,
-      lineup.rightId,
-      activeTw,
-      input.currentSynergyEnabled,
-      synLv,
-      cost.matrixCores,
-    );
-
-    const gainPercent = baselineScore > 0 ? (ev.score / baselineScore - 1) * 100 : 0;
-    return {
-      mainId: lineup.mainId,
-      leftSynergyId: lineup.leftId,
-      rightSynergyId: lineup.rightId,
-      teamworkIds: activeTw,
-      synergyEnabled: input.currentSynergyEnabled,
-      synergyLevel: synLv,
-      matrixCores: cost.matrixCores,
-      matrixLevel: ev.matrixLevel,
-      stars: { ...stars },
-      score: ev.score,
-      gainPercent,
-      awakeningCoresUsed: cost.awakeningCores,
-      sShardsUsed: cost.sShards,
-      sShardsAdded: Math.max(0, cost.sShards - currentCost.sShards),
-      spShardsAdded: Math.max(0, spAdded),
-      matrixCoresUsed: cost.matrixCores,
-    };
-  };
-
-  /**
-   * 剩余 S 碎片自动补齐板凳 S 特工到 5★（每名 +8% atkHeroPercent 且 0 核心消耗，对齐 SIO L1109-1119）
-   */
-  const fillBenchS5Stars = (stars: Record<SurvivorHeroId, number>, remSShards: number): number => {
-    const cost5 = SHARDS_COUNT_CUMULATED.S[5];
-    let left = remSShards;
-    if (left < cost5) return left;
-    for (let i = 0; i < S_HERO_IDS.length; i++) {
-      const id = S_HERO_IDS[i];
-      if (stars[id] >= 5) continue;
-      const need = cost5 - SHARDS_COUNT_CUMULATED.S[stars[id]];
-      if (need <= left) {
-        stars[id] = 5;
-        left -= need;
-      }
-    }
-    return left;
-  };
-
-  /**
-   * 计算给定星级分布的静态核心与 S 碎片开销（不含同调与矩阵）
-   */
-  const computeHeroCoresAndS = (stars: Record<SurvivorHeroId, number>) => {
-    let cores = 0;
-    let sShards = 0;
-    let spAdded = 0;
-    for (let i = 0; i < ALL_HERO_IDS.length; i++) {
-      const id = ALL_HERO_IDS[i];
-      const st = stars[id];
-      if (st <= 0) continue;
-      const def = HERO_DATABASE[id];
-      const c = calcSingleHeroCost(id, st);
-      cores += c.cores;
-      if (def.rarity === 'S') sShards += c.shards;
-      else if (def.rarity === 'SP') spAdded += c.shards;
-    }
-    return { cores, sShards, spAdded: spAdded - lockedSpShardsBase };
-  };
-
-  /**
-   * 根据矩阵能量预算计算有效矩阵核心消耗（若矩阵觉醒核心超预算则自动降档或置 0）
-   */
-  const resolveAffordableMatrix = (
-    stars: Record<SurvivorHeroId, number>,
+  const buildTieKey = (
     mainId: SurvivorHeroId,
-    remCoresBeforeMatrix: number,
-  ): { matrixCores: number; matrixAwakeCores: number } => {
-    if (!input.currentSynergyEnabled || matrixCoresBudget < MATRIX_CORES_COUNT_CUMULATED[1]) {
-      return { matrixCores: 0, matrixAwakeCores: 0 };
+    leftId: SurvivorHeroId,
+    rightId: SurvivorHeroId,
+    tw: readonly SurvivorHeroId[],
+    synLv: number,
+    matLv: number,
+    stars: Int32Array,
+  ): string => {
+    return `${mainId}|${leftId}|${rightId}|${[...tw].sort().join(',')}|${synLv}|${matLv}|${stars[H_IDX[mainId]]}-${stars[H_IDX[leftId]]}-${stars[H_IDX[rightId]]}`;
+  };
+
+  const tryCommitBuild = (
+    stars: Int32Array,
+    mainId: SurvivorHeroId,
+    leftId: SurvivorHeroId,
+    rightId: SurvivorHeroId,
+    activeTw: SurvivorHeroId[],
+    synLv: number,
+    matLv: number,
+    totalCores: number,
+    totalSShards: number,
+    spAdded: number,
+    score: number,
+  ) => {
+    const tieKey = buildTieKey(mainId, leftId, rightId, activeTw, synLv, matLv, stars);
+    if (
+      worstHeapEntry &&
+      score < worstHeapEntry.score - SCORE_EPS * Math.max(1, Math.abs(worstHeapEntry.score))
+    ) {
+      return;
     }
-    const st = resolveMatrixSquadState(buildHeroesMap(stars), mainId, true, {
-      matrixCores: matrixCoresBudget,
+    const starsCopy = new Int32Array(stars);
+    pushHeap({
+      mainIdx: H_IDX[mainId],
+      leftIdx: H_IDX[leftId],
+      rightIdx: H_IDX[rightId],
+      teamworkIds: [...activeTw],
+      synergyLevel: synLv,
+      matrixLevel: matLv,
+      matrixCores: MATRIX_CORES_COUNT_CUMULATED[matLv] ?? 0,
+      stars: starsCopy,
+      score,
+      awakeningCoresUsed: totalCores,
+      sShardsUsed: totalSShards,
+      spShardsAdded: Math.max(0, spAdded),
+      tieKey,
     });
-    for (let lv = st.effectiveLevel; lv >= 1; lv--) {
-      const awk = AWAKENING_CORES_COUNT_CUMULATED.matrix[lv] ?? 0;
-      if (awk <= remCoresBeforeMatrix) {
-        return { matrixCores: MATRIX_CORES_COUNT_CUMULATED[lv] ?? 0, matrixAwakeCores: awk };
+  };
+
+  // 工作缓冲（复用减少 GC）
+  const workStars = new Int32Array(ALL_HERO_IDS.length);
+  const heroBaseBuf = new Float64Array(97); // >= STAT_COUNT
+  const benchBufIdx = new Int32Array(spBench.length);
+
+  const fillSpBench = (remSp: number): number => {
+    let left = remSp;
+    let count = 0;
+    for (let i = 0; i < spBench.length; i++) {
+      const b = spBench[i];
+      if (b.cost > left) break;
+      left -= b.cost;
+      benchBufIdx[count++] = b.idx;
+    }
+    return count;
+  };
+
+  const evaluateLeafWithDonVul = (
+    stars: Int32Array,
+    mainId: SurvivorHeroId,
+    leftId: SurvivorHeroId,
+    rightId: SurvivorHeroId,
+    twIds: SurvivorHeroId[],
+    twIdxList: number[],
+    twLen: number,
+    synLv: number,
+    matLv: number,
+    baseCoresNoDonVul: number,
+    baseSShards: number,
+    baseSpAdded: number,
+  ): number => {
+    const mainIdx = H_IDX[mainId];
+    const leftIdx = H_IDX[leftId];
+    const rightIdx = H_IDX[rightId];
+    const mainIsVenato = mainIdx === venatoIdx;
+
+    const synPacked = fastEval.getSynergyPacked(synLv);
+    const matPacked = fastEval.getMatrixPacked(matLv);
+    void synPacked;
+    void matPacked;
+
+    let harmGold = 0;
+    let lvL = 0;
+    let lvR = 0;
+    if (input.currentSynergyEnabled) {
+      harmGold =
+        Math.min(6, Math.max(0, stars[mainIdx])) +
+        Math.min(6, Math.max(0, stars[leftIdx])) +
+        Math.min(6, Math.max(0, stars[rightIdx]));
+      const red =
+        harmGold === 18
+          ? Math.max(0, stars[mainIdx] - 6) +
+            Math.max(0, stars[leftIdx] - 6) +
+            Math.max(0, stars[rightIdx] - 6)
+          : 0;
+      lvL = red > 0 ? Math.min(6, Math.floor(red / 4) + 1) : 0;
+      lvR = red > 0 ? Math.min(6, Math.floor((red + 2) / 4)) : 0;
+    }
+
+    const harmMilestones = fastEval.getHarmonyMilestonePacked(harmGold);
+    const hL1 = input.currentSynergyEnabled ? fastEval.getHarmonyLevelPacked(leftId, lvL) : fastEval.getHarmonyLevelPacked(leftId, 0);
+    const hR1 = input.currentSynergyEnabled ? fastEval.getHarmonyLevelPacked(rightId, lvR) : fastEval.getHarmonyLevelPacked(rightId, 0);
+    const canSwap = input.currentSynergyEnabled && leftId !== rightId && lvL !== lvR;
+    const hL2 = canSwap ? fastEval.getHarmonyLevelPacked(rightId, lvL) : hL1;
+    const hR2 = canSwap ? fastEval.getHarmonyLevelPacked(leftId, lvR) : hR1;
+
+    // 预计算 SP 连携数量（不包含 Donatello/Vulcan）
+    let spCount = 0;
+    for (let i = 0; i < twLen; i++) {
+      if (isSpByIdx[twIdxList[i]]) spCount++;
+    }
+
+    const basePost = fastEval.fillBaseHeroesBuf(
+      heroBaseBuf,
+      stars,
+      mainIdx,
+      twIdxList,
+      twLen,
+      true,
+      true,
+    );
+    const nezhaStars = stars[nezhaIdx];
+
+    // 快速上界：若 heap 已满且最高配 Donatello/Vulcan + 全 spBench 仍不及堆顶，整支跳过
+    if (worstHeapEntry && isFast) {
+      const maxDon = donChoices[donChoices.length - 1].stars;
+      const maxVul = vulChoices[vulChoices.length - 1].stars;
+      const maxBenchLen = fillSpBench(Infinity);
+      const ub1 = fastEval.scoreWithDonVulBench(
+        heroBaseBuf,
+        basePost,
+        maxDon,
+        maxVul,
+        spCount,
+        nezhaStars,
+        benchBufIdx,
+        maxBenchLen,
+        mainIsVenato,
+        synLv,
+        matLv,
+        hL1,
+        hR1,
+        harmMilestones,
+      );
+      let ub = ub1;
+      if (canSwap) {
+        const ub2 = fastEval.scoreWithDonVulBench(
+          heroBaseBuf,
+          basePost,
+          maxDon,
+          maxVul,
+          spCount,
+          nezhaStars,
+          benchBufIdx,
+          maxBenchLen,
+          mainIsVenato,
+          synLv,
+          matLv,
+          hL2,
+          hR2,
+          harmMilestones,
+        );
+        if (ub2 > ub) ub = ub2;
+      }
+      if (ub < worstHeapEntry.score - SCORE_EPS * Math.max(1, Math.abs(worstHeapEntry.score))) {
+        return ub;
       }
     }
-    return { matrixCores: 0, matrixAwakeCores: 0 };
+
+    let bestScore = -1;
+    const prevDon = stars[donIdx];
+    const prevVul = stars[vulIdx];
+
+    for (let di = 0; di < donChoices.length; di++) {
+      const dc = donChoices[di];
+      const coresAfterDon = baseCoresNoDonVul + dc.cores;
+      if (coresAfterDon > totalAwakeningCores) break;
+      const spAfterDon = baseSpAdded + dc.spShards;
+      if (spAfterDon > remainSpShards) break;
+      // Donatello 的高星连携仅在 spCount > 0 时有收益，spCount === 0 时只评估基准档位
+      if (spCount === 0 && dc.stars > Math.max(donBase, 5)) continue;
+
+      for (let vi = 0; vi < vulChoices.length; vi++) {
+        const vc = vulChoices[vi];
+        const totalCores = coresAfterDon + vc.cores;
+        if (totalCores > totalAwakeningCores) break;
+        const totalSpAdded = spAfterDon + vc.spShards;
+        if (totalSpAdded > remainSpShards) break;
+
+        const benchLen = fillSpBench(remainSpShards - totalSpAdded);
+        evaluated++;
+        const sc1 = fastEval.scoreWithDonVulBench(
+          heroBaseBuf,
+          basePost,
+          dc.stars,
+          vc.stars,
+          spCount,
+          nezhaStars,
+          benchBufIdx,
+          benchLen,
+          mainIsVenato,
+          synLv,
+          matLv,
+          hL1,
+          hR1,
+          harmMilestones,
+        );
+        if (sc1 > bestScore) bestScore = sc1;
+
+        stars[donIdx] = dc.stars;
+        stars[vulIdx] = vc.stars;
+        for (let bi = 0; bi < benchLen; bi++) stars[benchBufIdx[bi]] = 5;
+
+        if (!worstHeapEntry || sc1 >= worstHeapEntry.score - SCORE_EPS * Math.max(1, Math.abs(worstHeapEntry.score))) {
+          tryCommitBuild(
+            stars,
+            mainId,
+            leftId,
+            rightId,
+            twIds,
+            synLv,
+            matLv,
+            totalCores,
+            baseSShards,
+            totalSpAdded,
+            sc1,
+          );
+        }
+
+        if (canSwap) {
+          evaluated++;
+          const sc2 = fastEval.scoreWithDonVulBench(
+            heroBaseBuf,
+            basePost,
+            dc.stars,
+            vc.stars,
+            spCount,
+            nezhaStars,
+            benchBufIdx,
+            benchLen,
+            mainIsVenato,
+            synLv,
+            matLv,
+            hL2,
+            hR2,
+            harmMilestones,
+          );
+          if (sc2 > bestScore) bestScore = sc2;
+          if (!worstHeapEntry || sc2 >= worstHeapEntry.score - SCORE_EPS * Math.max(1, Math.abs(worstHeapEntry.score))) {
+            tryCommitBuild(
+              stars,
+              mainId,
+              rightId,
+              leftId,
+              twIds,
+              synLv,
+              matLv,
+              totalCores,
+              baseSShards,
+              totalSpAdded,
+              sc2,
+            );
+          }
+        }
+
+        for (let bi = 0; bi < benchLen; bi++) stars[benchBufIdx[bi]] = currentStars[spBench[bi].id];
+      }
+    }
+
+    stars[donIdx] = prevDon;
+    stars[vulIdx] = prevVul;
+    return bestScore;
   };
 
   /**
-   * 对一条入围阵型做 SIO 风格的三人星级精确组合枚举 + 双向协同判定 + 最优同调填充 + 连携/矩阵精调
+   * 评估一个已固定 (main, harmonyL, harmonyR, teamwork[0..k]) 的组合
    */
-  function* optimizeLineupExactGen(
-    lineup: LineupCandidate,
-    checkBothDirections: boolean,
-  ): Generator<void, void, void> {
-    const mStars = getHeroTrioStars(lineup.mainId, 0);
-    const lStars = input.currentSynergyEnabled ? getHeroTrioStars(lineup.leftId, 0) : [0];
-    const rStars = input.currentSynergyEnabled ? getHeroTrioStars(lineup.rightId, 0) : [0];
-
-    const leftInTw = lineup.teamworkIds.includes(lineup.leftId);
-    const rightInTw = lineup.teamworkIds.includes(lineup.rightId);
-    const hasMatrixBudget =
-      input.currentSynergyEnabled && matrixCoresBudget >= MATRIX_CORES_COUNT_CUMULATED[1];
-
-    // 除三人阵外的独立连携特工（例如第 3 个连携槽的 SP/S 特工）
-    const extraTwIds = lineup.teamworkIds.filter(
-      (id) =>
-        id !== lineup.mainId &&
-        (!input.currentSynergyEnabled || (id !== lineup.leftId && id !== lineup.rightId)),
-    );
-
-    interface SeedWinner {
-      stars: Record<SurvivorHeroId, number>;
-      lineup: LineupCandidate;
-      synLv: number;
-      matrixCores: number;
-      score: number;
-    }
-    const topSeeds: SeedWinner[] = [];
-    const pushSeed = (w: SeedWinner) => {
-      if (topSeeds.length < 5 || w.score > topSeeds[topSeeds.length - 1].score) {
-        topSeeds.push(w);
-        topSeeds.sort((a, b) => b.score - a.score);
-        if (topSeeds.length > 5) topSeeds.length = 5;
+  const evaluateCoreCombo = (
+    mainId: SurvivorHeroId,
+    leftId: SurvivorHeroId,
+    rightId: SurvivorHeroId,
+    twIds: SurvivorHeroId[],
+    twIdxList: number[],
+    twLen: number,
+    assignedMask: number,
+    baseCores: number,
+    baseSShards: number,
+    baseSpAdded: number,
+  ) => {
+    if (!matrixAvailable) {
+      // 未上阵且已解锁的 S 特工保底 1★，其碎片消耗固定计入
+      let unassignedFloorShards = 0;
+      for (let i = 0; i < S_COUNT; i++) {
+        if ((assignedMask & (1 << i)) === 0 && (unlockedSMask & (1 << i)) !== 0) {
+          unassignedFloorShards += sCost1;
+        }
       }
-    };
+      // 非 Matrix：同调等级倒序遍历 + S 板凳 1~5★ 帕累托表 le()
+      let lastPlans: BenchUpgradePlan[] | null = null;
+      let lastScore = -1;
+      for (let si = synTable.levels.length - 1; si >= 0; si--) {
+        const synLv = synTable.levels[si];
+        const synC = synTable.cores[si];
+        const synS = synTable.shards[si];
+        const coresWithSyn = baseCores + synC;
+        if (coresWithSyn > totalAwakeningCores) continue;
+        const shardsWithSyn = baseSShards + synS + unassignedFloorShards;
+        if (shardsWithSyn > totalSShardsPool) continue;
 
-    const swappedLineup: LineupCandidate = {
-      mainId: lineup.mainId,
-      leftId: lineup.rightId,
-      rightId: lineup.leftId,
-      teamworkIds: lineup.teamworkIds,
-    };
-
-    const workStars = { ...baseBlankStars };
-    let iter = 0;
-
-    for (let mi = 0; mi < mStars.length; mi++) {
-      const mS = mStars[mi];
-      const mCost = calcSingleHeroCost(lineup.mainId, mS);
-      const mCores = mCost.cores;
-      const mShards = HERO_DATABASE[lineup.mainId].rarity === 'S' ? mCost.shards : 0;
-      if (mCores + lockedSpCores + minSynCores > totalAwakeningCores) break;
-      if (mShards + minSynShards > totalSShardsPool) continue;
-
-      for (let ri = 0; ri < rStars.length; ri++) {
-        const rS = rStars[ri];
-        const rCost = input.currentSynergyEnabled
-          ? calcSingleHeroCost(lineup.rightId, rS)
-          : { cores: 0, shards: 0 };
-        const mrCores = mCores + rCost.cores;
-        const mrShards =
-          mShards + (input.currentSynergyEnabled && HERO_DATABASE[lineup.rightId].rarity === 'S' ? rCost.shards : 0);
-        if (mrCores + lockedSpCores + minSynCores > totalAwakeningCores) break;
-        if (mrShards + minSynShards > totalSShardsPool) continue;
-
-        // 剪枝：若左协同特工不在连携槽，仅保留 5/6★ 及能跨越左右协同 Lv.1~6 或矩阵红星门槛的星级
-        let lastHarmKey = '';
-        for (let li = 0; li < lStars.length; li++) {
-          const lS = lStars[li];
-          const lCost = input.currentSynergyEnabled
-            ? calcSingleHeroCost(lineup.leftId, lS)
-            : { cores: 0, shards: 0 };
-          const trioCores = mrCores + lCost.cores;
-          const trioShards =
-            mrShards + (input.currentSynergyEnabled && HERO_DATABASE[lineup.leftId].rarity === 'S' ? lCost.shards : 0);
-          if (trioCores + lockedSpCores + minSynCores > totalAwakeningCores) break;
-          if (trioShards + minSynShards > totalSShardsPool) continue;
-
-          if (input.currentSynergyEnabled && !leftInTw && lS >= 7) {
-            const gSum = Math.min(6, mS) + Math.min(6, lS) + Math.min(6, rS);
-            const rSum = gSum === 18 ? Math.max(0, mS - 6) + Math.max(0, lS - 6) + Math.max(0, rS - 6) : 0;
-            const lvL = rSum > 0 ? Math.min(6, Math.floor(rSum / 4) + 1) : 0;
-            const lvR = rSum > 0 ? Math.min(6, Math.floor((rSum + 2) / 4)) : 0;
-            const hitMatrix =
-              hasMatrixBudget && HERO_DATABASE[lineup.leftId].rarity === 'S' && MATRIX_RED_THRESHOLDS.has(rSum);
-            const hKey = `${gSum}|${lvL}|${lvR}|${hitMatrix ? rSum : 0}`;
-            if (hKey === lastHarmKey) continue;
-            lastHarmKey = hKey;
+        const plans = benchParetoLookup(assignedMask, totalSShardsPool - shardsWithSyn);
+        if (isFast && plans === lastPlans && worstHeapEntry && lastScore < worstHeapEntry.score) {
+          // 帕累托板凳方案没变且同调降级只降属性 → 继续往下只会更弱
+          break;
+        }
+        lastPlans = plans;
+        let tierBest = -1;
+        for (let pi = 0; pi < plans.length; pi++) {
+          const p = plans[pi];
+          for (let i = 0; i < S_COUNT; i++) {
+            if ((p.mask & (1 << i)) !== 0) workStars[sIndices[i]] = p.stars[i];
           }
-
-          // 若右协同不在连携槽且两槽同级被对称覆盖，仍由上面逻辑完整覆盖
-          void rightInTw;
-
-          // 构造完整星级表
-          Object.assign(workStars, baseBlankStars);
-          workStars[lineup.mainId] = mS;
-          if (input.currentSynergyEnabled) {
-            workStars[lineup.leftId] = lS;
-            workStars[lineup.rightId] = rS;
-          }
-
-          const remCoresBeforeSyn = totalAwakeningCores - (trioCores + lockedSpCores);
-          const remSBeforeSyn = totalSShardsPool - trioShards;
-          const mat = resolveAffordableMatrix(
+          const sc = evaluateLeafWithDonVul(
             workStars,
-            lineup.mainId,
-            Math.max(0, remCoresBeforeSyn - minSynCores),
-          );
-          const synLv = findMaxSynergyLevel(
-            remCoresBeforeSyn - mat.matrixAwakeCores,
-            remSBeforeSyn,
-            synTable.levels,
-          );
-          if (synLv < 0) continue;
-
-          const synShards = input.currentSynergyEnabled
-            ? (SHARDS_COUNT_CUMULATED.synergy[synLv] ?? 0)
-            : 0;
-          fillBenchS5Stars(workStars, remSBeforeSyn - synShards);
-
-          evaluated++;
-          const ev1 = fastEval.scoreFast(
-            workStars,
-            lineup.mainId,
-            lineup.leftId,
-            lineup.rightId,
-            lineup.teamworkIds,
-            input.currentSynergyEnabled,
+            mainId,
+            leftId,
+            rightId,
+            twIds,
+            twIdxList,
+            twLen,
             synLv,
-            mat.matrixCores,
+            0,
+            coresWithSyn,
+            shardsWithSyn + p.shards,
+            baseSpAdded,
           );
-          pushSeed({
-            stars: { ...workStars },
-            lineup,
-            synLv,
-            matrixCores: mat.matrixCores,
-            score: ev1.score,
-          });
-
-          if (checkBothDirections && input.currentSynergyEnabled) {
-            const hLv = calcHarmonyLevels(
-              buildHeroesMap(workStars),
-              lineup.mainId,
-              lineup.leftId,
-              lineup.rightId,
-            );
-            if (hLv.leftLevel !== hLv.rightLevel) {
-              evaluated++;
-              const ev2 = fastEval.scoreFast(
-                workStars,
-                swappedLineup.mainId,
-                swappedLineup.leftId,
-                swappedLineup.rightId,
-                swappedLineup.teamworkIds,
-                true,
-                synLv,
-                mat.matrixCores,
-              );
-              pushSeed({
-                stars: { ...workStars },
-                lineup: swappedLineup,
-                synLv,
-                matrixCores: mat.matrixCores,
-                score: ev2.score,
-              });
-            }
+          if (sc > tierBest) tierBest = sc;
+          for (let i = 0; i < S_COUNT; i++) {
+            if ((p.mask & (1 << i)) !== 0) workStars[sIndices[i]] = baseStarsArr[sIndices[i]];
           }
+        }
+        const lastScoreAtTier = tierBest;
+        lastScore = lastScoreAtTier;
+        // 快速模式下：最高可行同调若剩余核心已足够覆盖 Don/Vul，无需继续降同调重复试同一帕累托方案
+        if (isFast && totalAwakeningCores - coresWithSyn >= maxDonVulExtraCores) {
+          break;
+        }
+      }
+      return;
+    }
 
-          iter++;
-          if ((iter & 31) === 31) yield;
+    // Matrix 模式：先用 SIO 上界预检（未上阵 S 全按 5★ + 满 Funded 矩阵 + 最高可行同调），不及堆顶则跳过 DP
+    if (isFast && worstHeapEntry) {
+      let maxSynIdx = -1;
+      for (let si = synTable.levels.length - 1; si >= 0; si--) {
+        if (
+          baseCores + synTable.cores[si] <= totalAwakeningCores &&
+          baseSShards + synTable.shards[si] <= totalSShardsPool
+        ) {
+          maxSynIdx = si;
+          break;
+        }
+      }
+      if (maxSynIdx >= 0) {
+        const savedS: number[] = [];
+        for (let i = 0; i < S_COUNT; i++) {
+          const sIdx = sIndices[i];
+          savedS.push(workStars[sIdx]);
+          if ((assignedMask & (1 << i)) === 0) workStars[sIdx] = 5;
+        }
+        const savedDon = workStars[donIdx];
+        const savedVul = workStars[vulIdx];
+        workStars[donIdx] = donChoices[donChoices.length - 1].stars;
+        workStars[vulIdx] = vulChoices[vulChoices.length - 1].stars;
+        const ubSynLv = synTable.levels[maxSynIdx];
+        const ub = fastEval.scoreFast(
+          workStars,
+          mainId ? H_IDX[mainId] : -1,
+          H_IDX[leftId],
+          H_IDX[rightId],
+          twIdxList,
+          twLen,
+          ubSynLv,
+          maxFundedMatrixLv,
+        );
+        workStars[donIdx] = savedDon;
+        workStars[vulIdx] = savedVul;
+        for (let i = 0; i < S_COUNT; i++) {
+          workStars[sIndices[i]] = savedS[i];
+        }
+        if (ub < worstHeapEntry.score - SCORE_EPS * Math.max(1, Math.abs(worstHeapEntry.score))) {
+          return;
         }
       }
     }
 
-    // 精调阶段：对 Top 5 种子尝试降档同调换取连携/SP/矩阵升星，并正式校验入库
-    const refineCandidates: SurvivorHeroId[] = [...extraTwIds];
-    if (remainSpShards > 0 && UI_VISIBLE_HERO_IDS.includes('Vulcan') && !refineCandidates.includes('Vulcan')) {
-      refineCandidates.push('Vulcan');
-    }
-    if (
-      remainSpShards > 0 &&
-      UI_VISIBLE_HERO_IDS.includes('Donatello') &&
-      !refineCandidates.includes('Donatello') &&
-      lineup.teamworkIds.some((id) => HERO_DATABASE[id].rarity === 'SP')
-    ) {
-      refineCandidates.push('Donatello');
-    }
-
-    for (let si = 0; si < topSeeds.length; si++) {
-      const seed = topSeeds[si];
-      const basePlan = checkBudgetAndBuild(seed.stars, seed.lineup, seed.synLv, seed.matrixCores);
-      if (basePlan) registerBuild(basePlan);
-
-      // 尝试将同调往下降 0~2 个核心台阶，把省出的核心/碎片分给非三人阵连携特工或矩阵板凳 S 特工
-      const heroBaseCost = computeHeroCoresAndS(seed.stars);
-      const steppedSyns = pickSteppedSynergyLevels(
-        totalAwakeningCores - heroBaseCost.cores,
-        totalSShardsPool - heroBaseCost.sShards,
-        synTable.levels,
-        3,
+    // Matrix 模式：使用 DP 状态压缩 + 缓存
+    const cacheKey = `${mainId}/${S_HERO_IDS.map((id) => ((assignedMask & sBitByHero[H_IDX[id]]) !== 0 ? workStars[H_IDX[id]] : -1)).join(',')}`;
+    let dp = matrixDpCache.get(cacheKey);
+    if (!dp) {
+      dp = buildMatrixBenchDp(
+        H_IDX,
+        assignedMask,
+        workStars,
+        mainId,
+        maxFundedMatrixLv,
+        totalAwakeningCores - baseCores,
+        totalSShardsPool - baseSShards,
       );
+      if (matrixDpCache.size >= MATRIX_CACHE_LIMIT) matrixDpCache.clear();
+      matrixDpCache.set(cacheKey, dp);
+    }
 
-      for (let ti = 0; ti < steppedSyns.length; ti++) {
-        const synLv = steppedSyns[ti];
-        const trialStars = { ...seed.stars };
+        for (let pi = 0; pi < dp.plans.length; pi++) {
+      const plan = dp.plans[pi];
+      const coresAfterDp = baseCores + plan.cores;
+      const shardsAfterDp = baseSShards + plan.shards;
+      if (coresAfterDp > totalAwakeningCores || shardsAfterDp > totalSShardsPool) continue;
 
-        // 依次贪心强化额外连携 / 伏尔甘 / 多纳泰罗
-        for (let round = 0; round < 3; round++) {
-          let bestStep: { id: SurvivorHeroId; nextSt: number; plan: SurvivorOptimizedBuild } | null = null;
-          const curPlan = checkBudgetAndBuild(trialStars, seed.lineup, synLv, matrixCoresBudget);
-          if (!curPlan) break;
-          registerBuild(curPlan);
+      for (let i = 0; i < dp.indices.length; i++) {
+        workStars[dp.indices[i]] = plan.stars[i];
+      }
 
-          for (let ci = 0; ci < refineCandidates.length; ci++) {
-            const id = refineCandidates[ci];
-            const curSt = trialStars[id];
-            const minSt = HERO_DATABASE[id].rarity === 'SP' ? currentStars[id] : 0;
-            const ms = getHeroExtraMilestones(id, minSt);
-            for (let k = 0; k < ms.length; k++) {
-              const nextSt = ms[k];
-              if (nextSt <= curSt) continue;
-              trialStars[id] = nextSt;
-              const cand = checkBudgetAndBuild(trialStars, seed.lineup, synLv, matrixCoresBudget);
-              trialStars[id] = curSt;
-              if (!cand) break;
-              if (cand.score > curPlan.score && (!bestStep || cand.score > bestStep.plan.score)) {
-                bestStep = { id, nextSt, plan: cand };
-              }
-            }
-          }
+      const startMatLv = plan.level;
+      const endMatLv = isFast ? plan.level : 0;
+      for (let matLv = startMatLv; matLv >= endMatLv; matLv--) {
+        const matAwk = AWAKENING_CORES_COUNT_CUMULATED.matrix[matLv] ?? 0;
+        const coresWithMat = coresAfterDp + matAwk;
+        if (coresWithMat > totalAwakeningCores) continue;
 
-          if (!bestStep) break;
-          trialStars[bestStep.id] = bestStep.nextSt;
-          registerBuild(bestStep.plan);
-        }
+        let triedSyn = 0;
+        let lastSynCoreCost = Infinity;
+        for (let si = synTable.levels.length - 1; si >= 0; si--) {
+          const synLv = synTable.levels[si];
+          const synC = synTable.cores[si];
+          const coresTotal = coresWithMat + synC;
+          if (coresTotal > totalAwakeningCores) continue;
+          const shardsTotal = shardsAfterDp + synTable.shards[si];
+          if (shardsTotal > totalSShardsPool) continue;
+          if (isFast && triedSyn > 0 && synC >= lastSynCoreCost) continue;
 
-        // 若有矩阵能量预算，尝试升级 1 名板凳 S 特工凑更高矩阵等级
-        if (hasMatrixBudget) {
-          const benchS = S_HERO_IDS.filter(
-            (id) =>
-              id !== seed.lineup.mainId &&
-              id !== seed.lineup.leftId &&
-              id !== seed.lineup.rightId,
+          evaluateLeafWithDonVul(
+            workStars,
+            mainId,
+            leftId,
+            rightId,
+            twIds,
+            twIdxList,
+            twLen,
+            synLv,
+            matLv,
+            coresTotal,
+            shardsTotal,
+            baseSpAdded,
           );
-          const curPlan = checkBudgetAndBuild(trialStars, seed.lineup, synLv, matrixCoresBudget);
-          if (curPlan) {
-            for (let bi = 0; bi < benchS.length; bi++) {
-              const bid = benchS[bi];
-              const prevSt = trialStars[bid];
-              for (const nextSt of [6, 7, 8, 9, 10]) {
-                if (nextSt <= prevSt) continue;
-                trialStars[bid] = nextSt;
-                const cand = checkBudgetAndBuild(trialStars, seed.lineup, synLv, matrixCoresBudget);
-                trialStars[bid] = prevSt;
-                if (!cand) break;
-                if (cand.score > curPlan.score) {
-                  registerBuild(cand);
-                }
-              }
-            }
-          }
+          triedSyn++;
+          lastSynCoreCost = synC;
+          if (isFast && totalAwakeningCores - coresTotal >= maxDonVulExtraCores) break;
+          if (isFast && triedSyn >= 2) break;
         }
       }
-      yield;
+
+      for (let i = 0; i < dp.indices.length; i++) {
+        workStars[dp.indices[i]] = 0;
+      }
     }
-  }
+  };
 
   const result = await runGeneratorTimeSliced<SurvivorOptimizeResult>(
     function* () {
-      // Stage 1: 全量协同对无截断双向粗筛（分别用 12 红星与 16 红星双代理档，精准捕获左凛音 Lv.4 等质变点）
-      const proxySynLv = findMaxSynergyLevel(
-        Math.max(0, totalAwakeningCores - lockedSpCores),
-        totalSShardsPool,
-        synTable.levels,
-      );
-      const effectiveProxySyn = proxySynLv >= 0 ? proxySynLv : synTable.floorLv;
-
-      // Step 1a: 为每个主战选出 Top 3 连携组合（按 13★ 3槽 与 14★觉8 4槽 分别筛选，兼顾 3 槽和 4 槽最优解）
-      const topTwByMain = new Map<SurvivorHeroId, SurvivorHeroId[][]>();
-      for (let mi = 0; mi < mainPool.length; mi++) {
-        const mainId = mainPool[mi];
-        const twCandidatesForMain = generateTeamworkCombosForMain(
-          effectiveTwPool,
-          input.currentTeamworkIds,
-          currentStars,
-          mainId,
-        );
-        const scoredTw: Array<{ tw: SurvivorHeroId[]; sc: number }> = [];
-        const pStars = { ...baseBlankStars };
-        for (const id of S_HERO_IDS) pStars[id] = 10;
-
-        const defaultL: SurvivorHeroId =
-          harmonyCandidates.find((id) => id !== mainId && id === 'Metalia') ??
-          harmonyCandidates.find((id) => id !== mainId) ??
-          input.currentLeftSynergyId;
-        const defaultR: SurvivorHeroId =
-          harmonyCandidates.find((id) => id !== mainId && id !== defaultL && id === 'Taloxa') ??
-          harmonyCandidates.find((id) => id !== mainId && id !== defaultL) ??
-          input.currentRightSynergyId;
-
-        const canReach14 =
-          HERO_DATABASE[mainId].starsLimit >= 14 &&
-          AWAKENING_CORES_COUNT_CUMULATED[HERO_DATABASE[mainId].rarity][14] + lockedSpCores + minSynCores <=
-            totalAwakeningCores;
-
-        for (let ti = 0; ti < twCandidatesForMain.length; ti++) {
-          const tw = twCandidatesForMain[ti];
-          pStars[mainId] = Math.min(HERO_DATABASE[mainId].starsLimit, canReach14 ? 14 : 13);
-          evaluated++;
-          const sc = fastEval.scoreFast(
-            pStars,
-            mainId,
-            defaultL,
-            defaultR,
-            tw,
-            input.currentSynergyEnabled,
-            effectiveProxySyn,
-            matrixCoresBudget,
-          ).score;
-          scoredTw.push({ tw, sc });
-        }
-        scoredTw.sort((a, b) => b.sc - a.sc);
-        const picked: SurvivorHeroId[][] = [];
-        for (const item of scoredTw.slice(0, 2)) picked.push(item.tw);
-
-        const curFiltered = input.currentTeamworkIds.filter(
-          (id) => id !== mainId && effectiveTwPool.includes(id),
-        );
-        if (curFiltered.length > 0) {
-          const curKey = [...curFiltered].sort().join('|');
-          if (!picked.some((t) => [...t].sort().join('|') === curKey)) {
-            picked.push(curFiltered.slice(0, 4));
+      // 准备无序协同对（若关闭同调则仅 [left, right] 占位）
+      const harmonyPairs: Array<[SurvivorHeroId, SurvivorHeroId]> = [];
+      if (!input.currentSynergyEnabled) {
+        harmonyPairs.push([input.currentLeftSynergyId, input.currentRightSynergyId]);
+      } else {
+        for (let i = 0; i < harmonyPool.length; i++) {
+          for (let j = i + 1; j < harmonyPool.length; j++) {
+            harmonyPairs.push([harmonyPool[i], harmonyPool[j]]);
           }
         }
-        topTwByMain.set(mainId, picked.slice(0, 3));
-      }
-
-      // Step 1b: 遍历全部无序协同对 {h1, h2}（无截断！），同时评估左右两方向，取 12红/16红/觉8代理最高分
-      interface ScreenedPairTask {
-        lineup: LineupCandidate;
-        checkBothDirections: boolean;
-        score: number;
-      }
-      const screenedByMain = new Map<SurvivorHeroId, ScreenedPairTask[]>();
-      let screenSteps = 0;
-
-      // 估算代理红星档（贴合真实核心预算）
-      const availForTrio = Math.max(0, totalAwakeningCores - lockedSpCores - minSynCores);
-      const proxyPresets: Array<[number, number, number]> =
-        availForTrio >= 136
-          ? [
-              [13, 7, 10], // 12 红星经典质变档（维托尔红7 + 左凛音红1 + 右塔洛西娅红4）
-              [14, 10, 10], // 觉8 + 4连携槽 + 16红星高核档
-            ]
-          : availForTrio >= 31
-            ? [
-                [13, 7, 10],
-                [13, 10, 11],
-              ]
-            : availForTrio >= 16
-              ? [
-                  [10, 7, 9],
-                  [11, 7, 7],
-                ]
-              : [[7, 6, 7]];
-
-      for (let mi = 0; mi < mainPool.length; mi++) {
-        const mainId = mainPool[mi];
-        const twList = topTwByMain.get(mainId) ?? [
-          generateTeamworkCombosForMain(effectiveTwPool, input.currentTeamworkIds, currentStars, mainId)[0],
-        ];
-        const bucket: ScreenedPairTask[] = [];
-
-        if (!input.currentSynergyEnabled) {
-          for (const tw of twList) {
-            const pStars = { ...baseBlankStars };
-            pStars[mainId] = 13;
-            for (const id of tw) {
-              if (HERO_DATABASE[id].rarity === 'S') pStars[id] = Math.max(pStars[id], 10);
-            }
-            evaluated++;
-            const sc = fastEval.scoreFast(
-              pStars,
-              mainId,
-              input.currentLeftSynergyId,
-              input.currentRightSynergyId,
-              tw,
-              false,
-              0,
-              0,
-            ).score;
-            bucket.push({
-              lineup: {
-                mainId,
-                leftId: input.currentLeftSynergyId,
-                rightId: input.currentRightSynergyId,
-                teamworkIds: tw,
-              },
-              checkBothDirections: false,
-              score: sc,
-            });
-          }
-          screenedByMain.set(mainId, bucket);
-          continue;
-        }
-
-        const eligibleSyn = harmonyCandidates.filter((id) => id !== mainId);
-        const unorderedPairs: [SurvivorHeroId, SurvivorHeroId][] = [];
-        for (let i = 0; i < eligibleSyn.length; i++) {
-          for (let j = i + 1; j < eligibleSyn.length; j++) {
-            unorderedPairs.push([eligibleSyn[i], eligibleSyn[j]]);
-          }
-        }
-        // 确保当前外部左右协同对（若非 SP 且不等于主战）也在列表内
-        if (
-          input.currentLeftSynergyId !== mainId &&
-          input.currentRightSynergyId !== mainId &&
-          input.currentLeftSynergyId !== input.currentRightSynergyId &&
-          HERO_DATABASE[input.currentLeftSynergyId].rarity !== 'SP' &&
-          HERO_DATABASE[input.currentRightSynergyId].rarity !== 'SP' &&
-          !unorderedPairs.some(
-            ([a, b]) =>
-              (a === input.currentLeftSynergyId && b === input.currentRightSynergyId) ||
-              (a === input.currentRightSynergyId && b === input.currentLeftSynergyId),
-          )
-        ) {
-          unorderedPairs.push([input.currentLeftSynergyId, input.currentRightSynergyId]);
-        }
-
-        for (let pi = 0; pi < unorderedPairs.length; pi++) {
-          const [h1, h2] = unorderedPairs[pi];
-          for (let ti = 0; ti < twList.length; ti++) {
-            const tw = twList[ti];
-            let bestScore = -1;
-            let bestLeft: SurvivorHeroId = h1;
-            let bestRight: SurvivorHeroId = h2;
-
-            for (let ki = 0; ki < proxyPresets.length; ki++) {
-              const [pm, pl, pr] = proxyPresets[ki];
-              const pStars = { ...baseBlankStars };
-              for (const id of S_HERO_IDS) pStars[id] = 5;
-              for (const id of tw) {
-                if (HERO_DATABASE[id].rarity === 'S') pStars[id] = Math.max(pStars[id], 10);
-              }
-              pStars[mainId] = Math.min(HERO_DATABASE[mainId].starsLimit, pm);
-              pStars[h1] = Math.min(HERO_DATABASE[h1].starsLimit, tw.includes(h1) ? Math.max(pl, 10) : pl);
-              pStars[h2] = Math.min(HERO_DATABASE[h2].starsLimit, tw.includes(h2) ? Math.max(pr, 10) : pr);
-
-              evaluated++;
-              const sc1 = fastEval.scoreFast(
-                pStars,
-                mainId,
-                h1,
-                h2,
-                tw,
-                true,
-                effectiveProxySyn,
-                matrixCoresBudget,
-              ).score;
-              if (sc1 > bestScore) {
-                bestScore = sc1;
-                bestLeft = h1;
-                bestRight = h2;
-              }
-
-              // 反向 (左=h2, 右=h1) 同样在代理星级下公平评估
-              pStars[h2] = Math.min(HERO_DATABASE[h2].starsLimit, tw.includes(h2) ? Math.max(pl, 10) : pl);
-              pStars[h1] = Math.min(HERO_DATABASE[h1].starsLimit, tw.includes(h1) ? Math.max(pr, 10) : pr);
-              evaluated++;
-              const sc2 = fastEval.scoreFast(
-                pStars,
-                mainId,
-                h2,
-                h1,
-                tw,
-                true,
-                effectiveProxySyn,
-                matrixCoresBudget,
-              ).score;
-              if (sc2 > bestScore) {
-                bestScore = sc2;
-                bestLeft = h2;
-                bestRight = h1;
-              }
-            }
-
-            bucket.push({
-              lineup: { mainId, leftId: bestLeft, rightId: bestRight, teamworkIds: tw },
-              checkBothDirections: true,
-              score: bestScore,
-            });
-            screenSteps++;
-            if ((screenSteps & 15) === 15) {
-              options.onProgress?.({
-                phase: 'lineup',
-                percent: Math.min(18, Math.round((screenSteps / Math.max(1, mainPool.length * 40)) * 18)),
-                evaluated,
-                elapsedMs: Math.round(nowMs() - startedAt),
-              });
-              yield;
-            }
-          }
-        }
-
-        bucket.sort((a, b) => b.score - a.score);
-        screenedByMain.set(mainId, bucket);
-      }
-
-      // 每个主战保留 Top 4 协同阵型（全局最多 12 组，且覆盖不同协同对）
-      const finalTasks: ScreenedPairTask[] = [];
-      const pickedPairKeys = new Set<string>();
-      for (const bucket of screenedByMain.values()) {
-        let countForMain = 0;
-        for (const item of bucket) {
-          const pairKey = `${item.lineup.mainId}|${[item.lineup.leftId, item.lineup.rightId].sort().join(',')}|${[...item.lineup.teamworkIds].sort().join(',')}`;
-          if (pickedPairKeys.has(pairKey)) continue;
-          pickedPairKeys.add(pairKey);
-          finalTasks.push(item);
-          countForMain++;
-          if (countForMain >= 4) break;
+        if (harmonyPairs.length === 0) {
+          harmonyPairs.push([input.currentLeftSynergyId, input.currentRightSynergyId]);
         }
       }
-      finalTasks.sort((a, b) => b.score - a.score);
-      const selectedTasks = finalTasks.slice(0, 12);
 
-      // 兜底：仅当当前外部配置完全满足主战池、协同池与 [minHarmonyLevel, maxHarmonyLevel] 约束时才纳入
+      // 兜底：若当前外部配置满足预算与全部池约束，先入堆
       const curSynAllowed =
         !input.currentSynergyEnabled ||
         (input.currentSynergyLevel >= synTable.floorLv && input.currentSynergyLevel <= synTable.capLv);
       const curMainAllowed = mainPool.includes(input.currentMainId);
       const curSynHeroesAllowed =
         !input.currentSynergyEnabled ||
-        (harmonyCandidates.includes(input.currentLeftSynergyId) &&
-          harmonyCandidates.includes(input.currentRightSynergyId));
+        (harmonyPool.includes(input.currentLeftSynergyId) &&
+          harmonyPool.includes(input.currentRightSynergyId));
       if (curSynAllowed && curMainAllowed && curSynHeroesAllowed) {
-        const curCandidate = checkBudgetAndBuild(
-          currentStars,
-          {
-            mainId: input.currentMainId,
-            leftId: input.currentLeftSynergyId,
-            rightId: input.currentRightSynergyId,
-            teamworkIds: [...input.currentTeamworkIds],
-          },
-          input.currentSynergyEnabled ? input.currentSynergyLevel : 0,
-          input.currentMatrixCores,
+        const curStarsArr = new Int32Array(ALL_HERO_IDS.length);
+        for (let i = 0; i < ALL_HERO_IDS.length; i++) curStarsArr[i] = currentStars[ALL_HERO_IDS[i]];
+        const curMatState = resolveMatrixSquadState(
+          buildHeroesMap(currentStars),
+          input.currentMainId,
+          input.currentSynergyEnabled,
+          { matrixCores: input.currentMatrixCores },
         );
-        if (curCandidate) registerBuild(curCandidate);
-      }
-
-      // Stage 2: 对入围阵型做 SIO 风格三人星级精确联合寻优 + 同调区间内精确填充
-      const totalTasks = Math.max(1, selectedTasks.length);
-      for (let i = 0; i < selectedTasks.length; i++) {
-        const task = selectedTasks[i];
-        const gen = optimizeLineupExactGen(task.lineup, task.checkBothDirections);
-        let step = gen.next();
-        while (!step.done) {
-          yield;
-          step = gen.next();
-        }
-        options.onProgress?.({
-          phase: i + 1 < totalTasks ? 'allocate' : 'refine',
-          percent: Math.min(96, 18 + Math.round(((i + 1) / totalTasks) * 78)),
-          evaluated,
-          elapsedMs: Math.round(nowMs() - startedAt),
-        });
-        yield;
-      }
-
-      // Stage 3: 用完整 evaluateLoadout 对 Top-N 做最终精确复核，确保与主面板 1:1 一致
-      const uniqueLineupTop = Array.from(bestBySignature.values()).sort((a, b) => b.score - a.score);
-      const chosenRaw: SurvivorOptimizedBuild[] = uniqueLineupTop.slice(0, topN);
-      if (chosenRaw.length < topN) {
-        for (const v of variantPool) {
-          if (chosenRaw.length >= topN) break;
-          if (!chosenRaw.includes(v)) chosenRaw.push(v);
-        }
-      }
-
-      const sorted = chosenRaw
-        .map((plan) => {
-          const exact = fastEval.scoreExact(
-            plan.stars,
-            plan.mainId,
-            plan.leftSynergyId,
-            plan.rightSynergyId,
-            plan.teamworkIds,
-            plan.synergyEnabled,
-            plan.synergyLevel,
-            plan.matrixCores,
+        if (
+          currentCost.awakeningCores <= totalAwakeningCores &&
+          currentCost.sShards <= totalSShardsPool &&
+          currentCost.matrixCores <= matrixCoresBudget
+        ) {
+          const activeCap = calcTeamworkSlotCount(currentStars[input.currentMainId]);
+          const activeTw = input.currentTeamworkIds
+            .filter((id) => id !== input.currentMainId)
+            .slice(0, activeCap);
+          tryCommitBuild(
+            curStarsArr,
+            input.currentMainId,
+            input.currentLeftSynergyId,
+            input.currentRightSynergyId,
+            activeTw,
+            input.currentSynergyEnabled ? input.currentSynergyLevel : 0,
+            curMatState.effectiveLevel,
+            currentCost.awakeningCores,
+            currentCost.sShards,
+            0,
+            baselineScore,
           );
+        }
+      }
+
+      const totalMain = Math.max(1, mainPool.length);
+      let iter = 0;
+
+      for (let mi = 0; mi < mainPool.length; mi++) {
+        const mainId = mainPool[mi];
+        const mainIdx = H_IDX[mainId];
+        const mainChoices = mainChoicesMap.get(mainId) ?? [];
+
+        const validPairs = input.currentSynergyEnabled
+          ? harmonyPairs.filter(([a, b]) => a !== mainId && b !== mainId)
+          : harmonyPairs;
+
+        const twCandidates = twPool.filter((id) => id !== mainId);
+
+        const affordableMain = mainChoices
+          .filter(
+            (mc) =>
+              mc.cores + lockedOtherSpCores + minSynCores <= totalAwakeningCores &&
+              mc.sShards + minSynShards <= totalSShardsPool &&
+              mc.spShards <= remainSpShards,
+          )
+          .reverse();
+
+        for (let mci = 0; mci < affordableMain.length; mci++) {
+          const mc = affordableMain[mci];
+          // 快速模式：核心充裕且堆已有强解时，跳过 0~5★ 无连携槽的弱主战星级
+          if (
+            isFast &&
+            worstHeapEntry &&
+            mc.stars < 6 &&
+            totalAwakeningCores - lockedOtherSpCores - minSynCores >= 15
+          ) {
+            continue;
+          }
+          const slotCap = calcTeamworkSlotCount(mc.stars);
+          const mCores = mc.cores + lockedOtherSpCores;
+
+          // 基础星级归位
+          workStars.set(baseStarsArr);
+          workStars[mainIdx] = mc.stars;
+          const mMask = sBitByHero[mainIdx];
+
+          for (let pi = 0; pi < validPairs.length; pi++) {
+            const [leftId, rightId] = validPairs[pi];
+            const leftIdx = H_IDX[leftId];
+            const rightIdx = H_IDX[rightId];
+            const leftInTwPool = twCandidates.includes(leftId);
+            const rightInTwPool = twCandidates.includes(rightId);
+            const lChoices = input.currentSynergyEnabled
+              ? (harmonyChoicesMap.get(leftId) ?? [{ stars: 0, cores: 0, sShards: 0, spShards: 0 }])
+              : [{ stars: currentStars[leftId], cores: 0, sShards: 0, spShards: 0 }];
+            const rChoices = input.currentSynergyEnabled
+              ? (harmonyChoicesMap.get(rightId) ?? [{ stars: 0, cores: 0, sShards: 0, spShards: 0 }])
+              : [{ stars: currentStars[rightId], cores: 0, sShards: 0, spShards: 0 }];
+
+            let lastLHarmSig = '';
+            const prevLeftTmp = workStars[leftIdx];
+            for (let lci = 0; lci < lChoices.length; lci++) {
+              const lc = lChoices[lci];
+              const mlCores = mCores + lc.cores;
+              if (mlCores + minSynCores > totalAwakeningCores) break;
+              const mlShards = mc.sShards + lc.sShards;
+              if (mlShards + minSynShards > totalSShardsPool) continue;
+
+              // 快速模式：S 碎片充足时，协同位 0★ 被 5★ 严格支配（0 核心、+8% 攻、+5 金星）
+              if (
+                isFast &&
+                input.currentSynergyEnabled &&
+                lc.stars === 0 &&
+                HERO_DATABASE[leftId].rarity === 'S' &&
+                totalSShardsPool >= 1680
+              ) {
+                continue;
+              }
+
+              // 快速模式：左协同不在连携池且 >=7★ 时，若无法改变同调金星/红星档位或实际 5 人矩阵门槛则跳过冗余中间星级
+              if (isFast && input.currentSynergyEnabled && !leftInTwPool && lc.stars >= 7) {
+                const lRed = lc.stars - 6;
+                let matTag = 0;
+                if (matrixAvailable) {
+                  workStars[leftIdx] = lc.stars;
+                  matTag = resolveMatrixRedLevelForStars(workStars, H_IDX, mainId, maxFundedMatrixLv);
+                  workStars[leftIdx] = prevLeftTmp;
+                }
+                const sig = `${Math.min(6, mc.stars) + Math.min(6, lc.stars)}|${Math.floor(lRed / 2)}|${matTag}`;
+                if (sig === lastLHarmSig) continue;
+                lastLHarmSig = sig;
+              }
+
+              const prevLeftStar = workStars[leftIdx];
+              if (input.currentSynergyEnabled) workStars[leftIdx] = lc.stars;
+              const mlMask = input.currentSynergyEnabled ? mMask | sBitByHero[leftIdx] : mMask;
+
+              let lastRHarmSig = '';
+              for (let rci = 0; rci < rChoices.length; rci++) {
+                const rc = rChoices[rci];
+                const trioCores = mlCores + rc.cores;
+                if (trioCores + minSynCores > totalAwakeningCores) break;
+                const trioShards = mlShards + rc.sShards;
+                if (trioShards + minSynShards > totalSShardsPool) continue;
+
+                // 快速模式：S 碎片充足时，协同位 0★ 被 5★ 严格支配（0 核心、+8% 攻、+5 金星）
+                if (
+                  isFast &&
+                  input.currentSynergyEnabled &&
+                  rc.stars === 0 &&
+                  HERO_DATABASE[rightId].rarity === 'S' &&
+                  totalSShardsPool >= 1680
+                ) {
+                  continue;
+                }
+
+                // 快速模式：当左右协同均不在连携池且非矩阵模式时，仅保留能跨过左右协同 Lv.1~6 的星级档位
+                if (isFast && input.currentSynergyEnabled && !rightInTwPool && rc.stars >= 7 && !matrixAvailable) {
+                  const gSum = Math.min(6, mc.stars) + Math.min(6, lc.stars) + Math.min(6, rc.stars);
+                  const rSum = gSum === 18 ? Math.max(0, mc.stars - 6) + Math.max(0, lc.stars - 6) + Math.max(0, rc.stars - 6) : 0;
+                  const lvL = rSum > 0 ? Math.min(6, Math.floor(rSum / 4) + 1) : 0;
+                  const lvR = rSum > 0 ? Math.min(6, Math.floor((rSum + 2) / 4)) : 0;
+                  const rSig = `${gSum}|${lvL}|${lvR}`;
+                  if (rSig === lastRHarmSig) continue;
+                  lastRHarmSig = rSig;
+                }
+
+                // 矩阵模式快速剪枝：右协同不在连携池且 >=7★ 时，若不跨过左右协同 Lv.1~6 且不跨过实际 5 人矩阵门槛则跳过
+                if (isFast && input.currentSynergyEnabled && !rightInTwPool && rc.stars >= 7 && matrixAvailable) {
+                  const gSum = Math.min(6, mc.stars) + Math.min(6, lc.stars) + Math.min(6, rc.stars);
+                  const rSum = gSum === 18 ? Math.max(0, mc.stars - 6) + Math.max(0, lc.stars - 6) + Math.max(0, rc.stars - 6) : 0;
+                  const lvL = rSum > 0 ? Math.min(6, Math.floor(rSum / 4) + 1) : 0;
+                  const lvR = rSum > 0 ? Math.min(6, Math.floor((rSum + 2) / 4)) : 0;
+                  const prevStarTmp = workStars[rightIdx];
+                  workStars[rightIdx] = rc.stars;
+                  const matLvNow = resolveMatrixRedLevelForStars(workStars, H_IDX, mainId, maxFundedMatrixLv);
+                  workStars[rightIdx] = prevStarTmp;
+                  const rSig = `${gSum}|${lvL}|${lvR}|${matLvNow}`;
+                  if (rSig === lastRHarmSig) continue;
+                  lastRHarmSig = rSig;
+                }
+
+                const prevRightStar = workStars[rightIdx];
+                if (input.currentSynergyEnabled) workStars[rightIdx] = rc.stars;
+                const trioMask = input.currentSynergyEnabled ? mlMask | sBitByHero[rightIdx] : mlMask;
+
+                // 递归组合连携槽位（严格递增索引去重；若与 left/right 重合则复用同一星级；放不满时自动作为 NONE 槽结算）
+                const twIds: SurvivorHeroId[] = [];
+                const twIdxList: number[] = [];
+
+                const recurseTw = (
+                  startIdx: number,
+                  depth: number,
+                  curC: number,
+                  curS: number,
+                  curSp: number,
+                  curMask: number,
+                ) => {
+                  if (depth === slotCap || startIdx >= twCandidates.length) {
+                    evaluateCoreCombo(
+                      mainId,
+                      leftId,
+                      rightId,
+                      twIds,
+                      twIdxList,
+                      depth,
+                      curMask,
+                      curC,
+                      curS,
+                      curSp,
+                    );
+                    return;
+                  }
+
+                  let branched = false;
+                  for (let ti = startIdx; ti < twCandidates.length; ti++) {
+                    const tid = twCandidates[ti];
+                    const tIdx = H_IDX[tid];
+                    const sharedWithL = input.currentSynergyEnabled && tid === leftId;
+                    const sharedWithR = input.currentSynergyEnabled && tid === rightId;
+
+                    if (sharedWithL || sharedWithR) {
+                      const sharedStar = sharedWithL ? lc.stars : rc.stars;
+                      if (sharedStar < 7) continue;
+                      branched = true;
+                      twIds.push(tid);
+                      twIdxList.push(tIdx);
+                      recurseTw(ti + 1, depth + 1, curC, curS, curSp, curMask);
+                      twIds.pop();
+                      twIdxList.pop();
+                      continue;
+                    }
+
+                    const tChoices = twChoicesMap.get(tid) ?? [];
+                    const prevTStar = workStars[tIdx];
+                    const spBaseCoreRefund =
+                      HERO_DATABASE[tid].rarity === 'SP'
+                        ? (AWAKENING_CORES_COUNT_CUMULATED.SP[currentStars[tid]] ?? 0)
+                        : 0;
+                    for (let tci = 0; tci < tChoices.length; tci++) {
+                      const tc = tChoices[tci];
+                      const adjustedC = curC + tc.cores - spBaseCoreRefund;
+                      if (adjustedC + minSynCores > totalAwakeningCores) break;
+                      const nextS = curS + tc.sShards;
+                      if (nextS + minSynShards > totalSShardsPool) continue;
+                      const nextSp = curSp + tc.spShards;
+                      if (nextSp > remainSpShards) continue;
+
+                      branched = true;
+                      workStars[tIdx] = tc.stars;
+                      twIds.push(tid);
+                      twIdxList.push(tIdx);
+                      recurseTw(ti + 1, depth + 1, adjustedC, nextS, nextSp, curMask | sBitByHero[tIdx]);
+                      twIds.pop();
+                      twIdxList.pop();
+                    }
+                    workStars[tIdx] = prevTStar;
+                  }
+
+                  if (!branched) {
+                    evaluateCoreCombo(
+                      mainId,
+                      leftId,
+                      rightId,
+                      twIds,
+                      twIdxList,
+                      depth,
+                      curMask,
+                      curC,
+                      curS,
+                      curSp,
+                    );
+                  }
+                };
+
+                // 快速模式：进入 recurseTw 前做乐观上界剪枝（所有未选候选与板凳全拉到预算允许上限）
+                if (isFast && worstHeapEntry && twCandidates.length > 0 && slotCap > 0) {
+                  let ubSynIdx = -1;
+                  for (let si = synTable.levels.length - 1; si >= 0; si--) {
+                    if (
+                      trioCores + synTable.cores[si] <= totalAwakeningCores &&
+                      trioShards + synTable.shards[si] <= totalSShardsPool
+                    ) {
+                      ubSynIdx = si;
+                      break;
+                    }
+                  }
+                  if (ubSynIdx >= 0) {
+                    const ubSynLv = synTable.levels[ubSynIdx];
+                    const savedArr: number[] = [];
+                    const ubTwIdx: number[] = [];
+                    for (let ti = 0; ti < twCandidates.length && ubTwIdx.length < 4; ti++) {
+                      const tid = twCandidates[ti];
+                      const tIdx = H_IDX[tid];
+                      const tCh = twChoicesMap.get(tid) ?? [];
+                      if (tCh.length > 0 && tid !== leftId && tid !== rightId) {
+                        savedArr.push(tIdx, workStars[tIdx]);
+                        workStars[tIdx] = tCh[tCh.length - 1].stars;
+                        ubTwIdx.push(tIdx);
+                      } else if (tid === leftId && lc.stars >= 7) {
+                        ubTwIdx.push(tIdx);
+                      } else if (tid === rightId && rc.stars >= 7) {
+                        ubTwIdx.push(tIdx);
+                      }
+                    }
+                    const savedS: number[] = [];
+                    for (let i = 0; i < S_COUNT; i++) {
+                      const sIdx = sIndices[i];
+                      savedS.push(workStars[sIdx]);
+                      if ((trioMask & (1 << i)) === 0 && workStars[sIdx] < 5) workStars[sIdx] = 5;
+                    }
+                    const savedDon = workStars[donIdx];
+                    const savedVul = workStars[vulIdx];
+                    if (donChoices.length > 0) workStars[donIdx] = donChoices[donChoices.length - 1].stars;
+                    if (vulChoices.length > 0) workStars[vulIdx] = vulChoices[vulChoices.length - 1].stars;
+
+                    const ub = fastEval.scoreFast(
+                      workStars,
+                      mainIdx,
+                      leftIdx,
+                      rightIdx,
+                      ubTwIdx,
+                      Math.min(slotCap, ubTwIdx.length),
+                      ubSynLv,
+                      maxFundedMatrixLv,
+                    );
+                    workStars[donIdx] = savedDon;
+                    workStars[vulIdx] = savedVul;
+                    for (let i = 0; i < S_COUNT; i++) workStars[sIndices[i]] = savedS[i];
+                    for (let i = 0; i < savedArr.length; i += 2) workStars[savedArr[i]] = savedArr[i + 1];
+
+                    if (ub < worstHeapEntry.score - SCORE_EPS * Math.max(1, Math.abs(worstHeapEntry.score))) {
+                      workStars[rightIdx] = prevRightStar;
+                      continue;
+                    }
+                  }
+                }
+
+                recurseTw(0, 0, trioCores, trioShards, mc.spShards, trioMask);
+
+                workStars[rightIdx] = prevRightStar;
+                iter++;
+                if ((iter & 31) === 31) {
+                  options.onProgress?.({
+                    phase: 'allocate',
+                    percent: Math.min(95, Math.round(((mi + (mci + 1) / Math.max(1, mainChoices.length)) / totalMain) * 95)),
+                    evaluated,
+                    elapsedMs: Math.round(nowMs() - startedAt),
+                  });
+                  yield;
+                }
+              }
+
+              workStars[leftIdx] = prevLeftStar;
+            }
+          }
+        }
+      }
+
+      // Stage 3: 按阵型去重取 Top-N，再用完整 evaluateLoadout 做 1:1 终审校验
+      const bestByLineup = new Map<string, HeapBuildEntry>();
+      for (let i = 0; i < heap.length; i++) {
+        const e = heap[i];
+        const sig = `${e.mainIdx}|${e.leftIdx}|${e.rightIdx}|${[...e.teamworkIds].sort().join(',')}`;
+        const prev = bestByLineup.get(sig);
+        if (!prev || compareBuildBetter(e, prev) > 0) {
+          bestByLineup.set(sig, e);
+        }
+      }
+
+      const chosenEntries: HeapBuildEntry[] = Array.from(bestByLineup.values())
+        .sort((a, b) => compareBuildBetter(b, a))
+        .slice(0, topN);
+
+      if (chosenEntries.length < topN) {
+        for (let i = 0; i < heap.length && chosenEntries.length < topN; i++) {
+          if (!chosenEntries.includes(heap[i])) chosenEntries.push(heap[i]);
+        }
+      }
+
+      const topBuilds: SurvivorOptimizedBuild[] = chosenEntries
+        .map((e) => {
+          const starsObj = {} as Record<SurvivorHeroId, number>;
+          for (let i = 0; i < ALL_HERO_IDS.length; i++) {
+            starsObj[ALL_HERO_IDS[i]] = e.stars[i];
+          }
+          const mainId = ALL_HERO_IDS[e.mainIdx];
+          const leftId = ALL_HERO_IDS[e.leftIdx];
+          const rightId = ALL_HERO_IDS[e.rightIdx];
+          const exactScore = fastEval.scoreExact(
+            starsObj,
+            mainId,
+            leftId,
+            rightId,
+            e.teamworkIds,
+            input.currentSynergyEnabled,
+            e.synergyLevel,
+            e.matrixLevel,
+          );
+          const cost = calcSurvivorResourceSummary({
+            heroes: buildHeroesMap(starsObj),
+            synergyEnabled: input.currentSynergyEnabled,
+            synergyLevel: e.synergyLevel,
+            mainHero: mainId,
+            matrixCores: e.matrixCores,
+          });
           return {
-            ...plan,
-            score: exact.score,
-            matrixLevel: exact.matrixLevel,
-            gainPercent: baselineScore > 0 ? (exact.score / baselineScore - 1) * 100 : 0,
+            mainId,
+            leftSynergyId: leftId,
+            rightSynergyId: rightId,
+            teamworkIds: [...e.teamworkIds],
+            synergyEnabled: input.currentSynergyEnabled,
+            synergyLevel: e.synergyLevel,
+            matrixCores: e.matrixCores,
+            matrixLevel: e.matrixLevel,
+            stars: starsObj,
+            score: exactScore,
+            gainPercent: baselineScore > 0 ? (exactScore / baselineScore - 1) * 100 : 0,
+            awakeningCoresUsed: cost.awakeningCores,
+            sShardsUsed: cost.sShards,
+            sShardsAdded: Math.max(0, cost.sShards - currentCost.sShards),
+            spShardsAdded: Math.max(0, e.spShardsAdded),
+            matrixCoresUsed: cost.matrixCores,
           };
         })
-        .sort((a, b) => b.score - a.score);
+        .sort((a, b) => {
+          const diff = b.score - a.score;
+          const tol = SCORE_EPS * Math.max(1, Math.abs(a.score), Math.abs(b.score));
+          if (Math.abs(diff) > tol) return diff;
+          if (a.awakeningCoresUsed !== b.awakeningCoresUsed) {
+            return a.awakeningCoresUsed - b.awakeningCoresUsed;
+          }
+          return a.sShardsUsed - b.sShardsUsed;
+        });
 
       const elapsedMs = Math.round(nowMs() - startedAt);
       options.onProgress?.({
@@ -1362,7 +1756,7 @@ export async function runSurvivorOptimizerAsync(
         totalAwakeningCores,
         totalSShardsPool,
         remainSpShards,
-        topBuilds: sorted,
+        topBuilds,
         evaluated,
         elapsedMs,
       };
@@ -1372,3 +1766,5 @@ export async function runSurvivorOptimizerAsync(
 
   return result;
 }
+
+export { calcHarmonyLevels };

@@ -402,3 +402,439 @@ export function decodeSioJsonUrlLzma(encoded: string): string {
   const rawBytes = decompressLzma1(compressed);
   return decodeMsgpackString(rawBytes);
 }
+
+// ==================== 纯 TS 零依赖 SIO `json-url("lzma")` 编码器 ====================
+
+const BASE64_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+export function encodeSafe64(bytes: Uint8Array): string {
+  const out: string[] = [];
+  const len = bytes.length;
+  for (let i = 0; i < len; i += 3) {
+    const b0 = bytes[i];
+    const has1 = i + 1 < len;
+    const has2 = i + 2 < len;
+    const b1 = has1 ? bytes[i + 1] : 0;
+    const b2 = has2 ? bytes[i + 2] : 0;
+    const triple = (b0 << 16) | (b1 << 8) | b2;
+    out.push(
+      BASE64_CHARS[(triple >>> 18) & 63],
+      BASE64_CHARS[(triple >>> 12) & 63],
+    );
+    if (has1) out.push(BASE64_CHARS[(triple >>> 6) & 63]);
+    if (has2) out.push(BASE64_CHARS[triple & 63]);
+  }
+  return out.join('');
+}
+
+export function encodeUtf8(str: string): Uint8Array {
+  const out: number[] = [];
+  for (let i = 0; i < str.length; i++) {
+    let cp = str.charCodeAt(i);
+    if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < str.length) {
+      const lo = str.charCodeAt(i + 1);
+      if (lo >= 0xdc00 && lo <= 0xdfff) {
+        cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00);
+        i++;
+      }
+    }
+    if (cp < 0x80) {
+      out.push(cp);
+    } else if (cp < 0x800) {
+      out.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    } else if (cp < 0x10000) {
+      out.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else {
+      out.push(
+        0xf0 | (cp >> 18),
+        0x80 | ((cp >> 12) & 0x3f),
+        0x80 | ((cp >> 6) & 0x3f),
+        0x80 | (cp & 0x3f),
+      );
+    }
+  }
+  return new Uint8Array(out);
+}
+
+export function encodeMsgpackString(utf8: Uint8Array): Uint8Array {
+  const n = utf8.length;
+  let head: number[];
+  if (n < 32) {
+    head = [0xa0 | n];
+  } else if (n < 256) {
+    head = [0xd9, n];
+  } else if (n < 65536) {
+    head = [0xda, (n >>> 8) & 0xff, n & 0xff];
+  } else {
+    head = [0xdb, (n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff];
+  }
+  const out = new Uint8Array(head.length + n);
+  out.set(head, 0);
+  out.set(utf8, head.length);
+  return out;
+}
+
+class RangeEncoder {
+  private lowLo = 0;
+  private lowHi = 0;
+  private range = 0xffffffff;
+  private cacheSize = 1;
+  private cache = 0;
+  readonly out: number[] = [];
+
+  private addLow(v: number): void {
+    const sum = this.lowLo + (v >>> 0);
+    if (sum >= 0x100000000) {
+      this.lowHi += 1;
+      this.lowLo = (sum - 0x100000000) >>> 0;
+    } else {
+      this.lowLo = sum >>> 0;
+    }
+  }
+
+  private shiftLow(): void {
+    if (this.lowLo < 0xff000000 || this.lowHi !== 0) {
+      let temp = this.cache;
+      const carry = this.lowHi & 0xff;
+      do {
+        this.out.push((temp + carry) & 0xff);
+        temp = 0xff;
+      } while (--this.cacheSize !== 0);
+      this.cache = (this.lowLo >>> 24) & 0xff;
+    }
+    this.cacheSize++;
+    this.lowLo = ((this.lowLo & 0x00ffffff) << 8) >>> 0;
+    this.lowHi = 0;
+  }
+
+  private normalize(): void {
+    if ((this.range >>> 0) < 0x01000000) {
+      this.range = (this.range << 8) >>> 0;
+      this.shiftLow();
+    }
+  }
+
+  encodeBit(probs: Uint16Array, index: number, bit: number): void {
+    const prob = probs[index];
+    const bound = ((this.range >>> 11) * prob) >>> 0;
+    if (bit === 0) {
+      this.range = bound;
+      probs[index] = prob + ((2048 - prob) >>> 5);
+    } else {
+      this.addLow(bound);
+      this.range = (this.range - bound) >>> 0;
+      probs[index] = prob - (prob >>> 5);
+    }
+    this.normalize();
+  }
+
+  encodeDirectBits(val: number, numBits: number): void {
+    for (let i = numBits - 1; i >= 0; i--) {
+      this.range >>>= 1;
+      if (((val >>> i) & 1) === 1) {
+        this.addLow(this.range);
+      }
+      this.normalize();
+    }
+  }
+
+  encodeBitTree(probs: Uint16Array, offset: number, numBits: number, symbol: number): void {
+    let m = 1;
+    for (let i = numBits - 1; i >= 0; i--) {
+      const bit = (symbol >>> i) & 1;
+      this.encodeBit(probs, offset + m, bit);
+      m = (m << 1) | bit;
+    }
+  }
+
+  encodeReverseBitTree(probs: Uint16Array, offset: number, numBits: number, symbol: number): void {
+    let m = 1;
+    let s = symbol;
+    for (let i = 0; i < numBits; i++) {
+      const bit = s & 1;
+      this.encodeBit(probs, offset + m, bit);
+      m = (m << 1) | bit;
+      s >>>= 1;
+    }
+  }
+
+  flush(): void {
+    for (let i = 0; i < 5; i++) {
+      this.shiftLow();
+    }
+  }
+}
+
+class LenEncoder {
+  private readonly choice = new Uint16Array(2).fill(1024);
+  private readonly lowCoder: Uint16Array[] = [];
+  private readonly midCoder: Uint16Array[] = [];
+  private readonly highCoder = new Uint16Array(1 << 8).fill(1024);
+
+  constructor() {
+    for (let i = 0; i < 1 << K_NUM_POS_BITS_MAX; i++) {
+      this.lowCoder.push(new Uint16Array(1 << 3).fill(1024));
+      this.midCoder.push(new Uint16Array(1 << 3).fill(1024));
+    }
+  }
+
+  encode(rc: RangeEncoder, symbol: number, posState: number): void {
+    if (symbol < 8) {
+      rc.encodeBit(this.choice, 0, 0);
+      rc.encodeBitTree(this.lowCoder[posState], 0, 3, symbol);
+    } else if (symbol < 16) {
+      rc.encodeBit(this.choice, 0, 1);
+      rc.encodeBit(this.choice, 1, 0);
+      rc.encodeBitTree(this.midCoder[posState], 0, 3, symbol - 8);
+    } else {
+      rc.encodeBit(this.choice, 0, 1);
+      rc.encodeBit(this.choice, 1, 1);
+      rc.encodeBitTree(this.highCoder, 0, 8, symbol - 16);
+    }
+  }
+}
+
+function getPosSlot(dist: number): number {
+  if (dist < 4) return dist;
+  const bit = 31 - Math.clz32(dist);
+  return (bit << 1) + ((dist >>> (bit - 1)) & 1);
+}
+
+/**
+ * 纯 TypeScript 零依赖标准 LZMA1 编码器（lc=3, lp=0, pb=2, dictSize=65536）
+ * 输出标准 13 字节头 + 范围编码比特流，100% 兼容 decompressLzma1 / Python lzma / SIO 工具
+ */
+export function compressLzma1(input: Uint8Array): Uint8Array {
+  const lc = 3;
+  const lp = 0;
+  const pb = 2;
+  const dictSize = 65536;
+  const posMask = (1 << pb) - 1;
+  const lpMask = (1 << lp) - 1;
+
+  const isMatch = new Uint16Array(K_NUM_STATES << K_NUM_POS_BITS_MAX).fill(1024);
+  const isRep = new Uint16Array(K_NUM_STATES).fill(1024);
+  const isRepG0 = new Uint16Array(K_NUM_STATES).fill(1024);
+  const isRepG1 = new Uint16Array(K_NUM_STATES).fill(1024);
+  const isRepG2 = new Uint16Array(K_NUM_STATES).fill(1024);
+  const isRep0Long = new Uint16Array(K_NUM_STATES << K_NUM_POS_BITS_MAX).fill(1024);
+
+  const posSlotEncoders: Uint16Array[] = [];
+  for (let i = 0; i < K_NUM_LEN_TO_POS_STATES; i++) {
+    posSlotEncoders.push(new Uint16Array(1 << 6).fill(1024));
+  }
+  const posEncoders = new Uint16Array(1 + K_NUM_FULL_DISTANCES - K_END_POS_MODEL_INDEX).fill(1024);
+  const alignEncoder = new Uint16Array(1 << K_NUM_ALIGN_BITS).fill(1024);
+  const lenEncoder = new LenEncoder();
+  const repLenEncoder = new LenEncoder();
+  const litProbs = new Uint16Array(0x300 << (lc + lp)).fill(1024);
+
+  const rc = new RangeEncoder();
+  const n = input.length;
+
+  // 3-byte hash chain for fast LZ77 matching
+  const HASH_BITS = 14;
+  const HASH_MASK = (1 << HASH_BITS) - 1;
+  const head = new Int32Array(1 << HASH_BITS).fill(-1);
+  const prev = new Int32Array(n).fill(-1);
+
+  const hash3 = (p: number) =>
+    (((input[p] << 10) ^ (input[p + 1] << 5) ^ input[p + 2]) * 2654435761 >>> (32 - HASH_BITS)) & HASH_MASK;
+
+  const insertPos = (p: number) => {
+    if (p + 2 >= n) return;
+    const h = hash3(p);
+    prev[p] = head[h];
+    head[h] = p;
+  };
+
+  let state = 0;
+  const reps = [0, 0, 0, 0];
+
+  const updateStateLit = (s: number) => (s < 4 ? 0 : s < 10 ? s - 3 : s - 6);
+  const updateStateMatch = (s: number) => (s < 7 ? 7 : 10);
+  const updateStateRep = (s: number) => (s < 7 ? 8 : 11);
+  const updateStateShortRep = (s: number) => (s < 7 ? 9 : 11);
+
+  const MAX_MATCH = 273;
+  const MAX_CHAIN = 48;
+
+  let pos = 0;
+  while (pos < n) {
+    const posState = pos & posMask;
+    const maxLen = Math.min(MAX_MATCH, n - pos);
+
+    // 1. Check rep0..rep3 matches
+    let bestRepIdx = -1;
+    let bestRepLen = 0;
+    if (pos > 0) {
+      for (let r = 0; r < 4; r++) {
+        const d = reps[r];
+        if (d >= pos) continue;
+        const src = pos - d - 1;
+        let l = 0;
+        while (l < maxLen && input[src + l] === input[pos + l]) l++;
+        if (l > bestRepLen) {
+          bestRepLen = l;
+          bestRepIdx = r;
+        }
+      }
+    }
+
+    // 2. Check hash chain normal match (len >= 3)
+    let bestLen = 0;
+    let bestDist = 0;
+    if (pos + 2 < n) {
+      const h = hash3(pos);
+      let cand = head[h];
+      let steps = 0;
+      while (cand >= 0 && pos - cand <= dictSize && steps < MAX_CHAIN) {
+        if (
+          input[cand] === input[pos] &&
+          input[cand + 1] === input[pos + 1] &&
+          input[cand + 2] === input[pos + 2]
+        ) {
+          let l = 3;
+          while (l < maxLen && input[cand + l] === input[pos + l]) l++;
+          if (l > bestLen) {
+            bestLen = l;
+            bestDist = pos - cand - 1;
+            if (l === maxLen) break;
+          }
+        }
+        cand = prev[cand];
+        steps++;
+      }
+    }
+
+    // Decide between rep match, normal match, short rep0, or literal
+    if (bestRepLen >= 2 && bestRepLen >= bestLen - 1) {
+      rc.encodeBit(isMatch, (state << K_NUM_POS_BITS_MAX) + posState, 1);
+      rc.encodeBit(isRep, state, 1);
+      if (bestRepIdx === 0) {
+        rc.encodeBit(isRepG0, state, 0);
+        rc.encodeBit(isRep0Long, (state << K_NUM_POS_BITS_MAX) + posState, 1);
+      } else {
+        rc.encodeBit(isRepG0, state, 1);
+        const dist = reps[bestRepIdx];
+        if (bestRepIdx === 1) {
+          rc.encodeBit(isRepG1, state, 0);
+        } else {
+          rc.encodeBit(isRepG1, state, 1);
+          if (bestRepIdx === 2) {
+            rc.encodeBit(isRepG2, state, 0);
+          } else {
+            rc.encodeBit(isRepG2, state, 1);
+            reps[3] = reps[2];
+          }
+          reps[2] = reps[1];
+        }
+        reps[1] = reps[0];
+        reps[0] = dist;
+      }
+      repLenEncoder.encode(rc, bestRepLen - K_MATCH_MIN_LEN, posState);
+      state = updateStateRep(state);
+      for (let i = 0; i < bestRepLen; i++) insertPos(pos + i);
+      pos += bestRepLen;
+    } else if (bestLen >= 3) {
+      rc.encodeBit(isMatch, (state << K_NUM_POS_BITS_MAX) + posState, 1);
+      rc.encodeBit(isRep, state, 0);
+      reps[3] = reps[2];
+      reps[2] = reps[1];
+      reps[1] = reps[0];
+      reps[0] = bestDist;
+      lenEncoder.encode(rc, bestLen - K_MATCH_MIN_LEN, posState);
+      state = updateStateMatch(state);
+      const lenToPosState = Math.min(bestLen - K_MATCH_MIN_LEN, K_NUM_LEN_TO_POS_STATES - 1);
+      const posSlot = getPosSlot(bestDist);
+      rc.encodeBitTree(posSlotEncoders[lenToPosState], 0, 6, posSlot);
+      if (posSlot >= K_START_POS_MODEL_INDEX) {
+        const numDirectBits = (posSlot >>> 1) - 1;
+        const baseDist = ((2 | (posSlot & 1)) << numDirectBits) >>> 0;
+        const rem = bestDist - baseDist;
+        if (posSlot < K_END_POS_MODEL_INDEX) {
+          rc.encodeReverseBitTree(posEncoders, baseDist - posSlot, numDirectBits, rem);
+        } else {
+          rc.encodeDirectBits(rem >>> K_NUM_ALIGN_BITS, numDirectBits - K_NUM_ALIGN_BITS);
+          rc.encodeReverseBitTree(alignEncoder, 0, K_NUM_ALIGN_BITS, rem & ((1 << K_NUM_ALIGN_BITS) - 1));
+        }
+      }
+      for (let i = 0; i < bestLen; i++) insertPos(pos + i);
+      pos += bestLen;
+    } else if (bestRepIdx === 0 && bestRepLen === 1) {
+      // Short rep0 (1 byte)
+      rc.encodeBit(isMatch, (state << K_NUM_POS_BITS_MAX) + posState, 1);
+      rc.encodeBit(isRep, state, 1);
+      rc.encodeBit(isRepG0, state, 0);
+      rc.encodeBit(isRep0Long, (state << K_NUM_POS_BITS_MAX) + posState, 0);
+      state = updateStateShortRep(state);
+      insertPos(pos);
+      pos += 1;
+    } else {
+      // Literal
+      rc.encodeBit(isMatch, (state << K_NUM_POS_BITS_MAX) + posState, 0);
+      const curByte = input[pos];
+      const prevByte = pos > 0 ? input[pos - 1] : 0;
+      const litState = ((pos & lpMask) << lc) + (prevByte >>> (8 - lc));
+      const baseOff = litState * 0x300;
+      let symbol = 1;
+      if (state >= 7) {
+        let matchByte = pos > reps[0] ? input[pos - reps[0] - 1] : 0;
+        let same = true;
+        for (let i = 7; i >= 0; i--) {
+          const bit = (curByte >>> i) & 1;
+          if (same) {
+            const matchBit = (matchByte >>> 7) & 1;
+            matchByte = (matchByte << 1) & 0xff;
+            rc.encodeBit(litProbs, baseOff + ((1 + matchBit) << 8) + symbol, bit);
+            if (matchBit !== bit) same = false;
+          } else {
+            rc.encodeBit(litProbs, baseOff + symbol, bit);
+          }
+          symbol = (symbol << 1) | bit;
+        }
+      } else {
+        for (let i = 7; i >= 0; i--) {
+          const bit = (curByte >>> i) & 1;
+          rc.encodeBit(litProbs, baseOff + symbol, bit);
+          symbol = (symbol << 1) | bit;
+        }
+      }
+      state = updateStateLit(state);
+      insertPos(pos);
+      pos += 1;
+    }
+  }
+
+  rc.flush();
+
+  const result = new Uint8Array(13 + rc.out.length);
+  result[0] = (pb * 5 + lp) * 9 + lc; // 0x5d
+  result[1] = dictSize & 0xff;
+  result[2] = (dictSize >>> 8) & 0xff;
+  result[3] = (dictSize >>> 16) & 0xff;
+  result[4] = (dictSize >>> 24) & 0xff;
+  // 64-bit little-endian uncompressed size
+  const lo = n >>> 0;
+  const hi = Math.floor(n / 0x100000000) >>> 0;
+  result[5] = lo & 0xff;
+  result[6] = (lo >>> 8) & 0xff;
+  result[7] = (lo >>> 16) & 0xff;
+  result[8] = (lo >>> 24) & 0xff;
+  result[9] = hi & 0xff;
+  result[10] = (hi >>> 8) & 0xff;
+  result[11] = (hi >>> 16) & 0xff;
+  result[12] = (hi >>> 24) & 0xff;
+  result.set(rc.out, 13);
+  return result;
+}
+
+/**
+ * 编码为 SIO `json-url("lzma")` 配置串（MessagePack + LZMA1 + URL-safe Base64）
+ */
+export function encodeSioJsonUrlLzma(jsonText: string): string {
+  const utf8 = encodeUtf8(jsonText);
+  const msgpack = encodeMsgpackString(utf8);
+  const compressed = compressLzma1(msgpack);
+  return encodeSafe64(compressed);
+}

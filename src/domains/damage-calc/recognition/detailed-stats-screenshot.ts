@@ -1,6 +1,13 @@
 import { CORE_DIGIT_TEMPLATES } from '../../cores/coreDigitTemplates';
 import { matchGameDigit, normalizeMask } from '../../tidemyst/recognition/glyph';
 import type { Pixels } from '../../tidemyst/recognition/pixels';
+import {
+  DETAILED_STATS_LABEL_H,
+  DETAILED_STATS_LABEL_TEMPLATES,
+  DETAILED_STATS_LABEL_W,
+  type DetailedStatsLabelTemplate,
+  type DetailedStatsStatField,
+} from './detailed-stats-label-templates';
 
 export type DetailedStatsPageKind = 'page1' | 'page2';
 
@@ -8,16 +15,22 @@ export interface DetailedStatsRecognitionResult {
   page: DetailedStatsPageKind;
   minConfidence: number;
   baseAtk?: number;
+  baseHp?: number;
   atkPercent?: number;
+  hpPercent?: number;
   finalAtk?: number;
+  finalHp?: number;
   critRate?: number;
   critDamage?: number;
   skillDamage?: number;
+  shieldDamage?: number;
   poisoned?: number;
   weakened?: number;
   chilled?: number;
   laceration?: number;
   divineFire?: number;
+  moveSpeed?: number;
+  moveSpeedCap?: number;
   petAtk?: number;
   xenoSyncRate?: number;
 }
@@ -27,17 +40,23 @@ export interface MergedDetailedStatsResult {
   hasPage2: boolean;
   minConfidence: number;
   baseAtk?: number;
+  baseHp?: number;
   atkPercent?: number;
+  hpPercent?: number;
   finalAtk?: number;
+  finalHp?: number;
   computedTotalAtk?: number;
   critRate?: number;
   critDamage?: number;
   skillDamage?: number;
+  shieldDamage?: number;
   poisoned?: number;
   weakened?: number;
   chilled?: number;
   laceration?: number;
   divineFire?: number;
+  moveSpeed?: number;
+  moveSpeedCap?: number;
   petAtk?: number;
   xenoSyncRate?: number;
 }
@@ -188,21 +207,170 @@ function detectStatRows(
     rawSegs.push([segStart, scanBottom]);
   }
 
-  if (rawSegs.length < 5) {
+  if (rawSegs.length < 3) {
     throw new Error('未识别到「详细属性 → 特工属性」行列表，请确认截图完整');
   }
 
   const medianH = median(rawSegs.map(([s, e]) => e - s + 1));
+  const valueX0 = Math.floor(modalLeft + modalWidth * 0.52);
+  const valueX1 = Math.min(
+    pixels.width - 1,
+    Math.floor(modalRight - modalWidth * 0.035),
+  );
   const filtered = rawSegs.filter(([s, e]) => {
     const h = e - s + 1;
-    return h >= medianH * 0.65 && h <= medianH * 1.35;
+    if (h < medianH * 0.65 || h > medianH * 1.35) return false;
+    // 剔除底部深色页签栏/弹窗外黑边（右侧数值区无绿字且无白字）
+    let greenPx = 0;
+    let whitePx = 0;
+    for (let y = s; y <= e; y++) {
+      for (let x = valueX0; x <= valueX1; x++) {
+        const [r, g, b] = getRgb(pixels, x, y);
+        if (isGreenDigitPixel(r, g, b)) {
+          greenPx++;
+        } else if (isWhiteDigitPixel(r, g, b)) {
+          whitePx++;
+        }
+      }
+    }
+    return greenPx >= 12 || whitePx >= 40;
   });
 
-  if (filtered.length < 5) {
+  if (filtered.length < 3) {
     throw new Error('未识别到「详细属性 → 特工属性」行列表，请确认截图完整');
   }
 
   return filtered;
+}
+
+const DECODED_LABEL_TEMPLATES: Array<{
+  meta: DetailedStatsLabelTemplate;
+  vec: Float32Array;
+  norm: number;
+  prefixNorm: number;
+}> = DETAILED_STATS_LABEL_TEMPLATES.map((meta) => {
+  const len = DETAILED_STATS_LABEL_W * DETAILED_STATS_LABEL_H;
+  const vec = new Float32Array(len);
+  let normSq = 0;
+  let prefixNormSq = 0;
+  const prefixCols = Math.floor(DETAILED_STATS_LABEL_W * 0.28);
+  for (let i = 0; i < len; i++) {
+    const val = parseInt(meta.hex[i] || '0', 16) / 15;
+    vec[i] = val;
+    normSq += val * val;
+    if (i % DETAILED_STATS_LABEL_W < prefixCols) {
+      prefixNormSq += val * val;
+    }
+  }
+  return {
+    meta,
+    vec,
+    norm: Math.sqrt(normSq) || 1,
+    prefixNorm: Math.sqrt(prefixNormSq) || 1,
+  };
+});
+
+function recognizeLeftRowLabel(
+  pixels: Pixels,
+  modalLeft: number,
+  modalWidth: number,
+  rowTop: number,
+  rowBottom: number,
+  isPercent: boolean,
+): { meta: DetailedStatsLabelTemplate; score: number } | null {
+  const lx0 = Math.floor(modalLeft + modalWidth * 0.05);
+  const lx1 = Math.min(pixels.width - 1, Math.floor(modalLeft + modalWidth * 0.58));
+
+  let minX = lx1;
+  let maxX = lx0;
+  let minY = rowBottom;
+  let maxY = rowTop;
+  let whiteCount = 0;
+
+  for (let y = rowTop; y <= rowBottom; y++) {
+    for (let x = lx0; x <= lx1; x++) {
+      const [r, g, b] = getRgb(pixels, x, y);
+      if (isWhiteDigitPixel(r, g, b)) {
+        whiteCount++;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+
+  if (whiteCount < 10 || maxX <= minX || maxY <= minY) {
+    return null;
+  }
+
+  const bw = maxX - minX + 1;
+  const bh = maxY - minY + 1;
+  const aspect = bw / bh;
+  const TW = DETAILED_STATS_LABEL_W;
+  const TH = DETAILED_STATS_LABEL_H;
+  const vec = new Float32Array(TW * TH);
+  let normSq = 0;
+  let prefixNormSq = 0;
+  const prefixCols = Math.floor(TW * 0.28);
+
+  for (let ty = 0; ty < TH; ty++) {
+    const sy = minY + ((ty + 0.5) * bh) / TH - 0.5;
+    const y0 = Math.max(minY, Math.min(maxY, Math.floor(sy)));
+    const y1 = Math.max(minY, Math.min(maxY, y0 + 1));
+    const fy = sy - Math.floor(sy);
+    for (let tx = 0; tx < TW; tx++) {
+      const sx = minX + ((tx + 0.5) * bw) / TW - 0.5;
+      const x0 = Math.max(minX, Math.min(maxX, Math.floor(sx)));
+      const x1 = Math.max(minX, Math.min(maxX, x0 + 1));
+      const fx = sx - Math.floor(sx);
+      const w00 = isWhiteDigitPixel(...getRgb(pixels, x0, y0)) ? 1 : 0;
+      const w10 = isWhiteDigitPixel(...getRgb(pixels, x1, y0)) ? 1 : 0;
+      const w01 = isWhiteDigitPixel(...getRgb(pixels, x0, y1)) ? 1 : 0;
+      const w11 = isWhiteDigitPixel(...getRgb(pixels, x1, y1)) ? 1 : 0;
+      const val =
+        w00 * (1 - fx) * (1 - fy) +
+        w10 * fx * (1 - fy) +
+        w01 * (1 - fx) * fy +
+        w11 * fx * fy;
+      const idx = ty * TW + tx;
+      vec[idx] = val;
+      normSq += val * val;
+      if (tx < prefixCols) {
+        prefixNormSq += val * val;
+      }
+    }
+  }
+
+  const norm = Math.sqrt(normSq);
+  const prefixNorm = Math.sqrt(prefixNormSq);
+  if (norm < 1e-6) return null;
+
+  let best: { meta: DetailedStatsLabelTemplate; score: number } | null = null;
+  for (const tpl of DECODED_LABEL_TEMPLATES) {
+    if (tpl.meta.expectPercent !== isPercent) continue;
+    const ratio = Math.max(aspect / tpl.meta.aspect, tpl.meta.aspect / aspect);
+    if (ratio > 1.28) continue;
+
+    let dot = 0;
+    let prefixDot = 0;
+    for (let i = 0; i < vec.length; i++) {
+      const prod = vec[i] * tpl.vec[i];
+      dot += prod;
+      if (i % TW < prefixCols) {
+        prefixDot += prod;
+      }
+    }
+    const fullSim = dot / (norm * tpl.norm);
+    const prefixSim = prefixNorm > 1e-6 ? prefixDot / (prefixNorm * tpl.prefixNorm) : fullSim;
+    // 长词条（如「xx目标伤害增加」）前两个字决定具体属性，提高前段权重
+    const score = tpl.meta.aspect >= 6.8 ? fullSim * 0.6 + prefixSim * 0.4 : fullSim;
+    if (!best || score > best.score) {
+      best = { meta: tpl.meta, score };
+    }
+  }
+
+  return best && best.score >= 0.65 ? best : null;
 }
 
 function measureSpan(patch: BinaryPatch, startX: number, endX: number): Span {
@@ -408,9 +576,32 @@ export function computeTotalAtkFromParts(
   return Math.ceil(b * (1 + p / 100) + f);
 }
 
+const PAGE1_STAT_FIELDS: ReadonlySet<DetailedStatsStatField> = new Set([
+  'baseAtk',
+  'baseHp',
+  'atkPercent',
+  'hpPercent',
+  'finalAtk',
+  'finalHp',
+  'critRate',
+  'critDamage',
+  'skillDamage',
+  'shieldDamage',
+]);
+
+const INT_STAT_FIELDS: ReadonlySet<DetailedStatsStatField> = new Set([
+  'baseAtk',
+  'baseHp',
+  'finalAtk',
+  'finalHp',
+  'moveSpeed',
+  'moveSpeedCap',
+  'petAtk',
+]);
+
 /**
- * 纯本地像素识别游戏内「详细属性 → 特工属性」上下两页截图。
- * 自动区分上半页（基础攻击/攻击加成/最终攻击/双暴/技伤）与下半页（异常增伤/宠物攻击/异宠同步率）。
+ * 纯本地像素识别游戏内「详细属性 → 特工属性」截图：
+ * 逐行同步识别左侧中文属性标签与右侧绿色数值，支持任意滚动位置或部分截图。
  */
 export function recognizeDetailedStatsFromPixels(
   pixels: Pixels,
@@ -418,108 +609,60 @@ export function recognizeDetailedStatsFromPixels(
   const { modalLeft, modalRight, headerBottom } = detectModalHeader(pixels);
   const modalWidth = modalRight - modalLeft + 1;
   const rows = detectStatRows(pixels, modalLeft, modalRight, headerBottom);
-  const medianRowH = median(rows.map(([s, e]) => e - s + 1));
-
-  // 查找是否存在「宠物属性」小标题造成的组间大间隙（图 2 特征）
-  let splitIdx = -1;
-  let maxGap = 0;
-  for (let i = 0; i < rows.length - 1; i++) {
-    const gap = rows[i + 1][0] - rows[i][1];
-    if (gap > maxGap) {
-      maxGap = gap;
-      splitIdx = i;
-    }
-  }
-
-  const hasPetSectionSplit =
-    splitIdx >= 3 &&
-    rows.length - 1 - splitIdx >= 2 &&
-    maxGap >= medianRowH * 1.15;
-
-  if (hasPetSectionSplit) {
-    const parsed = rows.map(([top, bottom]) =>
-      recognizeGreenRowValue(pixels, modalLeft, modalRight, top, bottom),
-    );
-    const petAtkRow = parsed[splitIdx + 1];
-    const xenoSyncRow = parsed[splitIdx + 2];
-    const moveCapRow = parsed[splitIdx];
-    const moveRow = parsed[splitIdx - 1];
-
-    if (petAtkRow.isPercent || !xenoSyncRow.isPercent || moveCapRow.isPercent || moveRow.isPercent) {
-      throw new Error('下半页属性结构校验失败，请上传完整的「详细属性 → 特工属性」下拉截图');
-    }
-
-    const result: DetailedStatsRecognitionResult = {
-      page: 'page2',
-      minConfidence: Math.min(...parsed.map((r) => r.minConfidence)),
-      petAtk: Math.round(petAtkRow.value),
-      xenoSyncRate: xenoSyncRow.value,
-    };
-
-    const debuffOrder: Array<'divineFire' | 'laceration' | 'chilled' | 'weakened' | 'poisoned'> = [
-      'divineFire',
-      'laceration',
-      'chilled',
-      'weakened',
-      'poisoned',
-    ];
-    for (let k = 0; k < debuffOrder.length; k++) {
-      const rowIdx = splitIdx - 2 - k;
-      if (rowIdx < 0) break;
-      const rowVal = parsed[rowIdx];
-      if (!rowVal.isPercent) continue;
-      result[debuffOrder[k]] = rowVal.value;
-    }
-
-    return result;
-  }
-
-  // 图 1（上半页）：顶部有「特工属性」大标题间隙，且至少包含前 9 行
-  const topGap = rows[0][0] - headerBottom;
-  if (topGap < modalWidth * 0.14 || rows.length < 7) {
-    throw new Error('未识别到「特工属性」上半页或下半页特征，请上传完整的详细属性截图');
-  }
-
-  const page1Rows = rows.slice(0, Math.min(9, rows.length));
-  const parsed = page1Rows.map(([top, bottom]) =>
-    recognizeGreenRowValue(pixels, modalLeft, modalRight, top, bottom),
-  );
-
-  // 交叉校验前 7 行百分号签名：[基础攻击F, 基础生命F, 攻击加成T, 生命加成T, 最终攻击F, 最终生命F, 暴击率T]
-  const expectedPctPrefix = [false, false, true, true, false, false, true];
-  for (let i = 0; i < expectedPctPrefix.length; i++) {
-    if (parsed[i].isPercent !== expectedPctPrefix[i]) {
-      throw new Error('请上传「详细属性 → 特工属性」页面截图，勿上传其他页签');
-    }
-  }
 
   const result: DetailedStatsRecognitionResult = {
     page: 'page1',
-    minConfidence: Math.min(...parsed.map((r) => r.minConfidence)),
-    baseAtk: Math.round(parsed[0].value),
-    atkPercent: parsed[2].value,
-    finalAtk: Math.round(parsed[4].value),
-    critRate: parsed[6].value,
+    minConfidence: 1,
   };
+  let recognizedRows = 0;
+  let hasAnyPage1Field = false;
+  let hasAnyPage2Field = false;
 
-  if (parsed[7]?.isPercent) {
-    result.critDamage = parsed[7].value;
-  }
-  if (parsed[8]?.isPercent) {
-    result.skillDamage = parsed[8].value;
+  for (const [top, bottom] of rows) {
+    const parsedVal = recognizeGreenRowValue(pixels, modalLeft, modalRight, top, bottom);
+    const labelMatch = recognizeLeftRowLabel(
+      pixels,
+      modalLeft,
+      modalWidth,
+      top,
+      bottom,
+      parsedVal.isPercent,
+    );
+    if (!labelMatch) continue;
+
+    recognizedRows++;
+    result.minConfidence = Math.min(
+      result.minConfidence,
+      parsedVal.minConfidence,
+      labelMatch.score,
+    );
+    const field = labelMatch.meta.field;
+    if (!field) continue;
+
+    result[field] = INT_STAT_FIELDS.has(field)
+      ? Math.round(parsedVal.value)
+      : parsedVal.value;
+    if (PAGE1_STAT_FIELDS.has(field)) {
+      hasAnyPage1Field = true;
+    } else {
+      hasAnyPage2Field = true;
+    }
   }
 
+  if (recognizedRows < 2 || (!hasAnyPage1Field && !hasAnyPage2Field)) {
+    throw new Error('未识别到「详细属性 → 特工属性」文字与数值，请确认截图清晰且未被遮挡');
+  }
+
+  result.page = hasAnyPage1Field ? 'page1' : hasAnyPage2Field ? 'page2' : 'page1';
   return result;
 }
 
 /**
- * 合并 1 张或 2 张「详细属性」识图结果（无视上传顺序），并计算总攻击力。
+ * 合并 1 张或多张「详细属性」识图结果（无视上传顺序与滚动位置），并计算总攻击力。
  */
 export function mergeDetailedStatsResults(
   results: readonly DetailedStatsRecognitionResult[],
 ): MergedDetailedStatsResult {
-  let hasPage1 = false;
-  let hasPage2 = false;
   let minConfidence = 1;
   const merged: MergedDetailedStatsResult = {
     hasPage1: false,
@@ -529,28 +672,48 @@ export function mergeDetailedStatsResults(
 
   for (const r of results) {
     minConfidence = Math.min(minConfidence, r.minConfidence);
-    if (r.page === 'page1') {
-      hasPage1 = true;
-      if (r.baseAtk !== undefined) merged.baseAtk = r.baseAtk;
-      if (r.atkPercent !== undefined) merged.atkPercent = r.atkPercent;
-      if (r.finalAtk !== undefined) merged.finalAtk = r.finalAtk;
-      if (r.critRate !== undefined) merged.critRate = r.critRate;
-      if (r.critDamage !== undefined) merged.critDamage = r.critDamage;
-      if (r.skillDamage !== undefined) merged.skillDamage = r.skillDamage;
-    } else if (r.page === 'page2') {
-      hasPage2 = true;
-      if (r.poisoned !== undefined) merged.poisoned = r.poisoned;
-      if (r.weakened !== undefined) merged.weakened = r.weakened;
-      if (r.chilled !== undefined) merged.chilled = r.chilled;
-      if (r.laceration !== undefined) merged.laceration = r.laceration;
-      if (r.divineFire !== undefined) merged.divineFire = r.divineFire;
-      if (r.petAtk !== undefined) merged.petAtk = r.petAtk;
-      if (r.xenoSyncRate !== undefined) merged.xenoSyncRate = r.xenoSyncRate;
-    }
+    if (r.baseAtk !== undefined) merged.baseAtk = r.baseAtk;
+    if (r.baseHp !== undefined) merged.baseHp = r.baseHp;
+    if (r.atkPercent !== undefined) merged.atkPercent = r.atkPercent;
+    if (r.hpPercent !== undefined) merged.hpPercent = r.hpPercent;
+    if (r.finalAtk !== undefined) merged.finalAtk = r.finalAtk;
+    if (r.finalHp !== undefined) merged.finalHp = r.finalHp;
+    if (r.critRate !== undefined) merged.critRate = r.critRate;
+    if (r.critDamage !== undefined) merged.critDamage = r.critDamage;
+    if (r.skillDamage !== undefined) merged.skillDamage = r.skillDamage;
+    if (r.shieldDamage !== undefined) merged.shieldDamage = r.shieldDamage;
+    if (r.poisoned !== undefined) merged.poisoned = r.poisoned;
+    if (r.weakened !== undefined) merged.weakened = r.weakened;
+    if (r.chilled !== undefined) merged.chilled = r.chilled;
+    if (r.laceration !== undefined) merged.laceration = r.laceration;
+    if (r.divineFire !== undefined) merged.divineFire = r.divineFire;
+    if (r.moveSpeed !== undefined) merged.moveSpeed = r.moveSpeed;
+    if (r.moveSpeedCap !== undefined) merged.moveSpeedCap = r.moveSpeedCap;
+    if (r.petAtk !== undefined) merged.petAtk = r.petAtk;
+    if (r.xenoSyncRate !== undefined) merged.xenoSyncRate = r.xenoSyncRate;
   }
 
-  merged.hasPage1 = hasPage1;
-  merged.hasPage2 = hasPage2;
+  merged.hasPage1 =
+    merged.baseAtk !== undefined ||
+    merged.baseHp !== undefined ||
+    merged.atkPercent !== undefined ||
+    merged.hpPercent !== undefined ||
+    merged.finalAtk !== undefined ||
+    merged.finalHp !== undefined ||
+    merged.critRate !== undefined ||
+    merged.critDamage !== undefined ||
+    merged.skillDamage !== undefined ||
+    merged.shieldDamage !== undefined;
+  merged.hasPage2 =
+    merged.poisoned !== undefined ||
+    merged.weakened !== undefined ||
+    merged.chilled !== undefined ||
+    merged.laceration !== undefined ||
+    merged.divineFire !== undefined ||
+    merged.moveSpeed !== undefined ||
+    merged.moveSpeedCap !== undefined ||
+    merged.petAtk !== undefined ||
+    merged.xenoSyncRate !== undefined;
   merged.minConfidence = minConfidence;
   if (
     merged.baseAtk !== undefined &&

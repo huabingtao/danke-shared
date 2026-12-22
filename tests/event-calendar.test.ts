@@ -11,11 +11,13 @@ import {
   isOverflowExchangeItem,
   parseEventCalendarPayload,
   parseStandaloneDetailBlocks,
+  parseMarkdownInline,
   resolveScorePerTicket,
   serializeStandaloneDetailBlocks,
   shiftYearMonth,
   sortExchangesByValue,
   summarizeStandalonePack,
+  truncateMarkdownBlocksToLines,
   type EventScheduleItem,
 } from '../src/domains/event-calendar/index';
 
@@ -291,6 +293,143 @@ describe('event-calendar domain', () => {
     expect(reparsed.markdownBlocks).toEqual(parsed.markdownBlocks);
   });
 
+  it('preserves ordered sections (1: rules -> 2: packs -> 3/4: progress) across parse and serialize', () => {
+    const text = [
+      '## 冬季超值特惠玩法说明',
+      '- 叠满 5 张折扣券降至最低价',
+      '',
+      '2026-12-22',
+      '免费: 钻石×20',
+      '2026-12-26',
+      '¥30（原¥68）: 钻石×3000',
+      '',
+      '## 冬季超值特惠礼包进度说明',
+      '- 仅现金付费礼包计入进度',
+      '## 冬季超值特惠礼包进度',
+      '- 累计 1 个：伊狑节庆提灯 × 1',
+    ].join('\n');
+
+    const parsed = parseStandaloneDetailBlocks(text);
+    expect(parsed.sections.map((s) => s.kind)).toEqual(['markdown', 'packs', 'markdown']);
+    expect(parsed.beforePackMarkdownText).toBe(
+      '## 冬季超值特惠玩法说明\n- 叠满 5 张折扣券降至最低价',
+    );
+    expect(parsed.afterPackMarkdownText).toBe(
+      '## 冬季超值特惠礼包进度说明\n- 仅现金付费礼包计入进度\n## 冬季超值特惠礼包进度\n- 累计 1 个：伊狑节庆提灯 × 1',
+    );
+    expect(parsed.packDays).toHaveLength(2);
+
+    const roundTrip = serializeStandaloneDetailBlocks(
+      parsed.packDays,
+      parsed.beforePackMarkdownText,
+      parsed.afterPackMarkdownText,
+    );
+    const reparsed = parseStandaloneDetailBlocks(roundTrip);
+    expect(reparsed.sections.map((s) => s.kind)).toEqual(['markdown', 'packs', 'markdown']);
+    expect(reparsed.beforePackMarkdownText).toBe(parsed.beforePackMarkdownText);
+    expect(reparsed.afterPackMarkdownText).toBe(parsed.afterPackMarkdownText);
+    expect(reparsed.packDays).toEqual(parsed.packDays);
+  });
+
+  it('supports :::button[label] directive and preserves internal blank lines in markdown sections', () => {
+    const text = [
+      ':::button[查看玩法说明]',
+      '## 冬季超值特惠玩法说明',
+      '',
+      '- 第一条规则',
+      ':::',
+      '',
+      '2026-12-22',
+      '免费: 钻石×20',
+    ].join('\n');
+
+    const parsed = parseStandaloneDetailBlocks(text);
+    expect(parsed.sections).toHaveLength(2);
+    expect(parsed.sections[0]).toMatchObject({
+      kind: 'markdown',
+      displayAsButton: true,
+      buttonLabel: '查看玩法说明',
+    });
+    expect(parsed.beforePackMarkdownText).toContain(':::button[查看玩法说明]');
+    expect(parsed.beforePackMarkdownText).toContain('\n\n- 第一条规则');
+  });
+
+  it('supports :::pack-button[label] directive for pack tables and round-trips cleanly', () => {
+    const text = [
+      ':::pack-button[查看每日礼包]',
+      '2026-12-22',
+      '免费: 钻石×20',
+      ':::',
+    ].join('\n');
+
+    const parsed = parseStandaloneDetailBlocks(text);
+    expect(parsed.packDisplayAsButton).toBe(true);
+    expect(parsed.packButtonLabel).toBe('查看每日礼包');
+    expect(parsed.sections).toHaveLength(1);
+    expect(parsed.sections[0]).toMatchObject({
+      kind: 'packs',
+      displayAsButton: true,
+      buttonLabel: '查看每日礼包',
+    });
+
+    const serialized = serializeStandaloneDetailBlocks(parsed.packDays, '', '', {
+      displayAsButton: parsed.packDisplayAsButton,
+      buttonLabel: parsed.packButtonLabel,
+    });
+    expect(serialized).toContain(':::pack-button[查看每日礼包]');
+    expect(serialized).toContain(':::');
+  });
+
+  it('detects >4 lines based on container width and truncates cleanly for inline expand toggle', () => {
+    const shortParsed = parseStandaloneDetailBlocks('## 短标题\n- 只有两行内容');
+    const shortResult = truncateMarkdownBlocksToLines(shortParsed.markdownBlocks, 300, 4);
+    expect(shortResult.exceeded).toBe(false);
+    expect(shortResult.blocks).toEqual(shortParsed.markdownBlocks);
+
+    const longText = [
+      '## 冬季超值特惠玩法说明',
+      '- 购买礼包时可使用超值折扣券，叠满 5 张可降至最低价（约 5 折）；也可点击请求砍价，使礼包出现在公会成员及好友的砍价列表中。',
+      '- 每次帮助他人砍价消耗 1 张超值助力券并可获得奖励，累计 5 人助力即可按最低价购买。',
+    ].join('\n');
+    const longParsed = parseStandaloneDetailBlocks(longText);
+    const longResult = truncateMarkdownBlocksToLines(longParsed.markdownBlocks, 260, 4);
+    expect(longResult.exceeded).toBe(true);
+    expect(longResult.blocks.length).toBeLessThanOrEqual(2);
+    const lastBlock = longResult.blocks[longResult.blocks.length - 1];
+    expect(lastBlock.kind).not.toBe('divider');
+    if (lastBlock.kind !== 'divider') {
+      const renderedText = lastBlock.spans.map((s) => s.text).join('');
+      expect(renderedText.length).toBeGreaterThan(0);
+      expect(renderedText.length).toBeLessThan(
+        longParsed.markdownBlocks[1].kind !== 'divider'
+          ? longParsed.markdownBlocks[1].spans.map((s) => s.text).join('').length
+          : 999,
+      );
+    }
+  });
+
+  it('parses markdown tables with inline item images cleanly', () => {
+    const md = [
+      '## 冬季超值特惠礼包进度',
+      '| 进度 | 奖励 |',
+      '| :--- | :--- |',
+      '| 累计 1 个 | ![伊狑节庆提灯](/game-assets/events/5.5.0/item-5645-accessory_5324.webp) 伊狑节庆提灯 × 1 |',
+      '| 累计 12 个 | ![核心自选宝箱](/game-assets/items/chests/core-choice-chest.webp) 核心自选宝箱 × 1 |',
+    ].join('\n');
+
+    const parsed = parseStandaloneDetailBlocks(md);
+    const tableBlock = parsed.markdownBlocks.find((b) => b.kind === 'table');
+    expect(tableBlock).toBeDefined();
+    if (tableBlock && tableBlock.kind === 'table') {
+      expect(tableBlock.headers).toHaveLength(2);
+      expect(tableBlock.rows).toHaveLength(2);
+      expect(tableBlock.rows[0][1][0]).toEqual({
+        text: '伊狑节庆提灯',
+        image: '/game-assets/events/5.5.0/item-5645-accessory_5324.webp',
+      });
+    }
+  });
+
   it('resolves minigame progress rates and estimates milestone gem costs', () => {
     expect(resolveScorePerTicket({ gameplayLabel: '海底探险', title: '秋日海底探险' }).rate).toBe(3);
     expect(resolveScorePerTicket({ gameplayLabel: '五卡组合探险', title: '冰雪世界探险' }).rate).toBe(1);
@@ -339,5 +478,21 @@ describe('event-calendar domain', () => {
     });
     expect(res.rate).toBe(1);
     expect(res.isEstimated).toBe(false);
+  });
+
+  it('parses manual inline color tokens ({red:...}, {橙:...}, {#hex:...}, <color=...>) cleanly', () => {
+    const spans = parseMarkdownInline(
+      '攻击 {red:+65,000}、{橙:**暴击伤害 +20%**}、{#2563eb:特殊}、<color=#EC1C21>警告</color>',
+    );
+    expect(spans).toEqual([
+      { text: '攻击 ' },
+      { text: '+65,000', color: 'red' },
+      { text: '、' },
+      { text: '暴击伤害 +20%', color: 'orange', bold: true },
+      { text: '、' },
+      { text: '特殊', color: '#2563eb' },
+      { text: '、' },
+      { text: '警告', color: '#ec1c21' },
+    ]);
   });
 });

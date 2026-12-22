@@ -475,4 +475,209 @@ describe('useDamageCalcController optimize result persistence', () => {
     );
     expect(second.result.current.results).toHaveLength(1);
   });
+
+  it('invalidates tech optimization cache on techPreset or gameMode switch and prevents restoreBaseline from overwriting preset B', async () => {
+    const { platform, storage } = createTestPlatform();
+    const cache: OptimizeCacheConfig = { storage, baseKey: 'tech-opt-isolation-cache' };
+    const fakeTechResult = {
+      score: 1e30,
+      chipsUsed: 10,
+      extraLegendsUsed: 0,
+      parts: [],
+      activeSkills: [],
+      passives: {
+        'Energy Cube': true,
+        'HP Bullet': true,
+        'Exo Bracer': false,
+        'Ammo Thruster': false,
+        'HE Fuel': true,
+      },
+      elapsedMs: 1,
+    } as unknown as PersistedDamageCalcState['techOpt']['lastResults'][number];
+
+    let state: PersistedDamageCalcState = createInitialDamageCalcState();
+    const presetBBefore = JSON.parse(JSON.stringify(state.techPresets.B));
+    const runOptimizer: UseTechOptimizeControllerParams['runOptimizer'] = async () => [
+      fakeTechResult,
+    ];
+
+    const hook = renderHook(
+      ({ curState }: { curState: PersistedDamageCalcState }) =>
+        useTechOptimizeController({
+          platform,
+          state: curState,
+          persistState: (next) => {
+            state = next;
+          },
+          closeSheet: () => {},
+          runOptimizer,
+          cache,
+        }),
+      { initialProps: { curState: state } },
+    );
+
+    // Run optimization on preset A
+    await act(async () => {
+      await hook.result.current.startOptimize();
+    });
+    expect(hook.result.current.results).toHaveLength(1);
+    expect(hook.result.current.baselineTechSnapshot).not.toBeNull();
+    expect(storage.getJson(buildOptimizeCacheKey('tech-opt-isolation-cache', 'tech'))).not.toBeNull();
+
+    // Switch to preset B -> results & baseline cleared, cache cleared, restoreBaseline cannot overwrite B
+    const stateOnB: PersistedDamageCalcState = { ...state, techPreset: 'B' };
+    state = stateOnB;
+    hook.rerender({ curState: stateOnB });
+
+    expect(hook.result.current.results).toHaveLength(0);
+    expect(hook.result.current.baselineTechSnapshot).toBeNull();
+    expect(storage.getJson(buildOptimizeCacheKey('tech-opt-isolation-cache', 'tech'))).toBeNull();
+
+    act(() => {
+      hook.result.current.restoreBaseline();
+    });
+    expect(state.techPresets.B).toEqual(presetBBefore);
+
+    // Run optimization on preset B, then switch gameMode to 'ee' -> results & cache cleared
+    await act(async () => {
+      await hook.result.current.startOptimize();
+    });
+    expect(hook.result.current.results).toHaveLength(1);
+
+    const stateOnEe: PersistedDamageCalcState = {
+      ...state,
+      context: { ...state.context, gameMode: 'ee' },
+    };
+    state = stateOnEe;
+    hook.rerender({ curState: stateOnEe });
+
+    expect(hook.result.current.results).toHaveLength(0);
+    expect(storage.getJson(buildOptimizeCacheKey('tech-opt-isolation-cache', 'tech'))).toBeNull();
+  });
+
+  it('does not re-bind stale tech results to modified inputKey on cold remount and rejects legacy cache missing isolation keys', async () => {
+    const { platform, storage } = createTestPlatform();
+    const cache: OptimizeCacheConfig = { storage, baseKey: 'tech-opt-input-key-cache' };
+    const fakeTechResult = {
+      score: 1e30,
+      chipsUsed: 20,
+      extraLegendsUsed: 0,
+      parts: [],
+      activeSkills: [],
+      passives: {
+        'Energy Cube': true,
+        'HP Bullet': true,
+        'Exo Bracer': false,
+        'Ammo Thruster': false,
+        'HE Fuel': true,
+      },
+      elapsedMs: 1,
+    } as unknown as PersistedDamageCalcState['techOpt']['lastResults'][number];
+
+    let state: PersistedDamageCalcState = createInitialDamageCalcState();
+    const runOptimizer: UseTechOptimizeControllerParams['runOptimizer'] = async () => [
+      fakeTechResult,
+    ];
+
+    const first = renderHook(
+      ({ curState }: { curState: PersistedDamageCalcState }) =>
+        useTechOptimizeController({
+          platform,
+          state: curState,
+          persistState: (next) => {
+            state = next;
+          },
+          closeSheet: () => {},
+          runOptimizer,
+          cache,
+        }),
+      { initialProps: { curState: state } },
+    );
+
+    await act(async () => {
+      await first.result.current.startOptimize();
+    });
+    expect(first.result.current.results).toHaveLength(1);
+    expect(storage.getJson(buildOptimizeCacheKey('tech-opt-input-key-cache', 'tech'))).not.toBeNull();
+
+    // Modify techOpt input (chips) without re-running optimizer -> cache must be invalidated, not re-written with new inputKey
+    const modifiedState: PersistedDamageCalcState = {
+      ...state,
+      techOpt: { ...state.techOpt, chips: state.techOpt.chips + 10 },
+    };
+    state = modifiedState;
+    first.rerender({ curState: modifiedState });
+    expect(storage.getJson(buildOptimizeCacheKey('tech-opt-input-key-cache', 'tech'))).toBeNull();
+    first.unmount();
+
+    // Cold remount with modified input must NOT restore old results
+    const second = renderHook(() =>
+      useTechOptimizeController({
+        platform,
+        state: modifiedState,
+        persistState: () => {},
+        closeSheet: () => {},
+        cache,
+      }),
+    );
+    expect(second.result.current.results).toHaveLength(0);
+    second.unmount();
+
+    // Legacy cache missing contextKey / techPreset / inputKey must be strictly rejected
+    writeOptimizeCache(cache, 'tech', {
+      results: [fakeTechResult],
+      selectedIdx: 0,
+      appliedIdx: -1,
+      appliedFingerprint: null,
+      baselineTechSnapshot: null,
+      baselineScore: 100,
+    });
+    const third = renderHook(() =>
+      useTechOptimizeController({
+        platform,
+        state: modifiedState,
+        persistState: () => {},
+        closeSheet: () => {},
+        cache,
+      }),
+    );
+    expect(third.result.current.results).toHaveLength(0);
+  });
+
+  it('S-grade gears only toggle between enabled and disabled (never stash) in gear optimizer config', () => {
+    const { platform } = createTestPlatform();
+    const { result } = renderHook(() =>
+      useDamageCalcController({
+        platform,
+        storageKey: 's-gear-no-stash-state',
+        optimizeCacheKey: 's-gear-no-stash-cache',
+      }),
+    );
+
+    // S 装备（破坏者徽记）只能 enabled <-> disabled，不可进入 stash
+    expect(result.current.optEntries['Voidwaker Emblem']?.state).toBe('enabled');
+    act(() => {
+      result.current.cycleOptItemState('Voidwaker Emblem');
+    });
+    expect(result.current.optEntries['Voidwaker Emblem']?.state).toBe('disabled');
+    act(() => {
+      result.current.cycleOptItemState('Voidwaker Emblem');
+    });
+    expect(result.current.optEntries['Voidwaker Emblem']?.state).toBe('enabled');
+
+    // SS 装备（神罚项链）仍正常支持 stash -> disabled -> enabled
+    expect(result.current.optEntries['Judgment Necklace']?.state).toBe('stash');
+    act(() => {
+      result.current.cycleOptItemState('Judgment Necklace');
+    });
+    expect(result.current.optEntries['Judgment Necklace']?.state).toBe('disabled');
+    act(() => {
+      result.current.cycleOptItemState('Judgment Necklace');
+    });
+    expect(result.current.optEntries['Judgment Necklace']?.state).toBe('enabled');
+    act(() => {
+      result.current.cycleOptItemState('Judgment Necklace');
+    });
+    expect(result.current.optEntries['Judgment Necklace']?.state).toBe('stash');
+  });
 });

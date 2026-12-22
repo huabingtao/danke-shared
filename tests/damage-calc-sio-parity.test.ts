@@ -16,6 +16,7 @@ import {
   type CombatContext,
   type LoadoutMap,
 } from '../src/domains/damage-calc';
+import { computeTransmuteSkillMask } from '../src/domains/damage-calc/optimizer/tech-fast-evaluator';
 
 function makeBaseAllZeroLoadout(): LoadoutMap {
   return {
@@ -53,7 +54,7 @@ describe('sio-tools 1:1 精确算法对齐验证', () => {
 
   it('冰霜战靴 C6/C10/X8 精准累加 glacialBloodline，X9 累加 shieldDamage，且支持 X1~X13 神炼', () => {
     expect(WHITELISTED_GEARS['Glacial Warboots'].af.x).toBeDefined();
-    expect(SIO_TRANSMUTE_CONDITIONS.Boots).toHaveLength(3);
+    expect(SIO_TRANSMUTE_CONDITIONS.Boots).toHaveLength(5);
 
     const loadout = makeBaseAllZeroLoadout();
     loadout.Boots = { slot: 'Boots', gearId: 'Glacial Warboots', e: 5, v: 5, c: 10, x: 9, baseAf: 0 };
@@ -70,9 +71,9 @@ describe('sio-tools 1:1 精确算法对齐验证', () => {
     expect(res.finalStats.glacialBloodline).toBeCloseTo(96.6, 6);
     // shieldDamage = 10 (Gloves base) + 20 (E1) + 21 (E3) + 4 (E5) + 20 (C2) + 60 (X9 = 10n) = 135
     expect(res.finalStats.shieldDamage).toBeCloseTo(135, 6);
-    // X=9 满足 X>=5 且激活 Molotov Mode (level 6, cd=10s)，damageTransmute = 3 * TRANSMUTE_CD_10
+    // X=9 满足 X>=5 且激活 Molotov Mode (level 6, cd=10s, index=3)，damageTransmute = 3 * TRANSMUTE_CD_10
     expect(res.finalStats.damageTransmute).toBeCloseTo(3 * TRANSMUTE_CD_10, 6);
-    expect(res.transmuteAssignments.Boots).toEqual({ effectIndex: 0, conditionIndex: 1 });
+    expect(res.transmuteAssignments.Boots).toEqual({ effectIndex: 0, conditionIndex: 3 });
   });
 
   it('异星神炼 X5 (+3*CD) 与 X13 (+1*CD) 独立增伤及动态异常分配与 sio-tools 完全一致', () => {
@@ -90,12 +91,12 @@ describe('sio-tools 1:1 精确算法对齐验证', () => {
     expect(resX5.finalStats.damageTransmute).toBeCloseTo(3 * TRANSMUTE_CD_15, 6);
     expect(resX5.finalStats.chilled).toBeCloseTo(15 + TRANSMUTE_EFFECT_15, 6);
 
-    // 升至 X13：解锁 level 10 条件 (cd=10s)，damageTransmute = (3 + 1) * TRANSMUTE_CD_10
+    // 升至 X13：解锁 level 10 条件 (cd=10s, index=4)，damageTransmute = (3 + 1) * TRANSMUTE_CD_10
     loadout.Weapon.x = 13;
     const resX13 = evaluateLoadout(loadout, DEFAULT_COMBAT_CONTEXT);
     expect(resX13.finalStats.damageTransmute).toBeCloseTo(4 * TRANSMUTE_CD_10, 6);
     expect(resX13.finalStats.chilled).toBeCloseTo(15 + TRANSMUTE_EFFECT_10, 6);
-    expect(resX13.transmuteAssignments.Weapon).toEqual({ effectIndex: 0, conditionIndex: 2 });
+    expect(resX13.transmuteAssignments.Weapon).toEqual({ effectIndex: 0, conditionIndex: 4 });
   });
 
   it('双绝枪 CFP >= 48 里程碑无双重叠加，且正确加成 poisoned (+30) 而非 weakened', () => {
@@ -180,11 +181,11 @@ describe('sio-tools 1:1 精确算法对齐验证', () => {
     expect(e2.totalCores.transmuteCores).toBe(42);
     // sio-tools 方案显著优于旧小程序方案 (+10% 以上)
     expect(e1.multiplier).toBeGreaterThan(e2.multiplier * 1.1);
-    // 神炼角标与截图 1 100% 一致：双绝枪(冰缓+双绝枪V)、战衣(冰缓+护盾)、护手(冰缓+激光模式)
+    // 神炼角标与截图 1 100% 一致：双绝枪(冰缓+破坏能量)、战衣(冰缓+护盾)、护手(冰缓+激光发射器)
     expect(e1.transmuteAssignments).toEqual({
       Weapon: { effectIndex: 0, conditionIndex: 0 },
       Armor: { effectIndex: 0, conditionIndex: 0 },
-      Gloves: { effectIndex: 0, conditionIndex: 2 },
+      Gloves: { effectIndex: 0, conditionIndex: 3 },
     });
   });
 
@@ -244,5 +245,75 @@ describe('sio-tools 1:1 精确算法对齐验证', () => {
     });
     expect(mDamage.multiplier).toBeGreaterThan(mEmpty.multiplier * 100);
     expect(mDamage.multipliers.ssWeaponPath).toBeGreaterThan(1);
+  });
+
+  it('手动选中不可触发的神炼条件（如击杀小怪/未带技能）时不静默兜底，按未生效计 0', () => {
+    const loadout = makeBaseAllZeroLoadout();
+    loadout.Weapon = {
+      slot: 'Weapon',
+      gearId: 'Twin Lance',
+      e: 4,
+      v: 4,
+      c: 0,
+      x: 5,
+      baseAf: 0,
+      transmuteEffect: 0,
+      transmuteCondition: 2, // 击杀100个敌人（bossUnavailable=true）
+    };
+    const resBoss = evaluateLoadout(loadout, DEFAULT_COMBAT_CONTEXT);
+    expect(resBoss.transmuteAssignments.Weapon).toEqual({ effectIndex: -1, conditionIndex: -1 });
+    expect(resBoss.finalStats.damageTransmute ?? 0).toBe(0);
+    const baselineChilled = resBoss.finalStats.chilled ?? 0;
+
+    // 选了需要力场技能的条件，但局内未携带力场
+    loadout.Weapon.transmuteCondition = 1;
+    const resNoSkill = evaluateLoadout(loadout, { ...DEFAULT_COMBAT_CONTEXT, activeSkills: [] });
+    expect(resNoSkill.transmuteAssignments.Weapon).toEqual({ effectIndex: -1, conditionIndex: -1 });
+    expect(resNoSkill.finalStats.chilled ?? 0).toBe(baselineChilled);
+
+    // 携带了力场技能则正常生效
+    const resWithSkill = evaluateLoadout(loadout, {
+      ...DEFAULT_COMBAT_CONTEXT,
+      activeSkills: ['Forcefield Mode'],
+    });
+    expect(resWithSkill.transmuteAssignments.Weapon).toEqual({ effectIndex: 0, conditionIndex: 1 });
+    expect(resWithSkill.finalStats.chilled ?? 0).toBeCloseTo(baselineChilled + TRANSMUTE_EFFECT_15, 6);
+    expect(resWithSkill.finalStats.damageTransmute ?? 0).toBeCloseTo(3 * TRANSMUTE_CD_15, 6);
+
+    // 项链 Lv.2「拾取10个经验豆」：远征（lme）不生效，回响（ee）正常生效
+    const neckLoadout = makeBaseAllZeroLoadout();
+    neckLoadout.Necklace = {
+      slot: 'Necklace',
+      gearId: 'Judgment Necklace',
+      e: 4,
+      v: 4,
+      c: 0,
+      x: 5,
+      baseAf: 0,
+      transmuteEffect: 0,
+      transmuteCondition: 2,
+    };
+    const resNeckLme = evaluateLoadout(neckLoadout, { ...DEFAULT_COMBAT_CONTEXT, gameMode: 'lme' });
+    expect(resNeckLme.transmuteAssignments.Necklace).toEqual({ effectIndex: -1, conditionIndex: -1 });
+    expect(resNeckLme.finalStats.damageTransmute ?? 0).toBe(0);
+
+    const resNeckEe = evaluateLoadout(neckLoadout, { ...DEFAULT_COMBAT_CONTEXT, gameMode: 'ee' });
+    expect(resNeckEe.transmuteAssignments.Necklace).toEqual({ effectIndex: 0, conditionIndex: 2 });
+    expect(resNeckEe.finalStats.damageTransmute ?? 0).toBeCloseTo(3 * TRANSMUTE_CD_15, 6);
+  });
+
+  it('配件优化器神炼技能掩码完整覆盖新增的 5 个 1 级技能条件', () => {
+    const mask = computeTransmuteSkillMask([
+      'Forcefield Mode',
+      'Boomerang Mode',
+      'Soccer Mode',
+      'Rocket Mode',
+      'Brick Mode',
+    ]);
+    expect(mask & 128).toBeTruthy();
+    expect(mask & 256).toBeTruthy();
+    expect(mask & 512).toBeTruthy();
+    expect(mask & 1024).toBeTruthy();
+    expect(mask & 2048).toBeTruthy();
   });
 });

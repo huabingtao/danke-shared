@@ -1,5 +1,6 @@
 import {
   ALL_TECH_PARTS,
+  BASE_TECHS,
   LINKED_TECHS,
   PASSIVE_SKILLS,
   RESONANCE_CHIP_STEPS_NORMAL,
@@ -330,11 +331,11 @@ export function applyTechPartUpdate(
 }
 
 /**
- * 将谐振优化器选中的结果无损应用到当前预设与技能状态：
+ * 将谐振优化器选中的结果无损应用到当前预设与技能状态（纯双生口径）：
  * - 回填优化出的双生配件形态/品质/槽位/芯片倍率/过载；
  * - 未参与本次优化的双生配件置为未出战；
- * - 卸下与优化结果双生互斥的传统配件，完整保留非冲突的已出战传统配件；
- * - 同步更新主动技能勾选、Exo Bracer / Ammo Thruster 等全部被动状态及锁定被动，保证应用后 Hero 伤害 1:1 一致。
+ * - 全部传统普通配件（BASE_TECHS）统一置为未出战，确保应用后重算与优化器 res.score 严格 1:1 一致；
+ * - 同步更新主动技能勾选、Exo Bracer / Ammo Thruster 等全部被动状态及锁定被动。
  */
 export function applyTechOptimizeResultToState(
   currentTechs: TechPresetMap,
@@ -348,6 +349,12 @@ export function applyTechOptimizeResultToState(
       ...cur,
       slots: cur?.slots ? ([...cur.slots] as [TechSlotRarity, TechSlotRarity, TechSlotRarity]) : ['None', 'None', 'None'],
     };
+  }
+
+  for (const baseId of BASE_TECHS) {
+    if (nextTechs[baseId]) {
+      nextTechs[baseId] = { ...nextTechs[baseId], deployed: false };
+    }
   }
 
   const optimizedTwinSet = new Set<TwinbornTechId>(result.parts.map((p) => p.techId));
@@ -375,7 +382,13 @@ export function applyTechOptimizeResultToState(
     }
   }
 
-  const nextSkills: Record<string, boolean> = { ...currentSkills };
+  const nextSkills: Record<string, boolean> = {
+    ...currentSkills,
+    Molotov: false,
+    Rocket: false,
+    Drone: false,
+    Drill: false,
+  };
   const available = resolveAvailableActiveSkills(nextTechs);
   const chosenSet = new Set<string>(result.activeSkills);
   for (const sk of available) {

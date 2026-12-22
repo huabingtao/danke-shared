@@ -44,14 +44,18 @@ describe('damage-calc tech presets, mutex & optimizer apply transitions', () => 
     expect(clamped['Energy Guidance System'].overload).toBe(0);
   });
 
-  it('Review Focus #5: applyTechOptimizeResultToState preserves non-conflicting base techs & matches optimizer score 1:1', () => {
+  it('Review Focus #5: applyTechOptimizeResultToState undeploys all BASE_TECHS & matches optimizer score 1:1', () => {
     const loadout = createDefaultLoadout();
     const context = { ...DEFAULT_COMBAT_CONTEXT, calcMode: 'damage' as const };
     const currentTechs = createDefaultTechPresets().A;
-    // Undeploy Hi-Gravity Pulser and deploy Energy Diffuser (non-conflicting when HGP is disabled in optimizer)
+    // Undeploy Hi-Gravity Pulser and deploy Energy Diffuser + Antimatter Generator to verify all base techs are cleared
     const techsWithBase = applyTechPartUpdate(
-      applyTechPartUpdate(currentTechs, 'Hi-Gravity Pulser', { deployed: false }),
-      'Energy Diffuser',
+      applyTechPartUpdate(
+        applyTechPartUpdate(currentTechs, 'Hi-Gravity Pulser', { deployed: false }),
+        'Energy Diffuser',
+        { deployed: true, rarity: 'Legend', manualAssist: false, resonance: 900 },
+      ),
+      'Antimatter Generator',
       { deployed: true, rarity: 'Legend', manualAssist: false, resonance: 900 },
     );
     const currentSkills = createDefaultSkillsState(techsWithBase);
@@ -77,10 +81,11 @@ describe('damage-calc tech presets, mutex & optimizer apply transitions', () => 
     const best = results[0];
 
     const applied = applyTechOptimizeResultToState(techsWithBase, currentSkills, best);
-    // Non-conflicting Energy Diffuser preserved!
-    expect(applied.techs['Energy Diffuser'].deployed).toBe(true);
-    // Conflicting Precision Device remains undeployed
+    // All BASE_TECHS are undeployed under pure twin-born mode
+    expect(applied.techs['Energy Diffuser'].deployed).toBe(false);
+    expect(applied.techs['Hi-Maintainer'].deployed).toBe(false);
     expect(applied.techs['Precision Device'].deployed).toBe(false);
+    expect(applied.techs['Antimatter Generator'].deployed).toBe(false);
     // Passives synced
     expect(applied.skills['Exo Bracer']).toBe(best.passives['Exo Bracer']);
     expect(applied.skills['Ammo Thruster']).toBe(best.passives['Ammo Thruster']);

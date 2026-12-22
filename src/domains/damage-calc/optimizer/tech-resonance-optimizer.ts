@@ -13,6 +13,7 @@ import type { CombatContext, LoadoutMap } from '../engine/multiplier';
 import type { TechEntryConfig } from '../types/account-profile';
 import { nowMs } from '../utils/now';
 import {
+  buildUniqueSmartReservePoints,
   countAvailableLegends,
   getMaxLegend,
   pickSmartReserveCandidates,
@@ -27,7 +28,7 @@ import {
 } from './tech-stage2-skills';
 import { runGeneratorTimeSliced, type TimeSliceOptions } from './time-sliced-runner';
 
-export type TechOptimizePhase = 'fodder' | 'resonance' | 'skills';
+export type TechOptimizePhase = 'fodder' | 'resonance' | 'skills' | 'compare';
 
 export interface TechOptimizeProgress {
   phase: TechOptimizePhase;
@@ -49,6 +50,7 @@ export interface TechOptimizeRequest {
   activeSkillLimit: number;
   skillsMap: Partial<Record<ActiveSkillId, 'enabled' | 'forced' | 'disabled'>>;
   speedMode: 'fast' | 'normal';
+  /** @deprecated 当前固定优化目标由 `context.calcMode` 驱动，保留该字段仅用于向后兼容 */
   strategy: 'optimize';
   fodderStrategy: 'excess' | 'manual' | 'smart';
   reservedLegends?: number;
@@ -108,7 +110,13 @@ function validateAndCollectTwins(req: TechOptimizeRequest): {
   globalMaxRes: number;
   modeThresholds: number[];
 } | null {
-  if (req.chips <= 0 || req.enabledModes.length === 0 || req.activeSkillLimit <= 0) {
+  if (
+    !Number.isFinite(req.chips) ||
+    req.chips <= 0 ||
+    req.enabledModes.length === 0 ||
+    !Number.isFinite(req.activeSkillLimit) ||
+    req.activeSkillLimit <= 0
+  ) {
     return null;
   }
 
@@ -172,6 +180,20 @@ function validateAndCollectTwins(req: TechOptimizeRequest): {
   };
 }
 
+function buildFrontierPlanKey(plan: {
+  groups: readonly (readonly string[])[];
+  chips: readonly number[];
+  chipRemainder: number;
+  legendRemainder: number;
+  usableChipRemainder?: number;
+  usableLegendRemainder?: number;
+}): string {
+  const gKey = plan.groups.map((g) => g.join(',')).join(';');
+  const cRem = plan.usableChipRemainder ?? plan.chipRemainder;
+  const lRem = plan.usableLegendRemainder ?? plan.legendRemainder;
+  return `${gKey}|${plan.chips.join(',')}|${cRem}|${lRem}`;
+}
+
 function* runSingleReservePass(
   req: TechOptimizeRequest,
   prepared: NonNullable<ReturnType<typeof validateAndCollectTwins>>,
@@ -179,7 +201,17 @@ function* runSingleReservePass(
   speedOverride: 'fast' | 'normal',
   runtimeProfile: 'miniapp' | 'web',
   startTimeMs: number,
-  progressRange: { base: number; span: number; stepText?: string; isProbe?: boolean },
+  progressRange: {
+    base: number;
+    span: number;
+    stepText?: string;
+    isProbe?: boolean;
+    stage1Phase?: TechOptimizePhase;
+    stage2Phase?: (p: number) => TechOptimizePhase;
+    seedTopResults?: readonly TechOptimizedBuildResult[];
+    evaluatedPlanKeys?: Set<string>;
+    skipEvaluated?: boolean;
+  },
 ): Generator<void, TechOptimizedBuildResult[], void> {
   const { activeTwins, modesPerTwin, globalMinRes, globalMaxRes, modeThresholds } = prepared;
   const { remaining, reserved } = reserveLegends(req.fodderInventory, reservedTarget);
@@ -205,10 +237,10 @@ function* runSingleReservePass(
     modeThresholds,
     speedMode: speedOverride,
     runtimeProfile,
-    isProbe: Boolean(progressRange.isProbe),
+    isProbe: speedOverride === 'fast' && Boolean(progressRange.isProbe),
     onProgress: (p) => {
       req.onProgress?.({
-        phase: progressRange.isProbe ? 'fodder' : 'resonance',
+        phase: progressRange.stage1Phase ?? (progressRange.isProbe ? 'fodder' : 'resonance'),
         phasePercent: p,
         percent: Math.min(
           100,
@@ -221,23 +253,54 @@ function* runSingleReservePass(
 
   if (frontier.length === 0) return [];
 
-  // 探测轮次与小程序快速模式按 chipRemainder 分层限流前沿数，避免移动端 Stage 2 长时间阻塞
+  // 探测轮次与快速模式按 usableChipRemainder 分桶轮询采样，避免低预留桶挤掉高过载预留桶
   let stage2Frontier = frontier;
   const stage2Cap = progressRange.isProbe
-    ? 64
-    : runtimeProfile === 'miniapp' && speedOverride === 'fast'
-      ? 64
+    ? 128
+    : speedOverride === 'fast'
+      ? runtimeProfile === 'miniapp'
+        ? 96
+        : 192
       : 0;
   if (stage2Cap > 0 && frontier.length > stage2Cap) {
-    const perBucket = progressRange.isProbe ? 16 : 12;
-    const byRem = new Map<number, number>();
-    stage2Frontier = [];
+    const perBucket = progressRange.isProbe ? 16 : runtimeProfile === 'miniapp' ? 12 : 24;
+    const buckets = new Map<number, typeof frontier>();
     for (const f of frontier) {
-      const c = byRem.get(f.chipRemainder) ?? 0;
-      if (c < perBucket) {
-        byRem.set(f.chipRemainder, c + 1);
-        stage2Frontier.push(f);
-        if (stage2Frontier.length >= stage2Cap) break;
+      const remKey = f.usableChipRemainder ?? f.chipRemainder;
+      const arr = buckets.get(remKey);
+      if (arr) {
+        if (arr.length < perBucket) arr.push(f);
+      } else {
+        buckets.set(remKey, [f]);
+      }
+    }
+    const remKeys = Array.from(buckets.keys()).sort((a, b) => b - a);
+    stage2Frontier = [];
+    for (let idx = 0; idx < perBucket && stage2Frontier.length < stage2Cap; idx++) {
+      let added = false;
+      for (const k of remKeys) {
+        const arr = buckets.get(k)!;
+        if (idx < arr.length) {
+          stage2Frontier.push(arr[idx]);
+          added = true;
+          if (stage2Frontier.length >= stage2Cap) break;
+        }
+      }
+      if (!added) break;
+    }
+  }
+
+  if (progressRange.evaluatedPlanKeys) {
+    if (progressRange.skipEvaluated) {
+      stage2Frontier = stage2Frontier.filter(
+        (plan) => !progressRange.evaluatedPlanKeys!.has(buildFrontierPlanKey(plan)),
+      );
+      if (stage2Frontier.length === 0) {
+        return progressRange.seedTopResults ? progressRange.seedTopResults.slice() : [];
+      }
+    } else {
+      for (const plan of stage2Frontier) {
+        progressRange.evaluatedPlanKeys.add(buildFrontierPlanKey(plan));
       }
     }
   }
@@ -260,9 +323,14 @@ function* runSingleReservePass(
     topN: req.topN ?? 5,
     runtimeProfile,
     startTimeMs,
+    seedTopResults: progressRange.seedTopResults,
     onProgress: (p) => {
       req.onProgress?.({
-        phase: progressRange.isProbe ? 'fodder' : 'skills',
+        phase: progressRange.stage2Phase
+          ? progressRange.stage2Phase(p)
+          : progressRange.isProbe
+            ? 'skills'
+            : 'compare',
         phasePercent: p,
         percent: Math.min(
           100,
@@ -289,67 +357,192 @@ export function* createTechResonanceOptimizerGenerator(
   const startTimeMs = nowMs();
   const prepared = validateAndCollectTwins(req);
   if (!prepared) {
-    req.onProgress?.({ phase: 'skills', percent: 100, phasePercent: 100 });
+    req.onProgress?.({ phase: 'compare', percent: 100, phasePercent: 100 });
     return [];
   }
 
   const runtimeProfile = req.runtimeProfile ?? 'miniapp';
 
+  const singlePassStage2Phase = (p: number): TechOptimizePhase =>
+    p < 25 ? 'resonance' : p < 65 ? 'skills' : 'compare';
+
   if (req.fodderStrategy === 'excess' || req.fodderStrategy === 'manual') {
     const reserved = req.fodderStrategy === 'manual' ? Math.max(0, Math.floor(req.reservedLegends ?? 0)) : 0;
-    return yield* runSingleReservePass(
+    const res = yield* runSingleReservePass(
       req,
       prepared,
       reserved,
       req.speedMode,
       runtimeProfile,
       startTimeMs,
-      { base: 0, span: 100 },
+      { base: 0, span: 100, stage1Phase: 'fodder', stage2Phase: singlePassStage2Phase },
     );
+    req.onProgress?.({ phase: 'compare', percent: 100, phasePercent: 100 });
+    return res;
   }
 
-  // smart 模式：使用 mod 23070.E 的 6 点均匀 + ±1 邻域探测（避免移动端 30 轮全扫）
+  // smart 模式：自然溢出下界去重 + 最多 4 点初探 + 最多 3 点补探（±1 邻域 + Top-2 区间中点）
   const maxUseful = Math.min(
     getMaxLegend(req.chips, prepared.activeTwins.length),
     countAvailableLegends(req.fodderInventory),
   );
-  if (maxUseful <= 0) {
-    return yield* runSingleReservePass(
-      req,
-      prepared,
-      0,
-      req.speedMode,
-      runtimeProfile,
-      startTimeMs,
-      { base: 0, span: 100 },
-    );
-  }
-
-  const initialProbes = pickSmartReserveCandidates(0, maxUseful);
-  const tested = new Map<number, TechOptimizedBuildResult[]>();
-  let bestReserve = 0;
-  let bestProbeScore = -Infinity;
-  let bestProbeResults: TechOptimizedBuildResult[] = [];
-  const totalSteps = Math.min(6, initialProbes.length + 2);
-  let stepIdx = 0;
-
-  for (const r of initialProbes) {
-    stepIdx++;
+  const uniqueReserves =
+    maxUseful > 0
+      ? buildUniqueSmartReservePoints(req.fodderInventory, prepared.activeTwins.length, maxUseful)
+      : [0];
+  if (maxUseful <= 0 || uniqueReserves.length <= 1) {
     const res = yield* runSingleReservePass(
       req,
       prepared,
-      r,
-      'fast',
+      uniqueReserves[0] ?? 0,
+      req.speedMode,
       runtimeProfile,
       startTimeMs,
-      {
-        base: Math.round(((stepIdx - 1) / totalSteps) * 65),
-        span: Math.round(65 / totalSteps),
-        stepText: `${stepIdx}/${totalSteps}`,
-        isProbe: true,
-      },
+      { base: 0, span: 100, stage1Phase: 'fodder', stage2Phase: singlePassStage2Phase },
     );
-    tested.set(r, res);
+    req.onProgress?.({ phase: 'compare', percent: 100, phasePercent: 100 });
+    return res;
+  }
+
+  const getCanonicalReserveKey = (r: number): string => {
+    const { remaining, reserved } = reserveLegends(req.fodderInventory, r);
+    const { parts, extraLegends } = sliceFodderPool(remaining, prepared.activeTwins.length, reserved);
+    return `${parts.join(',')}|${extraLegends}`;
+  };
+
+  const initialIndices = pickSmartReserveCandidates(0, uniqueReserves.length - 1);
+  const testedIdx = new Set<number>();
+  const testedCanonical = new Map<string, TechOptimizedBuildResult[]>();
+  const initialScores: Array<{ idx: number; reserve: number; score: number }> = [];
+  let bestIdx = initialIndices[0];
+  let bestReserve = uniqueReserves[bestIdx];
+  let bestProbeScore = -Infinity;
+  let bestProbeResults: TechOptimizedBuildResult[] = [];
+
+  const maxFollowups = Math.min(3, Math.max(0, uniqueReserves.length - initialIndices.length));
+  const plannedTotalSteps = initialIndices.length + maxFollowups;
+  let stepIdx = 0;
+
+  for (const uIdx of initialIndices) {
+    const r = uniqueReserves[uIdx];
+    const canonKey = getCanonicalReserveKey(r);
+    stepIdx++;
+    const curStep = stepIdx;
+    const stepBase = Math.round(((curStep - 1) / plannedTotalSteps) * 65);
+    const stepEnd = Math.round((curStep / plannedTotalSteps) * 65);
+    const cachedCanon = testedCanonical.get(canonKey);
+    const res = cachedCanon
+      ? cachedCanon
+      : yield* runSingleReservePass(
+          req,
+          prepared,
+          r,
+          req.speedMode,
+          runtimeProfile,
+          startTimeMs,
+          {
+            base: stepBase,
+            span: Math.max(1, stepEnd - stepBase),
+            stepText: `${curStep}/${plannedTotalSteps}`,
+            isProbe: true,
+            stage1Phase: 'fodder',
+            stage2Phase: (p) =>
+              curStep <= Math.ceil(plannedTotalSteps / 2)
+                ? p < 50
+                  ? 'fodder'
+                  : 'resonance'
+                : p < 50
+                  ? 'resonance'
+                  : 'skills',
+            seedTopResults: bestProbeResults.length > 0 ? bestProbeResults : undefined,
+          },
+        );
+    if (!cachedCanon) testedCanonical.set(canonKey, res);
+    testedIdx.add(uIdx);
+    if (res.length > 0) {
+      const topScore = res[0].score;
+      initialScores.push({ idx: uIdx, reserve: r, score: topScore });
+      const isBetter =
+        topScore > bestProbeScore * (1 + 1e-9) ||
+        (Math.abs(topScore - bestProbeScore) <= Math.max(Math.abs(topScore), Math.abs(bestProbeScore)) * 1e-9 &&
+          r < bestReserve);
+      if (isBetter) {
+        bestProbeScore = topScore;
+        bestIdx = uIdx;
+        bestReserve = r;
+        bestProbeResults = res;
+      }
+    }
+  }
+
+  // 补探阶段（最多 3 点）：最优点 ±1 邻域 + Top-2 区间中点加密（跳过等价规范状态）
+  const followupCandidates: number[] = [];
+  const pushFollowup = (idx: number) => {
+    if (
+      idx >= 0 &&
+      idx < uniqueReserves.length &&
+      !testedIdx.has(idx) &&
+      !followupCandidates.includes(idx)
+    ) {
+      const canonKey = getCanonicalReserveKey(uniqueReserves[idx]);
+      if (!testedCanonical.has(canonKey)) {
+        followupCandidates.push(idx);
+      }
+    }
+  };
+  if (initialScores.length > 0) {
+    pushFollowup(bestIdx - 1);
+    pushFollowup(bestIdx + 1);
+    if (initialScores.length >= 2) {
+      const sortedInit = [...initialScores].sort((a, b) => {
+        const diff = b.score - a.score;
+        if (Math.abs(diff) > Math.max(Math.abs(a.score), Math.abs(b.score)) * 1e-9) {
+          return diff;
+        }
+        return a.reserve - b.reserve;
+      });
+      const loIdx = Math.min(sortedInit[0].idx, sortedInit[1].idx);
+      const hiIdx = Math.max(sortedInit[0].idx, sortedInit[1].idx);
+      if (hiIdx - loIdx >= 2) {
+        pushFollowup(Math.floor((loIdx + hiIdx) / 2));
+        pushFollowup(Math.ceil((loIdx + hiIdx) / 2));
+      }
+    }
+  }
+  const followupIndices = followupCandidates.slice(0, 3);
+  const actualTotalSteps = initialIndices.length + followupIndices.length;
+  const initEndPct = Math.round((initialIndices.length / plannedTotalSteps) * 65);
+
+  for (let fi = 0; fi < followupIndices.length; fi++) {
+    const uIdx = followupIndices[fi];
+    const r = uniqueReserves[uIdx];
+    const canonKey = getCanonicalReserveKey(r);
+    stepIdx++;
+    const curStep = stepIdx;
+    const stepBase = initEndPct + Math.round((fi / followupIndices.length) * (65 - initEndPct));
+    const stepEnd = initEndPct + Math.round(((fi + 1) / followupIndices.length) * (65 - initEndPct));
+    const cachedCanon = testedCanonical.get(canonKey);
+    const res = cachedCanon
+      ? cachedCanon
+      : yield* runSingleReservePass(
+          req,
+          prepared,
+          r,
+          req.speedMode,
+          runtimeProfile,
+          startTimeMs,
+          {
+            base: stepBase,
+            span: Math.max(1, stepEnd - stepBase),
+            stepText: `${curStep}/${actualTotalSteps}`,
+            isProbe: true,
+            stage1Phase: 'fodder',
+            stage2Phase: (p) => (p < 50 ? 'skills' : 'compare'),
+            seedTopResults: bestProbeResults.length > 0 ? bestProbeResults : undefined,
+          },
+        );
+    if (!cachedCanon) testedCanonical.set(canonKey, res);
+    testedIdx.add(uIdx);
     if (res.length > 0) {
       const topScore = res[0].score;
       const isBetter =
@@ -358,46 +551,15 @@ export function* createTechResonanceOptimizerGenerator(
           r < bestReserve);
       if (isBetter) {
         bestProbeScore = topScore;
+        bestIdx = uIdx;
         bestReserve = r;
         bestProbeResults = res;
       }
     }
   }
 
-  // 在最优点 ±1 邻域补探最多 2 点
-  for (const neighbor of [bestReserve - 1, bestReserve + 1]) {
-    if (neighbor < 0 || neighbor > maxUseful || tested.has(neighbor)) continue;
-    stepIdx++;
-    const res = yield* runSingleReservePass(
-      req,
-      prepared,
-      neighbor,
-      'fast',
-      runtimeProfile,
-      startTimeMs,
-      {
-        base: Math.round(((stepIdx - 1) / totalSteps) * 65),
-        span: Math.round(65 / totalSteps),
-        stepText: `${stepIdx}/${totalSteps}`,
-        isProbe: true,
-      },
-    );
-    tested.set(neighbor, res);
-    if (res.length > 0) {
-      const topScore = res[0].score;
-      const isBetter =
-        topScore > bestProbeScore * (1 + 1e-9) ||
-        (Math.abs(topScore - bestProbeScore) <= Math.max(Math.abs(topScore), Math.abs(bestProbeScore)) * 1e-9 &&
-          neighbor < bestReserve);
-      if (isBetter) {
-        bestProbeScore = topScore;
-        bestReserve = neighbor;
-        bestProbeResults = res;
-      }
-    }
-  }
-
-  // 最终以用户所选速度模式对最优点精算 1 遍
+  // 最终以用户所选速度模式对最优点精算 1 遍（继承探测阶段 Top-N 下界加速剪枝，并记录已评前沿）
+  const finalEvaluatedKeys = new Set<string>();
   let finalResults = yield* runSingleReservePass(
     req,
     prepared,
@@ -405,10 +567,17 @@ export function* createTechResonanceOptimizerGenerator(
     req.speedMode,
     runtimeProfile,
     startTimeMs,
-    { base: 65, span: 25 },
+    {
+      base: 65,
+      span: 25,
+      stage1Phase: 'resonance',
+      stage2Phase: (p) => (p < 40 ? 'skills' : 'compare'),
+      seedTopResults: bestProbeResults.length > 0 ? bestProbeResults : undefined,
+      evaluatedPlanKeys: finalEvaluatedKeys,
+    },
   );
 
-  // 若最优方案实际消耗的额外红0少于预留量，把没用完的红0退回给槽位重排
+  // 若最优方案实际消耗的额外红0少于预留量，把没用完的红0退回给槽位重排（跳过终轮已评前沿并继承终轮下界）
   if (finalResults.length > 0 && finalResults[0].extraLegendsUsed < bestReserve) {
     const trimmedReserve = Math.max(0, finalResults[0].extraLegendsUsed);
     const trimmedResults = yield* runSingleReservePass(
@@ -418,13 +587,22 @@ export function* createTechResonanceOptimizerGenerator(
       req.speedMode,
       runtimeProfile,
       startTimeMs,
-      { base: 90, span: 10 },
+      {
+        base: 90,
+        span: 10,
+        stage1Phase: 'compare',
+        stage2Phase: () => 'compare',
+        seedTopResults: finalResults,
+        evaluatedPlanKeys: finalEvaluatedKeys,
+        skipEvaluated: true,
+      },
     );
     if (trimmedResults.length > 0 && trimmedResults[0].score >= finalResults[0].score * (1 - 1e-9)) {
       finalResults = trimmedResults;
     }
   }
 
+  req.onProgress?.({ phase: 'compare', percent: 100, phasePercent: 100 });
   if (finalResults.length === 0 || (bestProbeResults.length > 0 && bestProbeResults[0].score > finalResults[0].score)) {
     return bestProbeResults;
   }

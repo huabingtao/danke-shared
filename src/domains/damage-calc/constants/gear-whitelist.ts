@@ -341,7 +341,7 @@ export const WHITELISTED_GEARS: Record<WhitelistedGearId, GearDefinition> = {
         4: { critDamage: 40 },
         6: { atkPercent: 15 },
         7: { ssMiscPath: 40 },
-        9: { shieldDamage: 75.5 },
+        9: { shieldDamage: (80 * (180 - 10)) / 180 },
         10: { atkPercent: 20 },
         11: { shieldDamage: 120 },
         12: { critDamage: 140 },

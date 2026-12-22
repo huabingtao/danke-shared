@@ -11,6 +11,7 @@ import {
   RESONANCE_TARGETS_RICH,
 } from '../src/domains/damage-calc/constants/tech-database';
 import {
+  clearStage1Cache,
   runStage1ResonanceGenerator,
   type Stage1FrontierPlan,
 } from '../src/domains/damage-calc/optimizer/tech-stage1-resonance';
@@ -132,5 +133,44 @@ describe('damage-calc tech optimizer Stage 1 & fodder', () => {
       { chunkMs: 12 },
     );
     expect(ok).toBe(42);
+  });
+
+  it('Task 2 #1: isProbe=true does not pollute stage1LruCache for isProbe=false', () => {
+    clearStage1Cache();
+    const baseInput = {
+      robotCount: 4,
+      parts: [
+        'Eternal', 'Eternal', 'Eternal',
+        'Eternal', 'Eternal', 'Eternal',
+        'Legend4', 'Legend4', 'Legend4',
+        'Legend2', 'Legend2', 'Legend2',
+      ] as const,
+      chips: 60,
+      extraLegends: 6,
+      minOverloadReserve: 0,
+      maxOverloadReserve: 60,
+      globalMinResonance: 0,
+      globalMaxResonance: 15000,
+      speedMode: 'fast' as const,
+      runtimeProfile: 'miniapp' as const,
+    };
+
+    const runSync = (isProbe: boolean): Stage1FrontierPlan[] => {
+      const gen = runStage1ResonanceGenerator({
+        ...baseInput,
+        parts: [...baseInput.parts],
+        isProbe,
+      });
+      let step = gen.next();
+      while (!step.done) step = gen.next();
+      return step.value;
+    };
+
+    const probeFrontier = runSync(true);
+    const fullFrontier = runSync(false);
+
+    expect(probeFrontier.length).toBeGreaterThan(0);
+    expect(probeFrontier.length).toBeLessThanOrEqual(64);
+    expect(fullFrontier.length).toBeGreaterThan(64);
   });
 });

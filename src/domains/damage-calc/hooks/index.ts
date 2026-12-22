@@ -8,10 +8,12 @@ export {
 } from './useDamageCalcController';
 export {
   useGearOptimizeController,
+  type GearCoreBudgetLink,
   type UseGearOptimizeControllerParams,
 } from './useGearOptimizeController';
 export {
   useTechOptimizeController,
+  resolveEffectiveTechOptInputs,
   type UseTechOptimizeControllerParams,
 } from './useTechOptimizeController';
 export {

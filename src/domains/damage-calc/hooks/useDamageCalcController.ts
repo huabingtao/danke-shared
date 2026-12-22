@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { DankePlatformAdapter } from '../../../platform';
 import {
   COLLECTIBLE_DATABASE,
@@ -10,9 +10,11 @@ import type { StatKey } from '../constants/stat-keys';
 import { CUSTOM_SET_DEFINITIONS } from '../constants/collectible-sets';
 import {
   EE_SCHEDULE_NONE,
+  normalizeEeGroup,
   resolveEeScheduleById,
   resolveEeScheduleMeta,
   resolveExactTodayEeBoss,
+  type EeGroupId,
 } from '../constants/ee-schedule';
 import {
   CLAN_LEVEL_MAX,
@@ -46,10 +48,11 @@ import {
   type XenoSkillTuple,
 } from '../engine/pet-eval';
 import {
-  ALL_TECH_PARTS,
   PASSIVE_SKILLS,
+  TWINBORN_TECHS,
   type PassiveSkillId,
   type TechPartId,
+  type TwinbornTechId,
 } from '../constants/tech-database';
 import {
   COLLECTIBLE_NONE,
@@ -76,8 +79,10 @@ import type {
   runCustomSetsOptimizerAsync,
 } from '../optimizer/custom-sets-optimizer';
 import type { runGearCoreOptimizerAsync } from '../optimizer/gear-core-optimizer';
+import type { runPetOptimizerAsync } from '../optimizer/pet-optimizer';
 import type { runSurvivorOptimizerAsync } from '../optimizer/survivor-optimizer';
 import type { runTechResonanceOptimizerAsync } from '../optimizer/tech-resonance-optimizer';
+import type { runVehicleOptimizerAsync } from '../optimizer/vehicle-optimizer';
 import type { DamageCalcTierKey } from '../presentation/icons';
 import { buildDamageBreakdown, buildDamageBreakdownGroups } from '../presentation/damage-breakdown';
 import { buildResultStatRows } from '../presentation/stat-rows';
@@ -112,7 +117,7 @@ import {
 } from '../state/schema';
 import type { SioCalcMode, TechEntryConfig } from '../types/account-profile';
 import { useCollectibleOptimizeController } from './useCollectibleOptimizeController';
-import { useGearOptimizeController } from './useGearOptimizeController';
+import { useGearOptimizeController, type GearCoreBudgetLink } from './useGearOptimizeController';
 import { usePetOptimizeController } from './usePetOptimizeController';
 import { useMountOptimizeController } from './useMountOptimizeController';
 import {
@@ -186,7 +191,11 @@ export interface DamageCalcControllerOptions {
   runSurvivorOptimizer?: typeof runSurvivorOptimizerAsync;
   runCollectibleStarsOptimizer?: typeof runCollectibleStarsOptimizerAsync;
   runCustomSetsOptimizer?: typeof runCustomSetsOptimizerAsync;
+  runPetOptimizer?: typeof runPetOptimizerAsync;
+  runMountOptimizer?: typeof runVehicleOptimizerAsync;
   onStatePersisted?: (next: PersistedDamageCalcState, meta: DamageCalcPersistMeta) => void;
+  gearCoreBudgetLink?: GearCoreBudgetLink;
+  readLinkedAgentCores?: () => number | null;
 }
 
 export function useDamageCalcController({
@@ -199,7 +208,11 @@ export function useDamageCalcController({
   runSurvivorOptimizer,
   runCollectibleStarsOptimizer,
   runCustomSetsOptimizer,
+  runPetOptimizer,
+  runMountOptimizer,
   onStatePersisted,
+  gearCoreBudgetLink,
+  readLinkedAgentCores,
 }: DamageCalcControllerOptions) {
   const [state, setState] = useState<PersistedDamageCalcState>(() =>
     loadDamageCalcState(platform.storage, storageKey, legacyWebStorageKey),
@@ -249,16 +262,30 @@ export function useDamageCalcController({
     [state.techPresets, state.techPreset],
   );
 
+  const sanitizedSkills = useMemo(() => {
+    // 目前仅开放双生局内技能，屏蔽普通主动技能（防止旧缓存/导入配置残留触发合成散件伤害与被动锁定）
+    if (!state.skills.Molotov && !state.skills.Rocket && !state.skills.Drone && !state.skills.Drill) {
+      return state.skills;
+    }
+    return {
+      ...state.skills,
+      Molotov: false,
+      Rocket: false,
+      Drone: false,
+      Drill: false,
+    };
+  }, [state.skills]);
+
   const lockedPassives = useMemo(
-    () => getLockedPassives(currentTechs, state.skills),
-    [currentTechs, state.skills],
+    () => getLockedPassives(currentTechs, sanitizedSkills),
+    [currentTechs, sanitizedSkills],
   );
 
   const effectiveSkills = useMemo(() => {
-    const next: Record<string, boolean> = { ...state.skills };
+    const next: Record<string, boolean> = { ...sanitizedSkills };
     for (const p of lockedPassives) next[p] = true;
     return next;
-  }, [state.skills, lockedPassives]);
+  }, [sanitizedSkills, lockedPassives]);
 
   const evalContext = useMemo(
     () =>
@@ -336,11 +363,12 @@ export function useDamageCalcController({
         ? 'lme2'
         : 'lme1';
   const todayEeBoss = useMemo(() => resolveExactTodayEeBoss(), []);
+  const eeGroup = normalizeEeGroup(state.context.eeGroup);
   const activeEeMeta = useMemo(() => {
     if (state.context.eeScheduleId === EE_SCHEDULE_NONE) return null;
     const entry = resolveEeScheduleById(state.context.eeScheduleId) ?? todayEeBoss;
-    return entry ? resolveEeScheduleMeta(entry) : null;
-  }, [state.context.eeScheduleId, todayEeBoss]);
+    return entry ? resolveEeScheduleMeta(entry, eeGroup) : null;
+  }, [state.context.eeScheduleId, todayEeBoss, eeGroup]);
 
   const setGameMode = useCallback(
     (nextMode: 'lme1' | 'lme2' | 'ee') => {
@@ -406,6 +434,19 @@ export function useDamageCalcController({
           ...state.context,
           gameMode: 'ee',
           eeScheduleId: target ? target.id : EE_SCHEDULE_NONE,
+        },
+      });
+    },
+    [state, persistState],
+  );
+
+  const setEeGroup = useCallback(
+    (nextGroup: EeGroupId) => {
+      persistState({
+        ...state,
+        context: {
+          ...state.context,
+          eeGroup: normalizeEeGroup(nextGroup),
         },
       });
     },
@@ -529,10 +570,15 @@ export function useDamageCalcController({
     [currentTechs],
   );
 
-  const activeSkillLimit = useMemo(
-    () => getActiveSkillLimit(evalContext.accountProfile?.meta, evalContext.accountProfile?.heroes),
-    [evalContext.accountProfile],
-  );
+  const activeSkillLimit = useMemo(() => {
+    const meta = evalContext.accountProfile?.meta;
+    const heroes = evalContext.accountProfile?.heroes;
+    const mainHero = meta?.mainHero;
+    if (!mainHero || !heroes || (heroes[mainHero]?.stars ?? 0) <= 0) {
+      return 4;
+    }
+    return getActiveSkillLimit(meta, heroes);
+  }, [evalContext.accountProfile]);
 
   const skillDeltas = useMemo(() => {
     const keys: string[] = [...availableActiveSkills, ...PASSIVE_SKILLS];
@@ -556,6 +602,7 @@ export function useDamageCalcController({
     setActiveSheet,
     runOptimizer: runGearOptimizer,
     cache: optCache,
+    coreBudgetLink: gearCoreBudgetLink,
   });
 
   const closeSheet = useCallback(() => {
@@ -566,6 +613,8 @@ export function useDamageCalcController({
   const techOptFlow = useTechOptimizeController({
     platform,
     state,
+    evalContext,
+    effectiveSkills,
     activeSkillLimitCap: activeSkillLimit,
     persistState,
     closeSheet,
@@ -600,6 +649,7 @@ export function useDamageCalcController({
     evalContext,
     persistState,
     closeSheet,
+    runOptimizer: runPetOptimizer,
     cache: optCache,
   });
 
@@ -623,6 +673,22 @@ export function useDamageCalcController({
       const nextLoadout: LoadoutMap = {
         ...state.loadout,
         [slot]: applyLinkedStarChange(state.loadout[slot], key, value),
+      };
+      persistState({ ...state, loadout: nextLoadout });
+    },
+    [state, persistState],
+  );
+
+  const handleTransmuteChange = useCallback(
+    (slot: GearSlotType, effectIndex: number, conditionIndex: number) => {
+      const prev = state.loadout[slot];
+      const nextLoadout: LoadoutMap = {
+        ...state.loadout,
+        [slot]: {
+          ...prev,
+          transmuteEffect: effectIndex,
+          transmuteCondition: conditionIndex,
+        },
       };
       persistState({ ...state, loadout: nextLoadout });
     },
@@ -708,6 +774,24 @@ export function useDamageCalcController({
     [currentTechs, state, persistState],
   );
 
+  const updateTechPartsBatch = useCallback(
+    (updates: ReadonlyArray<{ techId: TechPartId; patch: Partial<TechEntryConfig> }>) => {
+      if (updates.length === 0) return;
+      let nextTechs = currentTechs;
+      for (const item of updates) {
+        nextTechs = applyTechPartUpdate(nextTechs, item.techId, item.patch);
+      }
+      persistState({
+        ...state,
+        techPresets: {
+          ...state.techPresets,
+          [state.techPreset]: nextTechs,
+        },
+      });
+    },
+    [currentTechs, state, persistState],
+  );
+
   const toggleSkill = useCallback(
     (skillKey: string) => {
       if (lockedPassives.has(skillKey as PassiveSkillId)) {
@@ -758,21 +842,26 @@ export function useDamageCalcController({
   }, [snapshot.baseAtk, snapshot.finalAtk, state.context.gameMode]);
 
   const openTechEditSheet = useCallback((techId: TechPartId) => {
-    setEditingTechId(techId);
+    const safeId = TWINBORN_TECHS.includes(techId as TwinbornTechId)
+      ? techId
+      : TWINBORN_TECHS[0];
+    setEditingTechId(safeId);
     setActiveSheet('tech-edit');
   }, []);
 
   const stepEditingTech = useCallback((delta: number) => {
     setEditingTechId((cur) => {
-      const idx = ALL_TECH_PARTS.indexOf(cur);
-      const nextIdx = (idx + delta + ALL_TECH_PARTS.length) % ALL_TECH_PARTS.length;
-      return ALL_TECH_PARTS[nextIdx];
+      const idx = TWINBORN_TECHS.indexOf(cur as TwinbornTechId);
+      const baseIdx = idx >= 0 ? idx : 0;
+      const nextIdx = (baseIdx + delta + TWINBORN_TECHS.length) % TWINBORN_TECHS.length;
+      return TWINBORN_TECHS[nextIdx];
     });
   }, []);
 
   const openTechOptSheet = useCallback(() => {
+    techOptFlow.syncBeforeOpen();
     setActiveSheet('tech-opt');
-  }, []);
+  }, [techOptFlow]);
 
   const toggleSurvivorHarmony = useCallback(() => {
     const nextEnabled = !state.survivors.harmonyEnabled;
@@ -867,7 +956,6 @@ export function useDamageCalcController({
         },
       });
       setActiveSheet('closed');
-      platform.feedback.toast(`已切换为 ${HERO_DATABASE[newId].nameZh}`);
     },
     [state, persistState, platform],
   );
@@ -893,9 +981,8 @@ export function useDamageCalcController({
         },
       });
       setActiveSheet('closed');
-      platform.feedback.toast(`连携槽 ${slotIdx + 1}：${HERO_DATABASE[newId].nameZh}`);
     },
-    [state, persistState, platform],
+    [state, persistState],
   );
 
   const openSurvivorSlotSheet = useCallback((slotKey: SurvivorSlotKey) => {
@@ -912,9 +999,45 @@ export function useDamageCalcController({
     setActiveSheet('survivor-cost');
   }, []);
 
+  const survivorAwakeningManualRef = useRef(false);
+
+  const patchSurvivorOptWithTracking = useCallback(
+    (patch: Parameters<typeof survivorOptFlow.patchSurvivorOpt>[0]) => {
+      if (patch.totalAwakeningCores !== undefined) {
+        survivorAwakeningManualRef.current = true;
+      }
+      survivorOptFlow.patchSurvivorOpt(patch);
+    },
+    [survivorOptFlow],
+  );
+
   const openSurvivorOptSheet = useCallback(() => {
+    const linkedAgentCores = readLinkedAgentCores?.() ?? null;
+    if (linkedAgentCores !== null && linkedAgentCores > 0) {
+      if (state.survivorOpt.totalAwakeningCores !== linkedAgentCores) {
+        persistState({
+          ...state,
+          survivorOpt: {
+            ...state.survivorOpt,
+            totalAwakeningCores: linkedAgentCores,
+          },
+        });
+      }
+    } else if (!survivorAwakeningManualRef.current) {
+      const nextDefault =
+        survivorCostSummary.awakeningCores > 0 ? survivorCostSummary.awakeningCores : 50;
+      if (state.survivorOpt.totalAwakeningCores !== nextDefault) {
+        persistState({
+          ...state,
+          survivorOpt: {
+            ...state.survivorOpt,
+            totalAwakeningCores: nextDefault,
+          },
+        });
+      }
+    }
     setActiveSheet('survivor-opt');
-  }, []);
+  }, [readLinkedAgentCores, state, survivorCostSummary.awakeningCores, persistState]);
 
   const setCollectibleStar = useCallback(
     (id: CollectibleId, nextStars: number) => {
@@ -1438,7 +1561,14 @@ export function useDamageCalcController({
   );
 
   const applyNormalAttackPair = useCallback(
-    (baseAtk: number, finalAtk: number, options?: { silent?: boolean }): boolean => {
+    (
+      baseAtk: number,
+      finalAtk: number,
+      options?: {
+        silent?: boolean;
+        panelSnapshot?: Omit<SimpleModePanelSnapshot, 'anchorLoadout' | 'updatedAt'>;
+      },
+    ): boolean => {
       const residualsSeed = deriveExternalAttackResiduals(0, 0, snapshot.finalStats);
       const minBase = Math.round(residualsSeed.systemBaseAtk);
       const minFinal = Math.round(residualsSeed.systemFinalAtk);
@@ -1461,8 +1591,16 @@ export function useDamageCalcController({
       }
 
       const nextResiduals = deriveExternalAttackResiduals(baseAtk, finalAtk, snapshot.finalStats);
+      const nextPanel: SimpleModePanelSnapshot | null | undefined = options?.panelSnapshot
+        ? {
+            ...options.panelSnapshot,
+            anchorLoadout: cloneLoadout(state.loadout),
+            updatedAt: Date.now(),
+          }
+        : state.simplePanel;
       persistState({
         ...state,
+        simplePanel: nextPanel,
         context: {
           ...state.context,
           calcMode: 'damage',
@@ -1489,6 +1627,7 @@ export function useDamageCalcController({
     evalContext,
     persistState,
     closeSheet: closeMountSheet,
+    runOptimizer: runMountOptimizer,
     cache: optCache,
   });
 
@@ -1780,15 +1919,18 @@ export function useDamageCalcController({
     gameModeDraft,
     setGameModeDraft,
     todayEeBoss,
+    eeGroup,
     activeEeBoss: activeEeMeta?.entry ?? null,
     activeEeAffixes: activeEeMeta?.affixes ?? [],
     setGameMode,
     setEeScheduleId,
+    setEeGroup,
     lmeStatsOverrides: state.context.lmeStatsOverrides ?? {},
     updateLmeStatsOverrides,
     clearLmeStatsOverrides,
     applyAttackSettings,
     handleStarChange,
+    handleTransmuteChange,
     handleSwapSlotGear,
     collapsed: state.collapsed,
     toggleSectionCollapsed,
@@ -1798,6 +1940,7 @@ export function useDamageCalcController({
     currentTechs,
     techCostSummary,
     updateTechPart,
+    updateTechPartsBatch,
     availableActiveSkills,
     activeSkillLimit,
     lockedPassives,
@@ -1826,7 +1969,10 @@ export function useDamageCalcController({
     openSurvivorTeamworkSheet,
     openSurvivorCostSheet,
     openSurvivorOptSheet,
-    survivorOptFlow,
+    survivorOptFlow: {
+      ...survivorOptFlow,
+      patchSurvivorOpt: patchSurvivorOptWithTracking,
+    },
     collectibles: state.collectibles,
     collectibleOpt: state.collectibleOpt,
     upgradedCollectibleSet,

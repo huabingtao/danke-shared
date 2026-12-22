@@ -1,11 +1,14 @@
 import {
   RESONANCE_CHIP_STEPS_TWIN,
   RESONANCE_COST,
+  RESONANCE_OVERLOAD_CHIPS_CUMULATED,
   RESONANCE_OVERLOAD_ENERGY,
+  RESONANCE_OVERLOAD_EXTRA_PARTS_CUMULATED,
   RESONANCE_TARGETS,
   RESONANCE_TARGETS_RICH,
   type TechSlotRarity,
 } from '../constants/tech-database';
+import { getOverloadLimitInfo } from '../engine/tech-eval';
 
 export interface Stage1FrontierPlan {
   groups: [TechSlotRarity, TechSlotRarity, TechSlotRarity][];
@@ -15,6 +18,10 @@ export interface Stage1FrontierPlan {
   targetsRich: number[];
   chipRemainder: number;
   legendRemainder: number;
+  /** 精确可用过载芯片余量（不超过各槽位过载门槛总和），用于无损 Pareto 支配与分桶 */
+  usableChipRemainder?: number;
+  /** 精确可用过载额外红配余量（不超过各槽位过载门槛总和） */
+  usableLegendRemainder?: number;
 }
 
 export interface Stage1ResonanceInput {
@@ -38,6 +45,7 @@ interface ChipCandidate {
   mult: number;
   extraLegends: number;
   resonance: number;
+  gate: number;
   rung: number;
   target: number;
   targetRich: number;
@@ -171,12 +179,20 @@ function enumerateUniqueBaseVectors(
   return out;
 }
 
+function planEffChipRem(p: Stage1FrontierPlan): number {
+  return p.usableChipRemainder ?? p.chipRemainder;
+}
+
+function planEffLegRem(p: Stage1FrontierPlan): number {
+  return p.usableLegendRemainder ?? p.legendRemainder;
+}
+
 function dominatesOrEquals(
   a: Stage1FrontierPlan,
   b: Stage1FrontierPlan,
   useRich: boolean,
 ): boolean {
-  if (a.chipRemainder < b.chipRemainder || a.legendRemainder < b.legendRemainder) {
+  if (planEffChipRem(a) < planEffChipRem(b) || planEffLegRem(a) < planEffLegRem(b)) {
     return false;
   }
   const ta = useRich ? a.targetsRich : a.targets;
@@ -191,11 +207,13 @@ function* paretoFilterGenerator(
   plans: Stage1FrontierPlan[],
   useRich: boolean,
 ): Generator<void, Stage1FrontierPlan[], void> {
-  // 按 chipRemainder 降序、legendRemainder 降序、目标字典序降序排列：
+  // 按可用过载芯片余量降序、可用红配余量降序、目标字典序降序排列：
   // 排在后面的 cand 永远不可能严格支配排在前面的 frontier[i]，只需单向检查并去重即可
   plans.sort((a, b) => {
-    if (b.chipRemainder !== a.chipRemainder) return b.chipRemainder - a.chipRemainder;
-    if (b.legendRemainder !== a.legendRemainder) return b.legendRemainder - a.legendRemainder;
+    const dc = planEffChipRem(b) - planEffChipRem(a);
+    if (dc !== 0) return dc;
+    const dl = planEffLegRem(b) - planEffLegRem(a);
+    if (dl !== 0) return dl;
     const ta = useRich ? a.targetsRich : a.targets;
     const tb = useRich ? b.targetsRich : b.targets;
     for (let i = 0; i < ta.length; i++) {
@@ -204,21 +222,81 @@ function* paretoFilterGenerator(
     return 0;
   });
 
+  const cap = plans.length;
+  const fLeg = new Int32Array(cap);
+  const fSum = new Int32Array(cap);
+  const kCount = cap > 0 ? (useRich ? plans[0].targetsRich.length : plans[0].targets.length) : 0;
+  const useUnrolled6 = kCount === 6;
+  const f0 = useUnrolled6 ? new Int32Array(cap) : null;
+  const f1 = useUnrolled6 ? new Int32Array(cap) : null;
+  const f2 = useUnrolled6 ? new Int32Array(cap) : null;
+  const f3 = useUnrolled6 ? new Int32Array(cap) : null;
+  const f4 = useUnrolled6 ? new Int32Array(cap) : null;
+  const f5 = useUnrolled6 ? new Int32Array(cap) : null;
+
   const frontier: Stage1FrontierPlan[] = [];
+  let fLen = 0;
   let checks = 0;
-  for (let p = 0; p < plans.length; p++) {
+  for (let p = 0; p < cap; p++) {
     const cand = plans[p];
+    const cLeg = planEffLegRem(cand);
+    const ct = useRich ? cand.targetsRich : cand.targets;
+    let cSum = 0;
+    for (let k = 0; k < kCount; k++) cSum += ct[k];
+
     let dominated = false;
-    for (let i = 0; i < frontier.length; i++) {
-      checks++;
-      if ((checks & 4095) === 0) yield;
-      if (dominatesOrEquals(frontier[i], cand, useRich)) {
-        dominated = true;
-        break;
+    if (useUnrolled6) {
+      const c0 = ct[0];
+      const c1 = ct[1];
+      const c2 = ct[2];
+      const c3 = ct[3];
+      const c4 = ct[4];
+      const c5 = ct[5];
+      for (let i = 0; i < fLen; i++) {
+        checks++;
+        if ((checks & 65535) === 0) yield;
+        // plans 已按 effChipRem 降序排列，故 fChip[i] >= cChip 恒成立
+        if (fSum[i] < cSum || fLeg[i] < cLeg) continue;
+        if (
+          f0![i] >= c0 &&
+          f1![i] >= c1 &&
+          f2![i] >= c2 &&
+          f3![i] >= c3 &&
+          f4![i] >= c4 &&
+          f5![i] >= c5
+        ) {
+          dominated = true;
+          break;
+        }
       }
-    }
-    if (!dominated) {
-      frontier.push(cand);
+      if (!dominated) {
+        fLeg[fLen] = cLeg;
+        fSum[fLen] = cSum;
+        f0![fLen] = c0;
+        f1![fLen] = c1;
+        f2![fLen] = c2;
+        f3![fLen] = c3;
+        f4![fLen] = c4;
+        f5![fLen] = c5;
+        fLen++;
+        frontier.push(cand);
+      }
+    } else {
+      for (let i = 0; i < fLen; i++) {
+        checks++;
+        if ((checks & 65535) === 0) yield;
+        if (fSum[i] < cSum || fLeg[i] < cLeg) continue;
+        if (dominatesOrEquals(frontier[i], cand, useRich)) {
+          dominated = true;
+          break;
+        }
+      }
+      if (!dominated) {
+        fLeg[fLen] = cLeg;
+        fSum[fLen] = cSum;
+        fLen++;
+        frontier.push(cand);
+      }
     }
   }
   return frontier;
@@ -228,9 +306,10 @@ function stratifiedTruncate(plans: Stage1FrontierPlan[], maxPlans: number): Stag
   if (plans.length <= maxPlans) return plans;
   const buckets = new Map<number, Stage1FrontierPlan[]>();
   for (const p of plans) {
-    const arr = buckets.get(p.chipRemainder);
+    const key = planEffChipRem(p);
+    const arr = buckets.get(key);
     if (arr) arr.push(p);
-    else buckets.set(p.chipRemainder, [p]);
+    else buckets.set(key, [p]);
   }
   const keys = Array.from(buckets.keys()).sort((a, b) => b - a);
   const out: Stage1FrontierPlan[] = [];
@@ -291,6 +370,7 @@ export function* runStage1ResonanceGenerator(
     modeThresholds ?? [],
     speedMode,
     runtimeProfile,
+    Boolean(isProbe),
   ]);
   const cached = stage1LruCache.get(cacheKey);
   if (cached) {
@@ -347,6 +427,7 @@ export function* runStage1ResonanceGenerator(
           mult: step.mult,
           extraLegends: step.extraLegends,
           resonance: res,
+          gate: getOverloadLimitInfo(res).max,
           rung,
           target: floorTargetIndex(RESONANCE_TARGETS, res),
           targetRich: floorTargetIndex(RESONANCE_TARGETS_RICH, res),
@@ -374,23 +455,19 @@ export function* runStage1ResonanceGenerator(
       continue;
     }
 
-    // 预计算后缀界：最少芯片 L、最少红配 b、最多可花芯片 P
+    // 预计算后缀界：最少芯片 L、最少红配 b
     const minChipSuffix = new Int32Array(robotCount + 1);
     const minLegSuffix = new Int32Array(robotCount + 1);
-    const maxChipSuffix = new Int32Array(robotCount + 1);
     for (let i = robotCount - 1; i >= 0; i--) {
       const arr = candsPerRobot[i];
       let minC = Infinity;
-      let maxC = 0;
       let minL = Infinity;
       for (const c of arr) {
         if (c.chips < minC) minC = c.chips;
-        if (c.chips > maxC) maxC = c.chips;
         if (c.extraLegends < minL) minL = c.extraLegends;
       }
       minChipSuffix[i] = minChipSuffix[i + 1] + minC;
       minLegSuffix[i] = minLegSuffix[i + 1] + minL;
-      maxChipSuffix[i] = maxChipSuffix[i + 1] + maxC;
     }
 
     const picked: ChipCandidate[] = new Array(robotCount);
@@ -405,25 +482,42 @@ export function* runStage1ResonanceGenerator(
     ): Generator<void, void, unknown> {
       if (nodesVisited >= maxNodes) return;
       nodesVisited++;
-      if ((nodesVisited & 2047) === 0) {
-        if ((nodesVisited & 16383) === 0) {
-          const vPct = ((vIdx + 1) / baseVectors.length) * 95;
-          const nPct = (nodesVisited / maxNodes) * 95;
-          onProgress?.(Math.min(95, Math.round(Math.max(vPct, nPct))));
-        }
+      if ((nodesVisited & 65535) === 0) {
+        const vPct = ((vIdx + 1) / baseVectors.length) * 95;
+        const nPct = (nodesVisited / maxNodes) * 95;
+        onProgress?.(Math.min(95, Math.round(Math.max(vPct, nPct))));
         yield;
       }
 
       if (idx === robotCount) {
-        if (remChips < minOverloadReserve || remChips > maxOverloadReserve) return;
+        if (remChips < minOverloadReserve) return;
+        // 精确裁剪无法被任何槽位过载门槛消耗的溢出剩余芯片/红配，避免无用余量干扰 Pareto 支配与分桶截断
+        let maxUsableOvChips = 0;
+        let maxUsableOvLegends = 0;
+        for (let i = 0; i < robotCount; i++) {
+          let gate = picked[i].gate;
+          while (gate > 0 && RESONANCE_OVERLOAD_EXTRA_PARTS_CUMULATED[gate] > remLegends) {
+            gate--;
+          }
+          maxUsableOvChips += RESONANCE_OVERLOAD_CHIPS_CUMULATED[gate];
+          maxUsableOvLegends += RESONANCE_OVERLOAD_EXTRA_PARTS_CUMULATED[gate];
+        }
+        const usableOvCap = Math.min(maxUsableOvChips, maxOverloadReserve);
+        const effRemChips = remChips < usableOvCap ? remChips : usableOvCap;
+        const effRemLegends = remLegends < maxUsableOvLegends ? remLegends : maxUsableOvLegends;
+        if (effRemChips < minOverloadReserve) return;
+
         if (usePrimeHash) {
           const prev = bestByHash.get(hash);
-          if (
-            prev &&
-            (remChips < prev.chipRemainder ||
-              (remChips === prev.chipRemainder && remLegends <= prev.legendRemainder))
-          ) {
-            return;
+          if (prev) {
+            const prevEffC = planEffChipRem(prev);
+            const prevEffL = planEffLegRem(prev);
+            if (
+              effRemChips < prevEffC ||
+              (effRemChips === prevEffC && effRemLegends <= prevEffL)
+            ) {
+              return;
+            }
           }
         }
         // 原地插入排序 orderBuf（robotCount <= 6，无闭包数组分配）
@@ -450,6 +544,8 @@ export function* runStage1ResonanceGenerator(
           targetsRich: orderBuf.map((i) => picked[i].targetRich),
           chipRemainder: remChips,
           legendRemainder: remLegends,
+          usableChipRemainder: effRemChips,
+          usableLegendRemainder: effRemLegends,
         };
         if (usePrimeHash) {
           bestByHash.set(hash, plan);
@@ -458,9 +554,6 @@ export function* runStage1ResonanceGenerator(
         }
         return;
       }
-
-      // 剪枝 1：剩余芯片上限剪枝
-      if (remChips - maxChipSuffix[idx] > maxOverloadReserve) return;
 
       const arr = candsPerRobot[idx];
       // 剪枝 4：同基础分对称破缺
@@ -497,8 +590,9 @@ export function* runStage1ResonanceGenerator(
       for (let i = 0; i < a.targetsRich.length; i++) {
         if (b.targetsRich[i] !== a.targetsRich[i]) return b.targetsRich[i] - a.targetsRich[i];
       }
-      if (b.chipRemainder !== a.chipRemainder) return b.chipRemainder - a.chipRemainder;
-      return b.legendRemainder - a.legendRemainder;
+      const dc = planEffChipRem(b) - planEffChipRem(a);
+      if (dc !== 0) return dc;
+      return planEffLegRem(b) - planEffLegRem(a);
     });
     rawPlans = stratifiedTruncate(rawPlans, preParetoCap);
   }

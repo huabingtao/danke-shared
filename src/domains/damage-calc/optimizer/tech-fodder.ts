@@ -99,6 +99,7 @@ export function countAvailableLegends(
  * 1:1 对齐 mod 753200 getMaxLegend
  */
 export function getMaxLegend(chips: number, robotCount: number): number {
+  if (!Number.isFinite(chips) || !Number.isFinite(robotCount)) return 0;
   const budget = Math.max(0, Math.floor(chips));
   const n = Math.max(0, Math.floor(robotCount));
   if (budget <= 0 || n <= 0) return 0;
@@ -184,4 +185,29 @@ export function pickSmartReserveCandidates(minReserve: number, maxReserve: numbe
     picks.add(v);
   }
   return Array.from(picks).sort((a, b) => a - b);
+}
+
+/**
+ * 枚举 r = 0..maxUseful，按 (parts, extraLegends) 签名去重，仅保留首次出现的最小 r，
+ * 自动过滤因库存自然溢出而与 r=0 完全等价的冗余预留点。
+ */
+export function buildUniqueSmartReservePoints(
+  inventory: Partial<Record<TechSlotRarity, number>>,
+  robotCount: number,
+  maxUseful: number,
+): number[] {
+  const hi = Number.isFinite(maxUseful) ? Math.max(0, Math.floor(maxUseful)) : 0;
+  const n = Number.isFinite(robotCount) ? Math.max(0, Math.floor(robotCount)) : 0;
+  const seen = new Set<string>();
+  const unique: number[] = [];
+  for (let r = 0; r <= hi; r++) {
+    const { remaining, reserved } = reserveLegends(inventory, r);
+    const { parts, extraLegends } = sliceFodderPool(remaining, n, reserved);
+    const sig = `${parts.join(',')}|${extraLegends}`;
+    if (!seen.has(sig)) {
+      seen.add(sig);
+      unique.push(r);
+    }
+  }
+  return unique;
 }

@@ -81,7 +81,7 @@ import {
   type PersistedDamageCalcState,
 } from '../state/schema';
 import { createEmptyAccountProfile, type TechEntryConfig } from '../types/account-profile';
-import { decodeSioJsonUrlLzma } from './sio-lzma-decoder';
+import { decodeSioJsonUrlLzma, encodeSioJsonUrlLzma } from './sio-lzma-decoder';
 
 // ==================== SIO mod 30094 精确键表与顺序字典 ====================
 
@@ -1086,4 +1086,305 @@ export function parseSioConfigString(
   }
 
   return mapSioConfigToDamageCalcState(restored, baseState);
+}
+
+/**
+ * 将当前计算器持久化状态转换为标准 SIO 配置对象（可被 parseSioConfigString 无损回导）
+ */
+export function exportDamageCalcToSioConfig(
+  state: PersistedDamageCalcState,
+): Record<string, unknown> {
+  const ctx = state.context;
+  const surv = state.survivors;
+  const guild = sanitizeGuildConfig(state.guild);
+
+  const teamwork: Record<string, string> = {};
+  for (let i = 0; i < Math.min(4, surv.teamworkIds.length); i++) {
+    teamwork[String(i)] = surv.teamworkIds[i];
+  }
+
+  const meta: Record<string, unknown> = {
+    atkBase: Math.round(ctx.atkBase ?? 0),
+    atkFinal: Math.round(ctx.atkFinal ?? 0),
+    maxGear: Math.round(ctx.equipLevel ?? 230),
+    mainHero: surv.mainId,
+    synergy: Boolean(surv.harmonyEnabled),
+    synergyLevel: Math.round(surv.harmonyLevel ?? 0),
+    harmonyL: surv.leftSynergyId,
+    harmonyR: surv.rightSynergyId,
+    teamwork,
+    matrixCores: Math.round(surv.matrixCores ?? 0),
+    clanLevel: guild.clanLevel,
+  };
+
+  const settings: Record<string, unknown> = {
+    calcMode: ctx.calcMode ?? 'damage',
+    revives: Array.isArray(ctx.revives) ? ctx.revives : [0, 0, 0],
+  };
+
+  const items: Record<string, unknown> = {};
+  for (const slot of GEAR_SLOT_ORDER) {
+    const g = state.loadout[slot];
+    if (!g) continue;
+    items[slot] = {
+      name: g.gearId,
+      e: g.e ?? 0,
+      v: g.v ?? 0,
+      c: g.c ?? 0,
+      x: g.x ?? 0,
+      base: g.baseAf ?? 0,
+    };
+  }
+
+  const preset = state.techPresets[state.techPreset] ?? state.techPresets.A;
+  const techs: Record<string, unknown> = {};
+  for (const partId of ALL_TECH_PARTS) {
+    const t = preset?.[partId];
+    if (!t) continue;
+    techs[partId] = {
+      deployed: Boolean(t.deployed),
+      mode: t.mode,
+      rarity: t.rarity,
+      resonance: t.resonance ?? 0,
+      overload: t.overload ?? 0,
+      parts: t.slots ?? ['None', 'None', 'None'],
+      chips: t.multChips ?? 0,
+      supportParts: Boolean(t.manualAssist),
+    };
+  }
+
+  const techsOptimizer: Record<string, unknown> = {
+    chips: state.techOpt?.chips ?? 0,
+    inputs: state.techOpt?.fodder ?? {},
+    reservedLegends: state.techOpt?.reservedLegends ?? 0,
+    skills: state.techOpt?.activeSkillLimit ?? 6,
+  };
+
+  const skills: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(state.skills ?? {})) {
+    skills[k] = Boolean(v);
+  }
+
+  const heroes: Record<string, unknown> = {};
+  for (const id of ALL_HERO_IDS) {
+    const stars = surv.stars[id] ?? 0;
+    if (stars > 0) {
+      heroes[id] = { stars, level: 120 };
+    }
+  }
+
+  const collectibles: Record<string, unknown> = {};
+  for (const id of ALL_COLLECTIBLE_IDS) {
+    const stars = state.collectibles.stars[id] ?? 0;
+    if (stars > 0) {
+      collectibles[id] = { stars };
+    }
+  }
+
+  const customSets: Record<string, unknown> = {};
+  for (let i = 0; i < state.collectibles.customSets.length; i++) {
+    const cs = state.collectibles.customSets[i];
+    if (!cs) continue;
+    customSets[String(i)] = {
+      level: cs.level ?? 0,
+      collectibles: cs.collectibles ?? [],
+    };
+  }
+
+  const support: Array<{ name: string | null; skill: XenoSkillTuple }> = [
+    { name: state.pets.active.petId, skill: state.pets.active.skills },
+    ...state.pets.assists.map((a) => ({ name: a.petId, skill: a.skills })),
+  ];
+  const pets: Record<string, unknown> = {
+    active: state.pets.active.petId,
+    stars: state.pets.stars,
+    support,
+  };
+
+  const mountData: Record<string, unknown> = {};
+  for (const mountId of ALL_MOUNT_IDS) {
+    const m = state.mounts.mounts[mountId];
+    if (!m) continue;
+    const hasStats = m.sioStats && Object.keys(m.sioStats).length > 0;
+    if (m.enabled || m.stars > 0 || hasStats) {
+      mountData[mountId] = {
+        enabled: Boolean(m.enabled),
+        stars: m.stars ?? 0,
+        ...(m.sioLines !== undefined ? { lines: m.sioLines } : {}),
+        stats: m.sioStats ?? {},
+      };
+    }
+  }
+  const mounts: Record<string, unknown> = {
+    active: state.mounts.activeMountId,
+    data: mountData,
+  };
+
+  const turf: Record<string, unknown> = {
+    atkEquipPercent: guild.turf.atkEquipPercent,
+    atkHeroPercent: guild.turf.atkHeroPercent,
+    lme1Damage: guild.turf.lme1Damage,
+  };
+
+  return {
+    meta,
+    settings,
+    items,
+    techs,
+    techsOptimizer,
+    skills,
+    heroes,
+    collectibles,
+    customSets,
+    pets,
+    mounts,
+    turf,
+  };
+}
+
+function encodeSioShortKeyIndex(idx: number): string {
+  if (idx === 0) return SIO_B74_ALPHABET[0];
+  const chars: string[] = [];
+  let n = idx;
+  while (n > 0) {
+    const rem = n % SIO_B74_LEN;
+    chars.push(SIO_B74_ALPHABET[rem]);
+    n = Math.floor(n / SIO_B74_LEN);
+  }
+  return chars.reverse().join('');
+}
+
+const SIO_KEY_TO_SHORT: Record<string, string> = (() => {
+  const map: Record<string, string> = {};
+  for (let i = 0; i < SIO_KEY_DICT.length; i++) {
+    map[SIO_KEY_DICT[i]] = encodeSioShortKeyIndex(i);
+  }
+  return map;
+})();
+
+/**
+ * 1:1 复刻 SIO mod 30094 `minify()`：将完整 SIO 配置对象压缩为 `_V: 5` 短键/数组对象
+ */
+export function minifySioObject(input: unknown, path: (string | number)[] = []): unknown {
+  const lastKey = pathAt(path, -1);
+
+  if (typeof input === 'boolean') {
+    if (
+      (typeof lastKey === 'string' && SIO_BOOL_KEYS.has(lastKey)) ||
+      pathAt(path, -2) === 'evoTree' ||
+      pathAt(path, -2) === 'skills'
+    ) {
+      return input ? 1 : 0;
+    }
+    return input;
+  }
+
+  if (typeof input === 'string') {
+    if (
+      lastKey === 'mainHero' ||
+      lastKey === 'harmonyL' ||
+      lastKey === 'harmonyR' ||
+      pathAt(path, -2) === 'teamwork'
+    ) {
+      const idx = ['None', ...SIO_HEROES_ORDER].indexOf(input);
+      return idx >= 0 ? idx : 0;
+    }
+    if (pathAt(path, -4) === 'customSets') {
+      const idx = ['None', ...SIO_COLLECTIBLES_BY_INDEX].indexOf(input);
+      return idx >= 0 ? idx : 0;
+    }
+    if (pathAt(path, -3) === 'items' && lastKey === 'name') {
+      const idx = ['None', ...SIO_ITEMS_ORDER].indexOf(input);
+      return idx >= 0 ? idx : 0;
+    }
+    if (
+      (pathAt(path, -3) === 'techs' && lastKey === 'rarity') ||
+      (pathAt(path, -4) === 'techs' && pathAt(path, -2) === 'parts')
+    ) {
+      const idx = SIO_TECH_RARITIES.indexOf(input);
+      return idx >= 0 ? idx : SIO_TECH_RARITIES.length - 1;
+    }
+    if (lastKey === 'mode') {
+      const techName = String(pathAt(path, -2) ?? '');
+      const modes = SIO_TECH_MODES_MAP[techName] ?? [];
+      const idx = modes.indexOf(input);
+      return idx >= 0 ? idx : 0;
+    }
+    if (
+      (lastKey === 'active' && pathAt(path, -2) === 'pets') ||
+      (lastKey === 'name' && pathAt(path, -4) === 'pets')
+    ) {
+      const idx = ['None', ...SIO_PETS_ORDER].indexOf(input);
+      return idx >= 0 ? idx : 0;
+    }
+    if (lastKey === 'active' && pathAt(path, -2) === 'mounts') {
+      const idx = SIO_MOUNTS_ORDER.indexOf(input);
+      return idx >= 0 ? idx : 0;
+    }
+    if (pathAt(path, -2) === 'skill' && pathAt(path, -5) === 'pets') {
+      const idx = SIO_STAT_KEYS.indexOf(input);
+      return idx >= 0 ? idx : input;
+    }
+    return input;
+  }
+
+  if (Array.isArray(input)) {
+    return input.map((v, idx) => minifySioObject(v, [...path, idx]));
+  }
+
+  if (input && typeof input === 'object') {
+    const rec = input as Record<string, unknown>;
+    if (
+      typeof lastKey === 'string' &&
+      SIO_ARRAY_MAP_KEYS.has(lastKey) &&
+      (path[0] !== 'customSets' || path[2] !== 'collectibles')
+    ) {
+      const lookup = getArrayLookupForKey(lastKey, path);
+      if (lookup) {
+        const arr: unknown[] = lookup.map((name) =>
+          Object.prototype.hasOwnProperty.call(rec, name)
+            ? minifySioObject(rec[name], [...path, name])
+            : null,
+        );
+        while (arr.length > 0 && arr[arr.length - 1] === null) {
+          arr.pop();
+        }
+        return arr;
+      }
+      const keys = Object.keys(rec);
+      if (keys.length > 0 && keys.every((k) => /^\d+$/.test(k))) {
+        const maxIdx = Math.max(...keys.map((k) => parseInt(k, 10)));
+        const arr: unknown[] = [];
+        for (let i = 0; i <= maxIdx; i++) {
+          const sk = String(i);
+          arr.push(
+            Object.prototype.hasOwnProperty.call(rec, sk)
+              ? minifySioObject(rec[sk], [...path, sk])
+              : null,
+          );
+        }
+        return arr;
+      }
+    }
+
+    const out: Record<string, unknown> = {};
+    if (path.length === 0) {
+      out._V = 5;
+    }
+    for (const [k, v] of Object.entries(rec)) {
+      const shortKey = SIO_KEY_TO_SHORT[k] ?? k;
+      out[shortKey] = minifySioObject(v, [...path, k]);
+    }
+    return out;
+  }
+
+  return input;
+}
+
+/**
+ * 导出当前计算器配置为 SIO v5 压缩配置串（键名精简 _V:5 + MessagePack + LZMA1 + safe64）
+ */
+export function exportDamageCalcToSioString(state: PersistedDamageCalcState): string {
+  const minified = minifySioObject(exportDamageCalcToSioConfig(state));
+  return encodeSioJsonUrlLzma(JSON.stringify(minified));
 }

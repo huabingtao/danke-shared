@@ -365,7 +365,11 @@ describe('Survivor Optimizer Constraints & Performance', () => {
     expect(h.redStars).toBe(12);
     expect(h.leftLevel).toBe(4);
     expect(h.rightLevel).toBe(3);
-    expect(top1.teamworkIds.length).toBe(3);
+    // 134 核恰好够 Venato 13★(90) + Taloxa 10★(15) + Metalia 7★(1) + Raphael 10★(4) + 同调25(24) = 134；
+    // 无剩余核心再把 Elaine 升至 7★，因此有效已觉醒连携特工为 2 人（Taloxa + Raphael）
+    expect(top1.teamworkIds.length).toBe(2);
+    expect(top1.teamworkIds).toContain('Taloxa');
+    expect(top1.teamworkIds).toContain('Raphael');
   });
 
   it('unlocks all 4 teamwork slots at S-hero 14* (Awake 8) in both engine and optimizer', async () => {
@@ -458,5 +462,83 @@ describe('Survivor Optimizer Constraints & Performance', () => {
     expect(snap5.baseAtk).toBeGreaterThan(snap1.baseAtk);
     expect(snap5.attack).toBeGreaterThan(snap1.attack);
     expect(snap5.damage).toBeGreaterThan(snap1.damage);
+  });
+
+  it('matches SIO matrix level 10/11 awakening & matrix core costs', () => {
+    expect(AWAKENING_CORES_COUNT_CUMULATED.matrix[9]).toBe(17);
+    expect(AWAKENING_CORES_COUNT_CUMULATED.matrix[10]).toBe(21);
+    expect(AWAKENING_CORES_COUNT_CUMULATED.matrix[11]).toBe(25);
+    expect(MATRIX_CORES_COUNT_CUMULATED[9]).toBe(460);
+    expect(MATRIX_CORES_COUNT_CUMULATED[10]).toBe(550);
+    expect(MATRIX_CORES_COUNT_CUMULATED[11]).toBe(640);
+  });
+
+  it('supports Taloxa Laser Mode fallback skill key', () => {
+    const withLaser = calcHeroesStats({
+      heroes: { Taloxa: { stars: 8, level: 120 } },
+      teamwork: ['Taloxa'],
+      skills: { Laser: true },
+    });
+    expect(withLaser.lacerationUptime).toBe(1);
+  });
+
+  it('produces valid parity builds in both fast and normal speedMode and obeys core tie-break', async () => {
+    const loadout = createDefaultLoadout();
+    const sv = createDefaultSurvivorState();
+    sv.stars.Raphael = 10;
+    const techPresets = createDefaultTechPresets();
+    const baseContext = buildCombatContextWithTechs({
+      context: {
+        atkBase: 120000,
+        atkFinal: 10000,
+        baseCritRate: 0,
+        baseCritDamage: 200,
+        baseSkillDamage: 0,
+        baseShieldDamage: 0,
+        baseVulnerability: 0,
+        equipLevel: 230,
+        ultimateInfiniteSourceStars: 0,
+        gravitySingularityStars: 0,
+        redCollectibleSetsActive: false,
+        gameMode: 'lme',
+        calcMode: 'damage',
+      },
+      techPreset: 'A',
+      techPresets,
+      skills: createDefaultSkillsState(techPresets.A),
+      survivors: sv,
+    });
+
+    const commonInput = {
+      loadout,
+      baseContext,
+      currentStars: sv.stars,
+      currentSynergyEnabled: true,
+      currentSynergyLevel: 25,
+      currentMainId: 'Venato' as const,
+      currentLeftSynergyId: 'Metalia' as const,
+      currentRightSynergyId: 'Taloxa' as const,
+      currentTeamworkIds: ['Taloxa', 'Raphael'] as const,
+      currentMatrixCores: 0,
+      totalAwakeningCores: 134,
+      remainSShards: 2000,
+      remainSpShards: 0,
+      minHarmonyLevel: 25,
+      maxHarmonyLevel: 25,
+      matrixCoresBudget: 0,
+      mainPool: ['Venato'] as const,
+      synergyPool: ['Metalia', 'Taloxa', 'Elaine'] as const,
+      teamworkPool: ['Taloxa', 'Raphael'] as const,
+      topN: 3,
+    };
+
+    const fastRes = await runSurvivorOptimizerAsync({ ...commonInput, speedMode: 'fast' });
+    const normalRes = await runSurvivorOptimizerAsync({ ...commonInput, speedMode: 'normal' });
+
+    expect(fastRes).not.toBeNull();
+    expect(normalRes).not.toBeNull();
+    expect(fastRes!.topBuilds[0].score).toBeCloseTo(normalRes!.topBuilds[0].score, 6);
+    expect(fastRes!.topBuilds[0].awakeningCoresUsed).toBeLessThanOrEqual(134);
+    expect(normalRes!.topBuilds[0].awakeningCoresUsed).toBeLessThanOrEqual(134);
   });
 });

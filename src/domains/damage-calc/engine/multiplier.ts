@@ -111,6 +111,8 @@ export interface CombatContext {
   gameMode: SioGameMode;
   /** 回响模式选中的排期条目 ID（为空时自动按当天日期匹配） */
   eeScheduleId?: string;
+  /** 回响模式选中的组别（1=见习 2=新秀 3=精英 4=传说 5=王者，默认 5） */
+  eeGroup?: 1 | 2 | 3 | 4 | 5;
   /** 远征对战模式（lme2）自定义 Boss 减益/词条覆盖（负值表示减益） */
   lmeStatsOverrides?: Partial<Record<StatKey, number>>;
   /** 计算模式：'multiplier' | 'damage'，默认 'multiplier' */
@@ -502,12 +504,19 @@ function registerTransmuteFast(
     if (
       condDef &&
       condDef.level <= clampedX &&
+      !condDef.bossUnavailable &&
+      !(condDef.lmeUnavailable && rt.gameMode !== 'ee') &&
       !(noCrit && condDef.crit) &&
       (!condDef.skills || condDef.skills.some((s) => rt.activeSkills.has(s)))
     ) {
       condIdx = explicitCond;
       eff = getTransmuteEffectValue(condDef.cd);
       cdVal = getTransmuteCdValue(condDef.cd);
+    } else {
+      // 用户显式选择的条件在当前场景下不可触发（如首领战无法触发/未带对应技能/星级不足），按未生效计 0，不静默兜底
+      condIdx = -1;
+      eff = 0;
+      cdVal = 0;
     }
   }
 
@@ -521,8 +530,12 @@ function registerTransmuteFast(
   if (cdVal > 0) {
     if (clampedX >= 5) dmgAdd += 3 * cdVal;
     if (clampedX >= 13) dmgAdd += cdVal;
-    if (slotIdx === 0 && rt.ultimateInfiniteSourceStars >= 8) dmgAdd += 2 * cdVal;
-    if (slotIdx === 4 && rt.gravitySingularityStars >= 8) dmgAdd += 2 * cdVal;
+    if (slotIdx === 0 && rt.ultimateInfiniteSourceStars >= 8) {
+      dmgAdd += 2 * cdVal * (rt.upgradedCollectibles.has('Ultimate Infinite Source') ? 1.33 : 1);
+    }
+    if (slotIdx === 4 && rt.gravitySingularityStars >= 8) {
+      dmgAdd += 2 * cdVal * (rt.upgradedCollectibles.has('Gravity Singularity') ? 1.33 : 1);
+    }
   }
   const n = work.activeCount++;
   work.activeSlotIndices[n] = slotIdx;
@@ -1166,6 +1179,11 @@ export function evaluateBufferExact(
       }
       for (let i = 0; i < activeTransmuteCount; i++) {
         const cnt = work.activeEffectCounts[i];
+        const explicitEff = slots[work.activeSlotIndices[i]].transmuteEffect;
+        if (explicitEff !== undefined && explicitEff >= 0 && explicitEff < cnt) {
+          work.chosenEffects[i] = explicitEff;
+          continue;
+        }
         let pick = 0;
         for (let j = 0; j < nPos; j++) {
           if (work.debuffOrder[j] < cnt) {
@@ -1178,7 +1196,10 @@ export function evaluateBufferExact(
     } else {
       let totalCombos = 1;
       for (let i = 0; i < activeTransmuteCount; i++) {
-        totalCombos *= work.activeEffectCounts[i];
+        const cnt = work.activeEffectCounts[i];
+        const explicitEff = slots[work.activeSlotIndices[i]].transmuteEffect;
+        const isPinned = explicitEff !== undefined && explicitEff >= 0 && explicitEff < cnt;
+        totalCombos *= isPinned ? 1 : cnt;
       }
       let bestDebuffScore = -Infinity;
       for (let mask = 0; mask < totalCombos; mask++) {
@@ -1188,8 +1209,14 @@ export function evaluateBufferExact(
         let addW = 0;
         for (let i = 0; i < activeTransmuteCount; i++) {
           const cnt = work.activeEffectCounts[i];
-          const r = tmp % cnt;
-          tmp = (tmp / cnt) | 0;
+          const explicitEff = slots[work.activeSlotIndices[i]].transmuteEffect;
+          let r: number;
+          if (explicitEff !== undefined && explicitEff >= 0 && explicitEff < cnt) {
+            r = explicitEff;
+          } else {
+            r = tmp % cnt;
+            tmp = (tmp / cnt) | 0;
+          }
           work.trialEffects[i] = r;
           const eff = work.activeEffects[i];
           if (r === 0) addC += eff;
@@ -1532,6 +1559,563 @@ export function evaluateBufferExact(
   }
 
   return result;
+}
+
+export interface BoundEvalContext {
+  raw: number[];
+  ranges?: Array<[number, number]>;
+  factors: number[];
+  path: number;
+  laser: number;
+  tail?: (path: number, laser: number, out: number[]) => number;
+}
+
+function boundSlopeAboveFloor(range: [number, number], floor: number): number {
+  const [lo, hi] = range;
+  if (lo >= floor) return 1;
+  if (hi <= floor || hi - lo < 1 / 256) return 0;
+  return (hi - floor) / (hi - lo);
+}
+
+function boundSecantAboveFloor(val: number, range: [number, number], floor: number): number {
+  const [lo, hi] = range;
+  if (lo >= floor) return val;
+  if (hi <= floor) return floor;
+  if (hi - lo < 1 / 256) return hi;
+  return floor + (val - lo) * boundSlopeAboveFloor(range, floor);
+}
+
+/**
+ * 1:1 复刻 sio-tools mod 692667 eu() 的认证上界求值模式（两阶段：Pass1 采样 raw 区间；Pass2 输出可加乘区因子与非线性尾部函数）
+ * 严格保证对同一 (装备组合 F, 混沌星数区间 [cLo, cHi]) 内任意合法组合均构成数学无损上界。
+ */
+export function evaluateBufferForBound(
+  buf: Float64Array,
+  slots: readonly GearSlotState[],
+  totalChaosStars: number,
+  rt: ResolvedCombatRuntime,
+  ws: FastEvalWorkspace,
+  bound: BoundEvalContext,
+  critLo: number,
+  critHi: number,
+): void {
+  const weapon = slots[0];
+  const necklace = slots[1];
+  const gloves = slots[2];
+  const armor = slots[3];
+  const belt = slots[4];
+  const boots = slots[5];
+
+  const isSSWeapon = weapon.gearId === 'Twin Lance';
+  const isSSNeck = necklace.gearId === 'Judgment Necklace';
+  const isSSGloves = gloves.gearId === 'Moonscar Bracer';
+  const isSSArmor = armor.gearId === 'Evervoid Armor';
+  const isSSBelt = belt.gearId === 'Stardust Sash';
+  const isSSBoots = boots.gearId === 'Glacial Warboots';
+
+  const isDamageMode = rt.calcMode === 'damage';
+
+  let critRate = critLo;
+  let critDamage = buf[STAT_INDEX.critDamage];
+  let skillDamage = buf[STAT_INDEX.skillDamage];
+  let vulnerability = buf[STAT_INDEX.vulnerability];
+  let shieldDamage = buf[STAT_INDEX.shieldDamage];
+  let shieldDamageUptime = buf[STAT_INDEX.shieldDamageUptime];
+  let poisoned = buf[STAT_INDEX.poisoned];
+  const poisonedUptime = clamp01(buf[STAT_INDEX.poisonedUptime]);
+  const metaliaPoisoned = buf[STAT_INDEX.metaliaPoisoned];
+  let weakened = buf[STAT_INDEX.weakened];
+  const weakenedUptime = clamp01(buf[STAT_INDEX.weakenedUptime]);
+  let chilled = buf[STAT_INDEX.chilled];
+  const chilledUptime = clamp01(buf[STAT_INDEX.chilledUptime]);
+  const metaliaChilled = buf[STAT_INDEX.metaliaChilled];
+  const exposedDamage = buf[STAT_INDEX.exposedDamage];
+  const clarity = buf[STAT_INDEX.clarity];
+  const eternalMultiplier = buf[STAT_INDEX.eternalMultiplier];
+  let glacialBloodline = buf[STAT_INDEX.glacialBloodline];
+  let laceration = buf[STAT_INDEX.laceration];
+  const lacerationUptime = clamp01(buf[STAT_INDEX.lacerationUptime]);
+  let divineFire = buf[STAT_INDEX.divineFire];
+  const divineFireUptime = clamp01(buf[STAT_INDEX.divineFireUptime]);
+  let joeyWeakSpot = buf[STAT_INDEX.joeyWeakSpot];
+  const flashriftRip = buf[STAT_INDEX.flashriftRip];
+  let ssGlovesLaser = buf[STAT_INDEX.ssGlovesLaser];
+  const taloxaOverload = buf[STAT_INDEX.taloxaOverload];
+  const taloxaBeam = buf[STAT_INDEX.taloxaBeam];
+  const crimsonBat = buf[STAT_INDEX.crimsonBat];
+  let eternalSuitBoost = buf[STAT_INDEX.eternalSuitBoost];
+  let voidNeckBoost = buf[STAT_INDEX.voidNeckBoost];
+  let voidNeckBoostUptime = buf[STAT_INDEX.voidNeckBoostUptime];
+  const voidGlovesInstakill = buf[STAT_INDEX.voidGlovesInstakill];
+  let voidBootsBoost = buf[STAT_INDEX.voidBootsBoost];
+  let chaosBeltBoost = buf[STAT_INDEX.chaosBeltBoost];
+  const minEnergyFlux = buf[STAT_INDEX.minEnergyFlux];
+  const maxEnergyFlux = buf[STAT_INDEX.maxEnergyFlux];
+  let hpBulletBoost = buf[STAT_INDEX.hpBulletBoost];
+  const damageDealt = buf[STAT_INDEX.damageDealt];
+  const bestialForm = buf[STAT_INDEX.bestialForm];
+  let damageTransmute = buf[STAT_INDEX.damageTransmute];
+  let damageBoss = buf[STAT_INDEX.damageBoss];
+  const xenoResMultiplier =
+    buf[STAT_INDEX.xenoResMultiplier] + (isSSNeck ? rt.xenoResMultDeltaEvolved : 0);
+  let ssMiscPath = buf[STAT_INDEX.ssMiscPath];
+  const resonanceMultiplier = buf[STAT_INDEX.resonanceMultiplier];
+  const xenoDamage = buf[STAT_INDEX.xenoDamage];
+  const elainePetDamage = buf[STAT_INDEX.elainePetDamage];
+  const mountDamage = buf[STAT_INDEX.mountDamage];
+  const cooldownReduction = buf[STAT_INDEX.cooldownReduction];
+  let adrenaline = buf[STAT_INDEX.adrenaline];
+  const lme1Damage = buf[STAT_INDEX.lme1Damage];
+  const lme2Damage = buf[STAT_INDEX.lme2Damage];
+  const matrixDamage = buf[STAT_INDEX.matrixDamage];
+
+  ws.activeCount = 0;
+
+  const registerBoundTransmute = (slotIdx: number, xLv: number) => {
+    const clampedX = clampStar(xLv, 13);
+    const eff = Math.max(
+      rt.transmuteEffectTable[slotIdx][clampedX],
+      rt.transmuteEffectTable[slotIdx + 6][clampedX],
+    );
+    if (!eff) return;
+    const cdVal = Math.max(
+      rt.transmuteCdTable[slotIdx][clampedX],
+      rt.transmuteCdTable[slotIdx + 6][clampedX],
+    );
+    if (cdVal > 0) {
+      if (clampedX >= 5) damageTransmute += 3 * cdVal;
+      if (clampedX >= 13) damageTransmute += cdVal;
+      if (slotIdx === 0 && rt.ultimateInfiniteSourceStars >= 8) {
+        damageTransmute +=
+          2 * cdVal * (rt.upgradedCollectibles.has('Ultimate Infinite Source') ? 1.33 : 1);
+      }
+      if (slotIdx === 4 && rt.gravitySingularityStars >= 8) {
+        damageTransmute +=
+          2 * cdVal * (rt.upgradedCollectibles.has('Gravity Singularity') ? 1.33 : 1);
+      }
+    }
+    const n = ws.activeCount++;
+    ws.activeEffects[n] = eff;
+    ws.activeEffectCounts[n] = clampedX >= 7 ? 3 : clampedX >= 3 ? 2 : 1;
+  };
+
+  const ae = isSSArmor ? clampStar(armor.e, 5) : 0;
+  const av = isSSArmor ? clampStar(armor.v, 5) : 0;
+  const ac = isSSArmor ? clampStar(armor.c, 10) : 0;
+  const ax = isSSArmor && ae + av >= 8 ? clampStar(armor.x, 13) : 0;
+  const ne = isSSNeck ? clampStar(necklace.e, 5) : 0;
+  const nv = isSSNeck ? clampStar(necklace.v, 5) : 0;
+  const nc = isSSNeck ? clampStar(necklace.c, 10) : 0;
+  const nx = isSSNeck && ne + nv >= 8 ? clampStar(necklace.x, 13) : 0;
+  const beltE = isSSBelt ? clampStar(belt.e, 5) : 0;
+  const beltV = isSSBelt ? clampStar(belt.v, 5) : 0;
+  const beltC = isSSBelt ? clampStar(belt.c, 10) : 0;
+  const beltX = isSSBelt && beltE + beltV >= 8 ? clampStar(belt.x, 13) : 0;
+
+  if (necklace.gearId === 'Voidwaker Emblem') {
+    const revOffsets = isSSBelt ? rt.reviveOffsetsWithSSBelt : rt.reviveOffsetsNoSSBelt;
+    if (!isSSArmor || ae < 3) {
+      shieldDamageUptime += revOffsets.voidNeckShieldUptime;
+      voidNeckBoostUptime += revOffsets.voidNeckBoostUptime;
+    } else {
+      voidNeckBoostUptime += 0.5 * revOffsets.voidNeckBoostUptime;
+    }
+  }
+
+  if (metaliaPoisoned) poisoned += metaliaPoisoned + (isSSNeck ? 15 : 0);
+  if (metaliaChilled) chilled += metaliaChilled + (isSSNeck ? 15 : 0);
+
+  const gc = isSSGloves ? clampStar(gloves.c, 10) : 0;
+  if (isSSGloves) {
+    const ge = clampStar(gloves.e, 5);
+    const gv = clampStar(gloves.v, 5);
+    const gx = ge + gv >= 8 ? clampStar(gloves.x, 13) : 0;
+    if (ge >= 1) {
+      const e1Bonus = rt.setFlags.dragonRed3 ? 60 : 30;
+      if (critRate >= 100) {
+        critDamage += e1Bonus;
+      } else {
+        const cov = calcGlovesCritCoverage(100 - critRate, gv >= 4, gc >= 6 && gc < 10);
+        if (cov > 0) critDamage += e1Bonus * cov;
+      }
+      if (ge >= 3) {
+        const e3Bonus = rt.setFlags.dragonTotal25 ? 60 : 30;
+        if (critRate >= 130) {
+          skillDamage += e3Bonus;
+        } else {
+          const cov = calcGlovesCritCoverage(130 - critRate, gv >= 4, gc >= 6 && gc < 10);
+          if (cov > 0) skillDamage += e3Bonus * cov;
+        }
+        if (ge >= 5) {
+          if (critRate >= 150) {
+            critDamage += 100;
+          } else {
+            const cov = calcGlovesCritCoverage(150 - critRate, gv >= 4, gc >= 6 && gc < 10);
+            if (cov > 0) critDamage += 100 * cov;
+          }
+        }
+      }
+    }
+    if (gx >= 8 && critRate >= 170) critDamage += 120;
+    if (gx > 0) registerBoundTransmute(2, gx);
+    if (gv >= 4) critRate += 10;
+    if (gc >= 6 && gc < 10) critRate += 20;
+  }
+
+  const bc = isSSBoots ? clampStar(boots.c, 10) : 0;
+  if (isSSBoots) {
+    const be = clampStar(boots.e, 5);
+    const bv = clampStar(boots.v, 5);
+    const bx = be + bv >= 8 ? clampStar(boots.x, 13) : 0;
+    if (bx > 0) registerBoundTransmute(5, bx);
+    if (be >= 1 && rt.setFlags.experimentsGold3) shieldDamage += be >= 5 ? 60 : 50;
+    const n = 5 + (be >= 5 ? 1 : 0) + (rt.setFlags.experimentsRed3 ? 1 : 0);
+    if (bc >= 6) glacialBloodline += n;
+    if (bc >= 10) glacialBloodline += 1.1 * n;
+    if (bx >= 8) glacialBloodline += 2 * n;
+    if (bx >= 9) shieldDamage += 10 * n;
+  }
+
+  // 上界模式：项链+战衣联动仅依赖战衣 ae>=5（放松 ne>=5 为恒真，保证跨槽位完全可加）
+  if (isSSNeck && isSSArmor && ae >= 5) {
+    shieldDamage += 10;
+  }
+
+  if (ax > 0) registerBoundTransmute(3, ax);
+  if (nx > 0) registerBoundTransmute(1, nx);
+  if (beltX > 0) registerBoundTransmute(4, beltX);
+
+  if (isSSWeapon) {
+    const we = clampStar(weapon.e, 5);
+    const wv = clampStar(weapon.v, 5);
+    const wc = clampStar(weapon.c, 10);
+    const wx = we + wv >= 8 ? clampStar(weapon.x, 13) : 0;
+
+    if (wc >= 2) {
+      if (rt.setFlags.standInGold3) vulnerability += 30;
+      if (isDamageMode && rt.setFlags.standInTotal25) {
+        ssMiscPath += 40;
+        if (wc >= 6) ssMiscPath += 15;
+      }
+    }
+    if (wx >= 8) skillDamage += we >= 5 ? 45 : 30;
+
+    if (totalChaosStars >= 9) {
+      skillDamage += we >= 5 ? 75 : 50;
+      if (totalChaosStars >= 24) {
+        if (isSSNeck) skillDamage += 30;
+        if (totalChaosStars >= 39) {
+          // 上界模式：CFP 39 始终放行三项 +30（完全常数，不引入跨槽非线性）
+          skillDamage += 30;
+          shieldDamage += 30;
+          critDamage += 30;
+          if (totalChaosStars >= 48) {
+            // 上界模式：CFP 48 始终放行 +30/+30/+30
+            shieldDamage += 30;
+            skillDamage += 30;
+            poisoned += 30;
+            const w10 = wc >= 10;
+            if (totalChaosStars >= 51 && w10) {
+              damageBoss += 12;
+              if (isDamageMode) ssMiscPath += 5;
+            }
+            if (totalChaosStars >= 54) {
+              const count10 =
+                (w10 ? 1 : 0) +
+                (ac >= 10 ? 1 : 0) +
+                (nc >= 10 ? 1 : 0) +
+                (beltC >= 10 ? 1 : 0) +
+                (gc >= 10 ? 1 : 0) +
+                (bc >= 10 ? 1 : 0);
+              damageBoss += 4 * count10;
+              if (isDamageMode) ssMiscPath += 2 * count10;
+            }
+          }
+        }
+      }
+    }
+
+    if (wx > 0) registerBoundTransmute(0, wx);
+
+    if (totalChaosStars >= 9) {
+      const overloadStep = 60 + 2 * (wv >= 4 ? 80 : 55);
+      if (we >= 1) ssMiscPath += wx >= 8 ? (we >= 5 ? 120 : 80) : we >= 5 ? 75 : 50;
+      if (totalChaosStars >= 18) {
+        ssMiscPath += overloadStep;
+        if (totalChaosStars >= 24) {
+          if (isSSNeck) ssMiscPath += 36;
+          if (totalChaosStars >= 27) {
+            ssMiscPath += overloadStep;
+            if (totalChaosStars >= 36) {
+              ssMiscPath += overloadStep;
+              if (totalChaosStars >= 42) {
+                // 上界模式：放行暴击门槛
+                ssMiscPath += 30;
+                if (totalChaosStars >= 45) ssMiscPath += overloadStep;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (rt.setFlags.heirloomRed3) skillDamage += we >= 5 ? 30 : 20;
+  }
+
+  const atkBasePart =
+    rt.atkBase +
+    buf[STAT_INDEX.atkEquip] * (buf[STAT_INDEX.atkEquipPercent] / 100 + 1) +
+    buf[STAT_INDEX.atkHero] * (buf[STAT_INDEX.atkHeroPercent] / 100 + 1);
+  const atkFinalPart = rt.atkFinal + buf[STAT_INDEX.atkFinal];
+  const atkPctFactor = buf[STAT_INDEX.atkPercent] / 100 + 1;
+
+  if (!bound.ranges) {
+    let pMax = poisoned;
+    let wMax = weakened;
+    let cMax = chilled;
+    for (let i = 0; i < ws.activeCount; i++) {
+      const eff = ws.activeEffects[i];
+      const cnt = ws.activeEffectCounts[i];
+      if (cnt >= 2) pMax += eff;
+      if (cnt >= 3) wMax += eff;
+      cMax += eff;
+    }
+    bound.raw = [
+      critDamage,
+      skillDamage,
+      vulnerability,
+      shieldDamage,
+      poisoned,
+      weakened,
+      chilled,
+      laceration,
+      damageBoss,
+      shieldDamageUptime,
+      atkBasePart,
+      atkFinalPart,
+      atkPctFactor,
+      exposedDamage,
+      buf[STAT_INDEX.damageTransmute],
+      pMax,
+      wMax,
+      cMax,
+    ];
+    return;
+  }
+
+  const damageDealtFloor = rt.gameMode === 'lme2' ? -100 : -Infinity;
+  const damageBossFloor = rt.gameMode === 'lme2' ? 0 : -Infinity;
+  const [
+    rCrit,
+    rSkill,
+    rVuln,
+    rShield,
+    rPois,
+    rWeak,
+    rChill,
+    rLac,
+    rBoss,
+    rShieldUp,
+    rAtkBase,
+    rAtkFinal,
+  ] = bound.ranges;
+
+  critRate = critHi;
+  critDamage = boundSecantAboveFloor(critDamage, rCrit, 200);
+  skillDamage = boundSecantAboveFloor(skillDamage, rSkill, 0);
+  vulnerability = boundSecantAboveFloor(vulnerability, rVuln, 0);
+  shieldDamage = boundSecantAboveFloor(shieldDamage, rShield, 0);
+  poisoned = boundSecantAboveFloor(poisoned, rPois, 0);
+  weakened = boundSecantAboveFloor(weakened, rWeak, 0);
+  chilled = boundSecantAboveFloor(chilled, rChill, 0);
+  laceration = boundSecantAboveFloor(laceration, rLac, 0);
+  if (Number.isFinite(damageBossFloor)) {
+    damageBoss = boundSecantAboveFloor(damageBoss, rBoss, damageBossFloor);
+  }
+  shieldDamageUptime = rShieldUp[1];
+
+  let extraDebuffBound = 0;
+  for (let i = 0; i < ws.activeCount; i++) {
+    const cnt = ws.activeEffectCounts[i];
+    const eff = ws.activeEffects[i];
+    const bestSlope = Math.max(
+      chilledUptime * boundSlopeAboveFloor(rChill, 0),
+      cnt >= 2 ? poisonedUptime * boundSlopeAboveFloor(rPois, 0) : 0,
+      cnt >= 3 ? weakenedUptime * boundSlopeAboveFloor(rWeak, 0) : 0,
+    );
+    extraDebuffBound += eff * bestSlope;
+  }
+
+  if (ssGlovesLaser) ssGlovesLaser *= LASER_MULTIPLIER;
+  if (eternalSuitBoost) {
+    eternalSuitBoost = calcReviveMultiplier(MATCH_DURATION, rt.revives, eternalSuitBoost);
+  }
+  if (voidNeckBoost) {
+    voidNeckBoost = ((voidNeckBoost + 100) / 100) * (rt.gameMode === 'ee' ? 1.4 : 1);
+  }
+  if (voidBootsBoost) voidBootsBoost = (voidBootsBoost + 100) / 100;
+  if (minEnergyFlux && maxEnergyFlux) {
+    chaosBeltBoost = ((maxEnergyFlux - minEnergyFlux) / 2 + minEnergyFlux) / 100;
+  }
+  if (hpBulletBoost) hpBulletBoost = (hpBulletBoost + (isSSNeck ? 10 : 0) + 100) / 100;
+  if (adrenaline && isSSNeck) adrenaline *= 1.2;
+  if (joeyWeakSpot && isSSNeck) joeyWeakSpot += 5 * WEAKSPOT_EFFICIENCY;
+
+  const rawCritDamage = Math.max(200, critDamage || 200);
+  const rawSkillDamage = Math.max(0, skillDamage);
+  const rawVulnerability = Math.max(0, vulnerability);
+  const rawLaceration = Math.max(0, laceration);
+  const rawShieldDamage = Math.max(0, shieldDamage);
+  const rawPoisoned = Math.max(0, poisoned);
+  const rawWeakened = Math.max(0, weakened);
+  const rawChilled = Math.max(0, chilled);
+
+  const effCritRate = clamp01(critRate / 100);
+  const critMult = (rawCritDamage / 100) * effCritRate + (1 - effCritRate);
+  const effLaceration = rawLaceration * lacerationUptime;
+  const effDivineFire = Math.max(0, divineFire * divineFireUptime);
+  const effPoisoned = rawPoisoned * poisonedUptime;
+  const effWeakened = rawWeakened * weakenedUptime;
+  const effChilled = rawChilled * chilledUptime;
+  const effShieldDamage = rawShieldDamage * clamp01(shieldDamageUptime);
+  const effVoidNeck = voidNeckBoost ? voidNeckBoost * clamp01(voidNeckBoostUptime) : 1;
+
+  const baselineAtkRef = rt.atkBase + rt.atkFinal;
+  const atkFactor0 = isDamageMode
+    ? atkBasePart
+    : baselineAtkRef > 0
+      ? atkBasePart / baselineAtkRef
+      : 1;
+  const atkFactor1 = atkPctFactor + (atkFinalPart + Math.max(0, -rAtkFinal[0])) / rAtkBase[0];
+
+  const factors: number[] = [
+    atkFactor0,
+    atkFactor1,
+    critMult,
+    rawSkillDamage / 100 + 1,
+    rawVulnerability / 100 + 1,
+    effShieldDamage / 100 + 1,
+    (effPoisoned + effWeakened + effChilled + exposedDamage + extraDebuffBound) / 100 + 1,
+    clarity / 100 + 1,
+    eternalMultiplier / 100 + 1,
+    glacialBloodline / 100 + 1,
+    (effLaceration + effDivineFire) / 100 + 1,
+    joeyWeakSpot / 100 + 1,
+    flashriftRip / 100 + 1,
+    taloxaOverload / 100 + 1,
+    eternalSuitBoost || 1,
+    effVoidNeck || 1,
+    rt.gameMode === 'ee' ? 1 : voidGlovesInstakill || 1,
+    voidBootsBoost || 1,
+    chaosBeltBoost || 1,
+    hpBulletBoost || 1,
+    adrenaline / 100 + 1,
+    Math.max(damageDealtFloor, damageDealt) / 100 + 1,
+    bestialForm / 100 + 1,
+    damageTransmute / 100 + 1,
+    Math.max(damageBossFloor, damageBoss) / 100 + 1,
+    xenoResMultiplier / 100 + 1,
+    matrixDamage / 100 + 1,
+  ];
+  if (!isDamageMode) {
+    factors.push(ssGlovesLaser / 100 + 1);
+  }
+  if (rt.gameMode === 'lme1' || rt.gameMode === 'lme') {
+    factors.push(lme1Damage / 100 + 1);
+  } else if (rt.gameMode === 'lme2') {
+    factors.push(lme2Damage / 100 + 1);
+  }
+
+  bound.factors = factors;
+  bound.path = ssMiscPath;
+  bound.laser = ssGlovesLaser;
+
+  if (isDamageMode && !bound.tail) {
+    const techSlice = isSSNeck ? rt.techEvalEvolved : rt.techEvalBase;
+    const effCooldownReduction = cooldownReduction || techSlice.cooldownReduction || 1;
+    const ecFn = SIO_PASSIVE_POOLING['Energy Cube']?.ssWeapon;
+    const ecScale = isSSWeapon && effCooldownReduction && ecFn ? ecFn(effCooldownReduction) || 1 : 1;
+    const harmonyNum =
+      buf[STAT_INDEX.harmonyTaloxa] * SIO_BASE_DAMAGE.Taloxa +
+      buf[STAT_INDEX.harmonyJoey] * SIO_BASE_DAMAGE.Joey +
+      buf[STAT_INDEX.harmonyMetalia] * SIO_BASE_DAMAGE.Metalia +
+      buf[STAT_INDEX.harmonyYang] * SIO_BASE_DAMAGE['Master Yang'] +
+      buf[STAT_INDEX.harmonyKing] * SIO_BASE_DAMAGE.King +
+      buf[STAT_INDEX.harmonyCommon] * SIO_BASE_DAMAGE.Common;
+    const laserDivNum = harmonyNum + xenoDamage + elainePetDamage + mountDamage;
+    const fixedCe =
+      resonanceMultiplier +
+      techSlice.resonanceMultiplier +
+      taloxaBeam * SIO_BASE_DAMAGE.taloxaOverload +
+      crimsonBat * SIO_BASE_DAMAGE.crimsonBat +
+      buf[STAT_INDEX.wolfclaw] * SIO_BASE_DAMAGE.wolfclaw;
+    const hasCd = Boolean(effCooldownReduction);
+    const ebOn = rt.ebOn;
+    const atOn = rt.atOn;
+    const hfOn = rt.hfOn;
+    const pools = techSlice.passivePools;
+    const ceVals = techSlice.passiveSkillCeValues;
+    const skillCount = PASSIVE_AFFECTED_SKILLS.length;
+
+    let baseEb = 0;
+    let baseAt = 0;
+    let baseHf = 0;
+    let baseEc = 0;
+    let baseNormale = 0;
+    for (let i = 0; i < skillCount; i++) {
+      if (i === PASSIVE_SS_WEAPON_SKILL_IDX) continue;
+      const eVal = ceVals[i];
+      if (!eVal) continue;
+      let prod = 1;
+      if (ebOn) {
+        const t = pools[PASSIVE_SKILL_POOL_EB[i]];
+        baseEb += eVal * (t - 1);
+        prod *= t;
+      }
+      if (atOn) {
+        const t = pools[PASSIVE_SKILL_POOL_AT[i]];
+        baseAt += eVal * (t - 1);
+        prod *= t;
+      }
+      if (hfOn) {
+        const t = pools[PASSIVE_SKILL_POOL_HF[i]];
+        baseHf += eVal * (t - 1);
+        prod *= t;
+      }
+      if (hasCd) {
+        const t = pools[PASSIVE_SKILL_POOL_EC[i]];
+        baseEc += eVal * (t - 1);
+        prod *= t;
+      }
+      baseNormale += eVal / prod - eVal;
+    }
+
+    const ssEbPool = ebOn ? pools[PASSIVE_SKILL_POOL_EB[PASSIVE_SS_WEAPON_SKILL_IDX]] : 1;
+    const ssAtPool = atOn ? pools[PASSIVE_SKILL_POOL_AT[PASSIVE_SS_WEAPON_SKILL_IDX]] : 1;
+    const ssHfPool = hfOn ? pools[PASSIVE_SKILL_POOL_HF[PASSIVE_SS_WEAPON_SKILL_IDX]] : 1;
+    const ssEcPool = hasCd ? pools[PASSIVE_SKILL_POOL_EC[PASSIVE_SS_WEAPON_SKILL_IDX]] : 1;
+    const ssProd = ssEbPool * ssAtPool * ssHfPool * ssEcPool;
+
+    bound.tail = (pathVal: number, laserVal: number, out: number[]) => {
+      let scaled = pathVal;
+      if (isSSWeapon) {
+        scaled = ((pathVal + 100) / 100) * SS_MISC_PATH_SCALE;
+        if (rt.eeOmnipowerTwinLance) scaled *= 1.5;
+      }
+      const ssWeaponDmg = isSSWeapon
+        ? Math.pow(Math.max(0, scaled), 0.72) * SIO_BASE_DAMAGE.ssWeapon * ecScale
+        : 0;
+      const totalCe = ssWeaponDmg + fixedCe + laserDivNum / (0.01 * laserVal + 1) || 1;
+      const invS = 1 / totalCe;
+      const eb = ebOn ? (baseEb + ssWeaponDmg * (ssEbPool - 1)) * invS + 1 : 1;
+      const at = atOn ? (baseAt + ssWeaponDmg * (ssAtPool - 1)) * invS + 1 : 1;
+      const hf = hfOn ? (baseHf + ssWeaponDmg * (ssHfPool - 1)) * invS + 1 : 1;
+      const ec = hasCd ? (baseEc + ssWeaponDmg * (ssEcPool - 1)) * invS + 1 : 1;
+      const normale = (baseNormale + ssWeaponDmg / ssProd - ssWeaponDmg) * invS + 1;
+      out.push(laserVal / 100 + 1, totalCe, normale || 1, eb || 1, at || 1, hf || 1, ec || 1);
+      return (laserVal / 100 + 1) * totalCe * (normale || 1) * (eb || 1) * (at || 1) * (hf || 1) * (ec || 1);
+    };
+  }
 }
 
 /**

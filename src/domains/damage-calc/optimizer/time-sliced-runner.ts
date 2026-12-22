@@ -48,12 +48,17 @@ export async function runGeneratorTimeSliced<TResult>(
         return step.value;
       }
       sliceSteps++;
-      const elapsed = nowMs() - sliceStart;
-      if (chunkMs <= 0 || !(elapsed >= 0) || elapsed >= chunkMs || sliceSteps >= 64) {
+      if (chunkMs <= 0 || sliceSteps >= 65536) {
         break;
+      }
+      if ((sliceSteps & 15) === 0) {
+        const elapsed = nowMs() - sliceStart;
+        if (!(elapsed >= 0) || elapsed >= chunkMs) {
+          break;
+        }
       }
     }
 
-    await delayMs(16);
+    await delayMs(0);
   }
 }
