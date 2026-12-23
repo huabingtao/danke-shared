@@ -168,6 +168,7 @@ export function useGearOptimizeController({
   const [optProgress, setOptProgress] = useState(0);
   const [optStageText, setOptStageText] = useState('正在运行装备对比');
   const [optElapsedMs, setOptElapsedMs] = useState(0);
+  const [optEvaluated, setOptEvaluated] = useState(0);
   const [optPaused, setOptPaused] = useState(false);
   const [optPlanLoadouts, setOptPlanLoadouts] = useState<LoadoutMap[]>(
     () => initialCache?.loadouts ?? [],
@@ -523,6 +524,7 @@ export function useGearOptimizeController({
     setOptProgress(4);
     setOptStageText('正在筛选部位候选方案');
     setOptElapsedMs(0);
+    setOptEvaluated(0);
     setActiveSheet('opt-running');
 
     // 平滑动画驱动器：避免求解器在 50~150ms 内快速收敛时 React 批处理导致进度条“直接跳过”
@@ -578,12 +580,15 @@ export function useGearOptimizeController({
           },
           topN: 5,
           generateCurve: false,
-          onProgress: (pct, stageText) => {
+          onProgress: (pct, stageText, evaluated) => {
             if (optRunIdRef.current === runId) {
               realPct = Math.max(realPct, pct);
               if (stageText) {
                 hasStageFromSolver = true;
                 setOptStageText(stageText);
+              }
+              if (typeof evaluated === 'number' && evaluated > 0) {
+                setOptEvaluated(evaluated);
               }
               setOptElapsedMs(Math.round(nowMs() - startedAt));
             }
@@ -728,6 +733,7 @@ export function useGearOptimizeController({
     optProgress,
     optStageText,
     optElapsedMs,
+    optEvaluated,
     optPaused,
     optResult,
     optPlans,

@@ -78,7 +78,7 @@ export interface Stage2SkillsInput {
   runtimeProfile: 'miniapp' | 'web';
   startTimeMs: number;
   seedTopResults?: readonly TechOptimizedBuildResult[];
-  onProgress?: (percent: number) => void;
+  onProgress?: (percent: number, evaluated?: number) => void;
   onPartial?: (topBuilds: TechOptimizedBuildResult[]) => void;
 }
 
@@ -438,7 +438,7 @@ export function* runStage2SkillsGenerator(
 
   const n = activeTwins.length;
   if (n === 0 || frontier.length === 0) {
-    onProgress?.(100);
+    onProgress?.(100, 0);
     return [];
   }
 
@@ -1001,7 +1001,15 @@ export function* runStage2SkillsGenerator(
       }
 
       permCounter++;
-      if ((permCounter & 255) === 0) {
+      if ((permCounter & 63) === 0) {
+        const frac =
+          (fIdx + (pIdx + 1) / Math.max(1, allPerms.length)) /
+          Math.max(1, orderedFrontier.length);
+        const pct = Math.min(99, Math.round(frac * 100));
+        if (pct > lastProgressPct) {
+          lastProgressPct = pct;
+          onProgress?.(pct, permCounter);
+        }
         const now = nowMs();
         if (onPartial && topResults.length > 0 && now - lastPartialMs >= 1200) {
           lastPartialMs = now;
@@ -1357,14 +1365,14 @@ export function* runStage2SkillsGenerator(
     }
 
     const pct = Math.min(100, Math.round(((fIdx + 1) / orderedFrontier.length) * 100));
-    if (pct !== lastProgressPct) {
+    if (pct > lastProgressPct) {
       lastProgressPct = pct;
-      onProgress?.(pct);
+      onProgress?.(pct, permCounter);
     }
   }
 
   const totalElapsed = Math.max(0, Math.round(nowMs() - startTimeMs));
   for (const r of topResults) r.elapsedMs = totalElapsed;
-  onProgress?.(100);
+  onProgress?.(100, permCounter);
   return topResults;
 }

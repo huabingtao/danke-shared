@@ -37,7 +37,7 @@ export interface Stage1ResonanceInput {
   speedMode: 'fast' | 'normal';
   runtimeProfile?: 'miniapp' | 'web';
   isProbe?: boolean;
-  onProgress?: (percent: number) => void;
+  onProgress?: (percent: number, evaluated?: number) => void;
 }
 
 interface ChipCandidate {
@@ -254,7 +254,7 @@ function* paretoFilterGenerator(
       const c5 = ct[5];
       for (let i = 0; i < fLen; i++) {
         checks++;
-        if ((checks & 65535) === 0) yield;
+        if ((checks & 16383) === 0) yield;
         // plans 已按 effChipRem 降序排列，故 fChip[i] >= cChip 恒成立
         if (fSum[i] < cSum || fLeg[i] < cLeg) continue;
         if (
@@ -284,7 +284,7 @@ function* paretoFilterGenerator(
     } else {
       for (let i = 0; i < fLen; i++) {
         checks++;
-        if ((checks & 65535) === 0) yield;
+        if ((checks & 16383) === 0) yield;
         if (fSum[i] < cSum || fLeg[i] < cLeg) continue;
         if (dominatesOrEquals(frontier[i], cand, useRich)) {
           dominated = true;
@@ -354,7 +354,7 @@ export function* runStage1ResonanceGenerator(
   } = input;
 
   if (robotCount <= 0 || chips < 0 || globalMinResonance > globalMaxResonance) {
-    onProgress?.(100);
+    onProgress?.(100, 0);
     return [];
   }
 
@@ -376,7 +376,7 @@ export function* runStage1ResonanceGenerator(
   if (cached) {
     stage1LruCache.delete(cacheKey);
     stage1LruCache.set(cacheKey, cached);
-    onProgress?.(100);
+    onProgress?.(100, 0);
     return cached;
   }
 
@@ -394,7 +394,7 @@ export function* runStage1ResonanceGenerator(
 
   const baseVectors = enumerateUniqueBaseVectors(parts, robotCount, lookupDepth);
   if (baseVectors.length === 0) {
-    onProgress?.(100);
+    onProgress?.(100, 0);
     return [];
   }
 
@@ -482,10 +482,10 @@ export function* runStage1ResonanceGenerator(
     ): Generator<void, void, unknown> {
       if (nodesVisited >= maxNodes) return;
       nodesVisited++;
-      if ((nodesVisited & 65535) === 0) {
+      if ((nodesVisited & 16383) === 0) {
         const vPct = ((vIdx + 1) / baseVectors.length) * 95;
         const nPct = (nodesVisited / maxNodes) * 95;
-        onProgress?.(Math.min(95, Math.round(Math.max(vPct, nPct))));
+        onProgress?.(Math.min(95, Math.round(Math.max(vPct, nPct))), nodesVisited);
         yield;
       }
 
@@ -578,10 +578,11 @@ export function* runStage1ResonanceGenerator(
     }
 
     yield* dfs(0, chips, extraLegends, 0, 1);
-    onProgress?.(Math.min(95, Math.round(((vIdx + 1) / baseVectors.length) * 95)));
+    onProgress?.(Math.min(95, Math.round(((vIdx + 1) / baseVectors.length) * 95)), nodesVisited);
     yield;
   }
 
+  onProgress?.(96, nodesVisited);
   let rawPlans = usePrimeHash ? Array.from(bestByHash.values()) : collected;
   // 小程序高芯片/多技能场景下 rawPlans 可能达到数万条，先按 chipRemainder 分层预截断再做 Pareto，避免 O(N*F) 卡顿
   const preParetoCap = runtimeProfile === 'web' ? 40_000 : Math.max(2_400, maxFrontierPlans * 12);
@@ -637,6 +638,6 @@ export function* runStage1ResonanceGenerator(
     if (oldest !== undefined) stage1LruCache.delete(oldest);
   }
   stage1LruCache.set(cacheKey, frontier);
-  onProgress?.(100);
+  onProgress?.(100, nodesVisited);
   return frontier;
 }

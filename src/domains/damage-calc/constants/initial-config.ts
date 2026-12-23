@@ -384,10 +384,10 @@ export const INITIAL_DAMAGE_CALC_PRESET = {
       "Worm": 5,
       "Wesson": 5,
       "Yelena": 5,
-      "Spongebob": 1,
-      "Patrick": 1,
-      "Sandy": 1,
-      "Squidward": 1
+      "Spongebob": 0,
+      "Patrick": 0,
+      "Sandy": 0,
+      "Squidward": 0
     },
     "matrixCores": 0
   },
@@ -417,10 +417,10 @@ export const INITIAL_DAMAGE_CALC_PRESET = {
       "Clone Mirror": 8,
       "Dreamscape Puzzle": 8,
       "Gene Splicer": 8,
-      "Memory Editor": 8,
+      "Memory Editor": 10,
       "Temporal Rewinder": 8,
       "Spatial Rewinder": 8,
-      "Holodream Fluid": 8,
+      "Holodream Fluid": 10,
       "Dark Matter Construct": 8,
       "Timeline Cube": 8,
       "Omni-Symbiote": 8,
@@ -428,9 +428,9 @@ export const INITIAL_DAMAGE_CALC_PRESET = {
       "Aquarius Starlight": 8,
       "Pisces Starlight": 8,
       "Aries Starlight": 8,
-      "Taurus Starlight": 8,
-      "Gravity Singularity": 8,
-      "Ultimate Infinite Source": 8,
+      "Taurus Starlight": 10,
+      "Gravity Singularity": 0,
+      "Ultimate Infinite Source": 1,
       "Golden Cutlery": 8,
       "Old Medical Book": 8,
       "Savior's Memento": 8,
@@ -639,19 +639,19 @@ export const INITIAL_DAMAGE_CALC_PRESET = {
         ]
       },
       {
-        "petId": null,
+        "petId": "Puffo",
         "skills": [
-          null,
-          null,
-          null,
-          null
+          "xenoResDamage",
+          "poisoned",
+          "shieldDamage",
+          "atkPercent"
         ]
       }
     ],
     "stars": {
       "Umbral Soul": 10,
       "Capy": 3,
-      "Crucker": 3,
+      "Crucker": 10,
       "Puffo": 10,
       "King Blizzblast": 3,
       "Nutjob": 3,
@@ -660,11 +660,11 @@ export const INITIAL_DAMAGE_CALC_PRESET = {
     "syncRateOverride": 240
   },
   "mounts": {
-    "activeMountId": "Doomsteed",
+    "activeMountId": "Ruinous Warskitter",
     "mounts": {
       "Doomsteed": {
         "enabled": true,
-        "stars": 1,
+        "stars": 2,
         "source": "board",
         "sioStats": {
           "weakened": 108,
@@ -1132,7 +1132,7 @@ export const INITIAL_DAMAGE_CALC_PRESET = {
       },
       "Netherflame Stalker": {
         "enabled": true,
-        "stars": 0,
+        "stars": 1,
         "source": "board",
         "sioStats": {
           "weakened": 81,

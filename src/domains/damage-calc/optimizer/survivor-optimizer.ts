@@ -93,6 +93,7 @@ export interface SurvivorOptimizedBuild {
   gainPercent: number;
   awakeningCoresUsed: number;
   sShardsUsed: number;
+  spShardsUsed?: number;
   sShardsAdded: number;
   spShardsAdded: number;
   matrixCoresUsed: number;
@@ -737,7 +738,7 @@ export async function runSurvivorOptimizerAsync(
     ...(withoutHarmony.length > 0 ? [withoutHarmony[0]] : []),
   ];
 
-  // 连携池：排除蓝龟/伏尔甘/海底联动；SP/普通特工需已觉醒(>=7★)才可作为连携候选
+  // 连携池：排除蓝龟/伏尔甘/海底联动；SP 需已解锁(>=1★)，普通特工需已觉醒(>=7★)才可作为连携候选
   const rawTwPool =
     input.teamworkPool.length > 0 ? input.teamworkPool : input.currentTeamworkIds;
   const twPool = Array.from(
@@ -745,7 +746,8 @@ export async function runSurvivorOptimizerAsync(
       rawTwPool.filter((id) => {
         if (!isTeamworkEligibleHero(id)) return false;
         const def = HERO_DATABASE[id];
-        if (def.rarity !== 'S' && currentStars[id] < 7) return false;
+        if (def.rarity === 'SP' && currentStars[id] < 1) return false;
+        if (def.rarity === 'Common' && currentStars[id] < 7) return false;
         return true;
       }),
     ),
@@ -840,7 +842,11 @@ export async function runSurvivorOptimizerAsync(
     spAdded: number,
     score: number,
   ) => {
-    const tieKey = buildTieKey(mainId, leftId, rightId, activeTw, synLv, matLv, stars);
+    // 硬不变量：未觉醒（<7★）或不符合连携资格的特工绝不能进入 teamworkIds
+    const safeTw = activeTw.filter(
+      (id) => isTeamworkEligibleHero(id) && stars[H_IDX[id]] >= 7,
+    );
+    const tieKey = buildTieKey(mainId, leftId, rightId, safeTw, synLv, matLv, stars);
     if (
       worstHeapEntry &&
       score < worstHeapEntry.score - SCORE_EPS * Math.max(1, Math.abs(worstHeapEntry.score))
@@ -852,7 +858,7 @@ export async function runSurvivorOptimizerAsync(
       mainIdx: H_IDX[mainId],
       leftIdx: H_IDX[leftId],
       rightIdx: H_IDX[rightId],
-      teamworkIds: [...activeTw],
+      teamworkIds: [...safeTw],
       synergyLevel: synLv,
       matrixLevel: matLv,
       matrixCores: MATRIX_CORES_COUNT_CUMULATED[matLv] ?? 0,
@@ -869,15 +875,20 @@ export async function runSurvivorOptimizerAsync(
   const workStars = new Int32Array(ALL_HERO_IDS.length);
   const heroBaseBuf = new Float64Array(97); // >= STAT_COUNT
   const benchBufIdx = new Int32Array(spBench.length);
+  const benchSavedStars = new Int32Array(spBench.length);
 
-  const fillSpBench = (remSp: number): number => {
+  const fillSpBench = (stars: Int32Array, remSp: number): number => {
     let left = remSp;
     let count = 0;
     for (let i = 0; i < spBench.length; i++) {
       const b = spBench[i];
-      if (b.cost > left) break;
+      // 跳过已在连携/主战中升至 >=5★ 的 SP 特工，防止 spBench 将其降星覆盖或重复叠加属性
+      if (stars[b.idx] >= 5) continue;
+      if (b.cost > left) continue;
       left -= b.cost;
-      benchBufIdx[count++] = b.idx;
+      benchBufIdx[count] = b.idx;
+      benchSavedStars[count] = stars[b.idx];
+      count++;
     }
     return count;
   };
@@ -952,7 +963,7 @@ export async function runSurvivorOptimizerAsync(
     if (worstHeapEntry && isFast) {
       const maxDon = donChoices[donChoices.length - 1].stars;
       const maxVul = vulChoices[vulChoices.length - 1].stars;
-      const maxBenchLen = fillSpBench(Infinity);
+      const maxBenchLen = fillSpBench(stars, Infinity);
       const ub1 = fastEval.scoreWithDonVulBench(
         heroBaseBuf,
         basePost,
@@ -968,6 +979,7 @@ export async function runSurvivorOptimizerAsync(
         hL1,
         hR1,
         harmMilestones,
+        benchSavedStars,
       );
       let ub = ub1;
       if (canSwap) {
@@ -986,6 +998,7 @@ export async function runSurvivorOptimizerAsync(
           hL2,
           hR2,
           harmMilestones,
+          benchSavedStars,
         );
         if (ub2 > ub) ub = ub2;
       }
@@ -1014,7 +1027,7 @@ export async function runSurvivorOptimizerAsync(
         const totalSpAdded = spAfterDon + vc.spShards;
         if (totalSpAdded > remainSpShards) break;
 
-        const benchLen = fillSpBench(remainSpShards - totalSpAdded);
+        const benchLen = fillSpBench(stars, remainSpShards - totalSpAdded);
         evaluated++;
         const sc1 = fastEval.scoreWithDonVulBench(
           heroBaseBuf,
@@ -1031,6 +1044,7 @@ export async function runSurvivorOptimizerAsync(
           hL1,
           hR1,
           harmMilestones,
+          benchSavedStars,
         );
         if (sc1 > bestScore) bestScore = sc1;
 
@@ -1071,6 +1085,7 @@ export async function runSurvivorOptimizerAsync(
             hL2,
             hR2,
             harmMilestones,
+            benchSavedStars,
           );
           if (sc2 > bestScore) bestScore = sc2;
           if (!worstHeapEntry || sc2 >= worstHeapEntry.score - SCORE_EPS * Math.max(1, Math.abs(worstHeapEntry.score))) {
@@ -1090,7 +1105,7 @@ export async function runSurvivorOptimizerAsync(
           }
         }
 
-        for (let bi = 0; bi < benchLen; bi++) stars[benchBufIdx[bi]] = currentStars[spBench[bi].id];
+        for (let bi = 0; bi < benchLen; bi++) stars[benchBufIdx[bi]] = benchSavedStars[bi];
       }
     }
 
@@ -1122,10 +1137,66 @@ export async function runSurvivorOptimizerAsync(
           unassignedFloorShards += sCost1;
         }
       }
+      let maxFeasibleSynIdx = -1;
+      for (let si = synTable.levels.length - 1; si >= 0; si--) {
+        if (
+          baseCores + synTable.cores[si] <= totalAwakeningCores &&
+          baseSShards + synTable.shards[si] + unassignedFloorShards <= totalSShardsPool
+        ) {
+          maxFeasibleSynIdx = si;
+          break;
+        }
+      }
+      if (maxFeasibleSynIdx < 0) return;
+
+      // 快速模式上界预检：未上阵 S 全拉满 5★ + 最高可行同调 + 最高可负担 Don/Vul + 全 SP 板凳 5★（覆盖左右协同互换）
+      if (isFast && worstHeapEntry) {
+        const ubSynLv = synTable.levels[maxFeasibleSynIdx];
+        const savedS: number[] = [];
+        for (let i = 0; i < S_COUNT; i++) {
+          const sIdx = sIndices[i];
+          savedS.push(workStars[sIdx]);
+          if ((assignedMask & (1 << i)) === 0 && workStars[sIdx] < 5) workStars[sIdx] = 5;
+        }
+        const savedDon = workStars[donIdx];
+        const savedVul = workStars[vulIdx];
+        if (donChoices.length > 0) workStars[donIdx] = donChoices[donChoices.length - 1].stars;
+        if (vulChoices.length > 0) workStars[vulIdx] = vulChoices[vulChoices.length - 1].stars;
+        const maxBenchLen = fillSpBench(workStars, remainSpShards - baseSpAdded);
+        for (let bi = 0; bi < maxBenchLen; bi++) workStars[benchBufIdx[bi]] = 5;
+
+        const mIdx = H_IDX[mainId];
+        const lIdx = H_IDX[leftId];
+        const rIdx = H_IDX[rightId];
+        let ub = fastEval.scoreFast(workStars, mIdx, lIdx, rIdx, twIdxList, twLen, ubSynLv, 0);
+        if (input.currentSynergyEnabled && leftId !== rightId) {
+          const ubSwap = fastEval.scoreFast(
+            workStars,
+            mIdx,
+            rIdx,
+            lIdx,
+            twIdxList,
+            twLen,
+            ubSynLv,
+            0,
+          );
+          if (ubSwap > ub) ub = ubSwap;
+        }
+
+        for (let bi = 0; bi < maxBenchLen; bi++) workStars[benchBufIdx[bi]] = benchSavedStars[bi];
+        workStars[donIdx] = savedDon;
+        workStars[vulIdx] = savedVul;
+        for (let i = 0; i < S_COUNT; i++) workStars[sIndices[i]] = savedS[i];
+
+        if (ub < worstHeapEntry.score - SCORE_EPS * Math.max(1, Math.abs(worstHeapEntry.score))) {
+          return;
+        }
+      }
+
       // 非 Matrix：同调等级倒序遍历 + S 板凳 1~5★ 帕累托表 le()
       let lastPlans: BenchUpgradePlan[] | null = null;
       let lastScore = -1;
-      for (let si = synTable.levels.length - 1; si >= 0; si--) {
+      for (let si = maxFeasibleSynIdx; si >= 0; si--) {
         const synLv = synTable.levels[si];
         const synC = synTable.cores[si];
         const synS = synTable.shards[si];
@@ -1287,7 +1358,7 @@ export async function runSurvivorOptimizerAsync(
       }
 
       for (let i = 0; i < dp.indices.length; i++) {
-        workStars[dp.indices[i]] = 0;
+        workStars[dp.indices[i]] = baseStarsArr[dp.indices[i]];
       }
     }
   };
@@ -1334,7 +1405,12 @@ export async function runSurvivorOptimizerAsync(
         ) {
           const activeCap = calcTeamworkSlotCount(currentStars[input.currentMainId]);
           const activeTw = input.currentTeamworkIds
-            .filter((id) => id !== input.currentMainId)
+            .filter(
+              (id) =>
+                id !== input.currentMainId &&
+                isTeamworkEligibleHero(id) &&
+                currentStars[id] >= 7,
+            )
             .slice(0, activeCap);
           tryCommitBuild(
             curStarsArr,
@@ -1352,20 +1428,13 @@ export async function runSurvivorOptimizerAsync(
         }
       }
 
-      const totalMain = Math.max(1, mainPool.length);
-      let iter = 0;
-
-      for (let mi = 0; mi < mainPool.length; mi++) {
-        const mainId = mainPool[mi];
-        const mainIdx = H_IDX[mainId];
+      // 预计算各主战可负担星级档位与总工作量，用于平滑单调进度条
+      const planByMain = mainPool.map((mainId) => {
         const mainChoices = mainChoicesMap.get(mainId) ?? [];
-
         const validPairs = input.currentSynergyEnabled
           ? harmonyPairs.filter(([a, b]) => a !== mainId && b !== mainId)
           : harmonyPairs;
-
         const twCandidates = twPool.filter((id) => id !== mainId);
-
         const affordableMain = mainChoices
           .filter(
             (mc) =>
@@ -1374,6 +1443,41 @@ export async function runSurvivorOptimizerAsync(
               mc.spShards <= remainSpShards,
           )
           .reverse();
+        return { mainId, validPairs, twCandidates, affordableMain };
+      });
+      const totalPairWork = Math.max(
+        1,
+        planByMain.reduce((acc, p) => acc + p.affordableMain.length * Math.max(1, p.validPairs.length), 0),
+      );
+      let completedPairWork = 0;
+      let maxReportedPercent = 2;
+      let lastProgressAt = nowMs();
+
+      const reportProgress = (
+        phase: SurvivorOptimizeProgress['phase'],
+        rawPercent: number,
+        force = false,
+      ) => {
+        const now = nowMs();
+        if (!force && now - lastProgressAt < 40) return;
+        lastProgressAt = now;
+        const clamped = Math.max(maxReportedPercent, Math.min(phase === 'refine' ? 99 : 95, Math.round(rawPercent)));
+        if (!force && clamped === maxReportedPercent) return;
+        maxReportedPercent = clamped;
+        options.onProgress?.({
+          phase,
+          percent: clamped,
+          evaluated,
+          elapsedMs: Math.round(now - startedAt),
+        });
+      };
+
+      reportProgress('lineup', 2, true);
+      let iter = 0;
+
+      for (let mi = 0; mi < planByMain.length; mi++) {
+        const { mainId, validPairs, twCandidates, affordableMain } = planByMain[mi];
+        const mainIdx = H_IDX[mainId];
 
         for (let mci = 0; mci < affordableMain.length; mci++) {
           const mc = affordableMain[mci];
@@ -1384,6 +1488,7 @@ export async function runSurvivorOptimizerAsync(
             mc.stars < 6 &&
             totalAwakeningCores - lockedOtherSpCores - minSynCores >= 15
           ) {
+            completedPairWork += Math.max(1, validPairs.length);
             continue;
           }
           const slotCap = calcTeamworkSlotCount(mc.stars);
@@ -1396,6 +1501,7 @@ export async function runSurvivorOptimizerAsync(
 
           for (let pi = 0; pi < validPairs.length; pi++) {
             const [leftId, rightId] = validPairs[pi];
+            const pairBaseWork = completedPairWork;
             const leftIdx = H_IDX[leftId];
             const rightIdx = H_IDX[rightId];
             const leftInTwPool = twCandidates.includes(leftId);
@@ -1498,14 +1604,20 @@ export async function runSurvivorOptimizerAsync(
                 const twIds: SurvivorHeroId[] = [];
                 const twIdxList: number[] = [];
 
-                const recurseTw = (
+                let innerComboTicks = 0;
+                const subFracNow =
+                  (lci + (rci + 1) / Math.max(1, rChoices.length)) /
+                  Math.max(1, lChoices.length);
+                const pctNow = 2 + ((pairBaseWork + subFracNow) / totalPairWork) * 93;
+
+                function* recurseTw(
                   startIdx: number,
                   depth: number,
                   curC: number,
                   curS: number,
                   curSp: number,
                   curMask: number,
-                ) => {
+                ): Generator<void, void, void> {
                   if (depth === slotCap || startIdx >= twCandidates.length) {
                     evaluateCoreCombo(
                       mainId,
@@ -1519,6 +1631,10 @@ export async function runSurvivorOptimizerAsync(
                       curS,
                       curSp,
                     );
+                    if ((++innerComboTicks & 255) === 0) {
+                      reportProgress('allocate', pctNow);
+                      yield;
+                    }
                     return;
                   }
 
@@ -1535,7 +1651,7 @@ export async function runSurvivorOptimizerAsync(
                       branched = true;
                       twIds.push(tid);
                       twIdxList.push(tIdx);
-                      recurseTw(ti + 1, depth + 1, curC, curS, curSp, curMask);
+                      yield* recurseTw(ti + 1, depth + 1, curC, curS, curSp, curMask);
                       twIds.pop();
                       twIdxList.pop();
                       continue;
@@ -1560,7 +1676,14 @@ export async function runSurvivorOptimizerAsync(
                       workStars[tIdx] = tc.stars;
                       twIds.push(tid);
                       twIdxList.push(tIdx);
-                      recurseTw(ti + 1, depth + 1, adjustedC, nextS, nextSp, curMask | sBitByHero[tIdx]);
+                      yield* recurseTw(
+                        ti + 1,
+                        depth + 1,
+                        adjustedC,
+                        nextS,
+                        nextSp,
+                        curMask | sBitByHero[tIdx],
+                      );
                       twIds.pop();
                       twIdxList.pop();
                     }
@@ -1580,8 +1703,12 @@ export async function runSurvivorOptimizerAsync(
                       curS,
                       curSp,
                     );
+                    if ((++innerComboTicks & 255) === 0) {
+                      reportProgress('allocate', pctNow);
+                      yield;
+                    }
                   }
-                };
+                }
 
                 // 快速模式：进入 recurseTw 前做乐观上界剪枝（所有未选候选与板凳全拉到预算允许上限）
                 if (isFast && worstHeapEntry && twCandidates.length > 0 && slotCap > 0) {
@@ -1646,28 +1773,27 @@ export async function runSurvivorOptimizerAsync(
                   }
                 }
 
-                recurseTw(0, 0, trioCores, trioShards, mc.spShards, trioMask);
+                yield* recurseTw(0, 0, trioCores, trioShards, mc.spShards, trioMask);
 
                 workStars[rightIdx] = prevRightStar;
                 iter++;
-                if ((iter & 31) === 31) {
-                  options.onProgress?.({
-                    phase: 'allocate',
-                    percent: Math.min(95, Math.round(((mi + (mci + 1) / Math.max(1, mainChoices.length)) / totalMain) * 95)),
-                    evaluated,
-                    elapsedMs: Math.round(nowMs() - startedAt),
-                  });
+                if ((iter & 7) === 7) {
+                  reportProgress('allocate', pctNow);
                   yield;
                 }
               }
 
               workStars[leftIdx] = prevLeftStar;
             }
+            completedPairWork += 1;
+            const pct = 2 + (completedPairWork / totalPairWork) * 93;
+            reportProgress('allocate', pct);
           }
         }
       }
 
       // Stage 3: 按阵型去重取 Top-N，再用完整 evaluateLoadout 做 1:1 终审校验
+      reportProgress('refine', 96, true);
       const bestByLineup = new Map<string, HeapBuildEntry>();
       for (let i = 0; i < heap.length; i++) {
         const e = heap[i];
@@ -1728,6 +1854,7 @@ export async function runSurvivorOptimizerAsync(
             gainPercent: baselineScore > 0 ? (exactScore / baselineScore - 1) * 100 : 0,
             awakeningCoresUsed: cost.awakeningCores,
             sShardsUsed: cost.sShards,
+            spShardsUsed: cost.spShards,
             sShardsAdded: Math.max(0, cost.sShards - currentCost.sShards),
             spShardsAdded: Math.max(0, e.spShardsAdded),
             matrixCoresUsed: cost.matrixCores,

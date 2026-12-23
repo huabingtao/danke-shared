@@ -548,15 +548,15 @@ export function isTeamworkEligibleHero(id: SurvivorHeroId): boolean {
   );
 }
 
-/** 默认连携技能优化候选（全部已觉醒且可上连携槽的 SP 特工 + 全部 S 特工，排除蓝龟/伏尔甘） */
+/** 默认连携技能优化候选（全部已解锁且可上连携槽的 SP 特工 + 全部 S 特工，排除蓝龟/伏尔甘） */
 export function getDefaultSurvivorOptTeamworkPool(
   stars: Partial<Record<SurvivorHeroId, number>>,
 ): SurvivorHeroId[] {
-  const awakenedSp = SP_HERO_IDS.filter(
-    (id) => isTeamworkEligibleHero(id) && (stars[id] ?? 0) >= 7,
+  const unlockedSp = SP_HERO_IDS.filter(
+    (id) => isTeamworkEligibleHero(id) && (stars[id] ?? 0) >= 1,
   );
   const eligibleS = S_HERO_IDS.filter((id) => isTeamworkEligibleHero(id));
-  return Array.from(new Set<SurvivorHeroId>([...awakenedSp, ...eligibleS]));
+  return Array.from(new Set<SurvivorHeroId>([...unlockedSp, ...eligibleS]));
 }
 
 /** 1:1 复刻 SIO DATABASE.harmony */

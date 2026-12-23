@@ -298,7 +298,7 @@ export function useSurvivorOptimizeController({
       if (!plan) return null;
       const baseSv = baselineSurvivors ?? state.survivors;
       const mergedTw: SurvivorHeroId[] = [];
-      for (const id of [...plan.teamworkIds, ...baseSv.teamworkIds]) {
+      for (const id of [...plan.teamworkIds, ...baseSv.teamworkIds.filter((hid) => (plan.stars[hid] ?? 0) >= 7), ...baseSv.teamworkIds]) {
         if (mergedTw.length >= 4) break;
         if (!mergedTw.includes(id)) mergedTw.push(id);
       }

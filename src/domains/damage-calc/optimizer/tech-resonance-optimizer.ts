@@ -35,6 +35,8 @@ export interface TechOptimizeProgress {
   percent: number;
   phasePercent: number;
   stepText?: string;
+  evaluated?: number;
+  elapsedMs?: number;
 }
 
 export interface TechOptimizeRequest {
@@ -238,7 +240,7 @@ function* runSingleReservePass(
     speedMode: speedOverride,
     runtimeProfile,
     isProbe: speedOverride === 'fast' && Boolean(progressRange.isProbe),
-    onProgress: (p) => {
+    onProgress: (p, evaluated) => {
       req.onProgress?.({
         phase: progressRange.stage1Phase ?? (progressRange.isProbe ? 'fodder' : 'resonance'),
         phasePercent: p,
@@ -247,6 +249,8 @@ function* runSingleReservePass(
           Math.round(progressRange.base + progressRange.span * stage1Weight * (p / 100)),
         ),
         stepText: progressRange.stepText,
+        evaluated,
+        elapsedMs: Math.max(0, Math.round(nowMs() - startTimeMs)),
       });
     },
   });
@@ -324,7 +328,7 @@ function* runSingleReservePass(
     runtimeProfile,
     startTimeMs,
     seedTopResults: progressRange.seedTopResults,
-    onProgress: (p) => {
+    onProgress: (p, evaluated) => {
       req.onProgress?.({
         phase: progressRange.stage2Phase
           ? progressRange.stage2Phase(p)
@@ -339,6 +343,8 @@ function* runSingleReservePass(
           ),
         ),
         stepText: progressRange.stepText,
+        evaluated,
+        elapsedMs: Math.max(0, Math.round(nowMs() - startTimeMs)),
       });
     },
     onPartial:

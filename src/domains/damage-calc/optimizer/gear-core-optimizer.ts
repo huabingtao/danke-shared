@@ -101,7 +101,7 @@ export interface OptimizeRequest {
   topN?: number;
   generateCurve?: boolean;
   curveMaxCores?: number;
-  onProgress?: (percent: number, stageText?: string) => void;
+  onProgress?: (percent: number, stageText?: string, evaluated?: number) => void;
 }
 
 export interface OptimizeResponse {
@@ -986,7 +986,7 @@ function* optimizeGearCoreGenerator(
     const ratio = processedCombos / totalCombosEstimate;
     if (ratio - 0.02 > lastProgress) {
       lastProgress = ratio;
-      req.onProgress(Math.min(99, Math.round(ratio * 100)), '正在进行核心与神炼方案对比');
+      req.onProgress(Math.min(99, Math.round(ratio * 100)), '正在进行核心与神炼方案对比', processedCombos);
     }
   };
 
@@ -2077,16 +2077,26 @@ function* optimizeGearCoreGenerator(
     };
     collectGroupCombos(0);
 
-    let progressRatio = 0;
+    const PREP_WEIGHT = 0.35;
+    let prepProgressRatio = 0;
+    let searchProgressRatio = 0;
     let lastReportedPct = 0;
-    const reportBnbProgress = (stage: string) => {
+    let lastReportedEvaluated = 0;
+    const reportBnbProgress = (stage: string, extraSearchShare = 0) => {
       if (!req.onProgress) return;
-      const pct = Math.min(99, Math.round(progressRatio * 100));
-      if (pct > lastReportedPct) {
-        lastReportedPct = pct;
-        req.onProgress(pct, stage);
+      const totalRatio =
+        PREP_WEIGHT * Math.min(1, prepProgressRatio) +
+        (1 - PREP_WEIGHT) * Math.min(1, searchProgressRatio + extraSearchShare);
+      const pct = Math.min(99, Math.max(5, Math.round(totalRatio * 100)));
+      const evalCount =
+        evaluatedStates > 0 ? evaluatedStates : processedCombos > 0 ? processedCombos : 0;
+      if (pct > lastReportedPct || evalCount - lastReportedEvaluated >= 2048) {
+        if (pct > lastReportedPct) lastReportedPct = pct;
+        lastReportedEvaluated = evalCount;
+        req.onProgress(lastReportedPct, stage, evalCount > 0 ? evalCount : undefined);
       }
     };
+    reportBnbProgress('正在构建核心与神炼上界模型');
 
     const chosenLeaf = new Int32Array(slotCount);
     const cfpEqual = (a: number, b: number, hasTwinLance: boolean): boolean => {
@@ -2167,6 +2177,22 @@ function* optimizeGearCoreGenerator(
           )
         : 0;
 
+      if (linearBound) {
+        let firstDual = initVal;
+        for (let s = 0; s < slotCount; s++) {
+          let m1 = -Infinity;
+          const list = itemsBySlot[s];
+          for (let i = 0; i < list.length; i++) {
+            if (list[i].value > m1) m1 = list[i].value;
+          }
+          firstDual += m1;
+        }
+        // 无损早剪：首轮拉格朗日松弛对偶上界已低于已证 Top-N 下界 floorT，直接跳过二次线性化与 3 张背包 DP 表构造
+        if (firstDual < floorT) {
+          return null;
+        }
+      }
+
       // 二次切点收紧：以拉格朗日原问题最优解作为新切点重新线性化，在不损失任何数学严格性的前提下将对数凹性间隙压缩 5x~20x
       if (cert && linearBound) {
         const refinedMid = new Int32Array(slotCount);
@@ -2221,6 +2247,9 @@ function* optimizeGearCoreGenerator(
             }
             oldDual += m1;
             newDual += m2;
+          }
+          if (Math.min(oldDual, newDual) < floorT) {
+            return null;
           }
           if (newDual < oldDual) {
             linearBound = refinedBound;
@@ -2339,6 +2368,10 @@ function* optimizeGearCoreGenerator(
         }
       }
 
+      if (linearBound && initVal + rootRem.value < floorT) {
+        return null;
+      }
+
       const dpR = linearBound
         ? buildKnapsackSuffixDP(orderedLists, 'r', bnbMinCores, targetRelicCores, false)
         : undefined;
@@ -2365,6 +2398,9 @@ function* optimizeGearCoreGenerator(
         const dC = dpC?.[0]?.[0];
         if (dC !== undefined && dC < ub) ub = dC;
         rootUb = initVal + ub;
+        if (rootUb < floorT) {
+          return null;
+        }
       }
 
       return {
@@ -2388,6 +2424,7 @@ function* optimizeGearCoreGenerator(
     };
 
     const preparedSubproblems: PreparedSubproblem[] = [];
+    let prepYieldTick = 0;
 
     for (let gi = 0; gi < groupCombos.length; gi++) {
       const rawGroupTuple = groupCombos[gi];
@@ -2406,7 +2443,9 @@ function* optimizeGearCoreGenerator(
       });
       const totalMaxCores = rawMaxCores.reduce((a, b) => a + b, 0);
       if (totalMaxCores < bnbMinCores) {
-        progressRatio += comboShare;
+        prepProgressRatio += comboShare;
+        searchProgressRatio += comboShare;
+        reportBnbProgress('正在构建核心与神炼上界模型');
         continue;
       }
 
@@ -2417,7 +2456,9 @@ function* optimizeGearCoreGenerator(
         return g.filter((idx) => slotCands[s][idx].cores >= minSlotC);
       });
       if (groupTuple.some((g) => g.length === 0)) {
-        progressRatio += comboShare;
+        prepProgressRatio += comboShare;
+        searchProgressRatio += comboShare;
+        reportBnbProgress('正在构建核心与神炼上界模型');
         continue;
       }
       const slotMaxCores = groupTuple.map((g, s) => {
@@ -2462,14 +2503,21 @@ function* optimizeGearCoreGenerator(
       for (let ci = 0; ci < cfpIntervals.length; ci++) {
         const [cLo, cHi] = cfpIntervals[ci];
         const sub = prepareOneSubproblem(groupTuple, slotMaxCores, cLo, cHi, intervalShare, 0);
+        prepProgressRatio += intervalShare;
         if (sub) {
           preparedSubproblems.push(sub);
         } else {
-          progressRatio += intervalShare;
+          searchProgressRatio += intervalShare;
+        }
+        reportBnbProgress('正在构建核心与神炼上界模型');
+        if (!syncMode && (++prepYieldTick & 3) === 0) {
+          yield;
         }
       }
       if (!syncMode) yield;
     }
+    prepProgressRatio = 1;
+    reportBnbProgress('正在进行核心与神炼精确寻优');
 
     // 全局 Best-First 队列：先探索上界最高的子问题；若因 lme2 负属性跨零导致间隙 > 0.30，则按神炼星级/单槽区间无损二分收紧
     const sortQueueDesc = () => {
@@ -2484,7 +2532,7 @@ function* optimizeGearCoreGenerator(
     while (preparedSubproblems.length > 0) {
       const sub = preparedSubproblems.shift()!;
       if (sub.hasBound && sub.rootUb < floorT) {
-        progressRatio += sub.share;
+        searchProgressRatio += sub.share;
         reportBnbProgress('正在进行核心与神炼精确寻优');
         continue;
       }
@@ -2537,20 +2585,23 @@ function* optimizeGearCoreGenerator(
             );
           };
           const childL = makeChild(leftG);
+          const leftTotalShare = sub.share * (leftG.length / origG.length);
+          const rightTotalShare = sub.share - leftTotalShare;
           const childR = makeChild(rightG);
           let pushed = false;
           if (childL && (!childL.hasBound || childL.rootUb >= floorT)) {
             preparedSubproblems.push(childL);
             pushed = true;
-          } else if (childL) {
-            progressRatio += childL.share;
+          } else {
+            searchProgressRatio += leftTotalShare;
           }
           if (childR && (!childR.hasBound || childR.rootUb >= floorT)) {
             preparedSubproblems.push(childR);
             pushed = true;
-          } else if (childR) {
-            progressRatio += childR.share;
+          } else {
+            searchProgressRatio += rightTotalShare;
           }
+          reportBnbProgress('正在进行核心与神炼精确寻优');
           if (pushed) sortQueueDesc();
           if (!syncMode) yield;
           continue;
@@ -2669,18 +2720,83 @@ function* optimizeGearCoreGenerator(
         }
       };
 
-      const rootSlot = order[0];
-      const rootList = orderedLists[0];
-      const nextMaxVal = suf[1].value;
-      for (let i = 0; i < rootList.length; i++) {
-        const it = rootList[i];
-        if (hasBound && initVal + it.value + nextMaxVal < floorT) break;
-        chosenLeaf[rootSlot] = it.j;
-        dfsInner(1, initVal + it.value, it.r, it.x, it.c, it.e, it.v, it.forge);
-        if (!syncMode) yield;
+      function* dfsBnbOuter(
+        depth: number,
+        valAcc: number,
+        usedR: number,
+        usedX: number,
+        usedC: number,
+        usedE: number,
+        usedV: number,
+        usedForge: number,
+        branchShare: number,
+        doneBefore: number,
+      ): Generator<void, number, void> {
+        if (syncMode || depth >= 2 || depth >= slotCount - 1) {
+          dfsInner(depth, valAcc, usedR, usedX, usedC, usedE, usedV, usedForge);
+          const after = doneBefore + branchShare;
+          reportBnbProgress('正在进行核心与神炼精确寻优', after);
+          if (!syncMode) yield;
+          return after;
+        }
+        const rem = suf[depth];
+        if (
+          usedR + rem.r > targetRelicCores ||
+          usedR + rem.R < bnbMinCores ||
+          usedX + rem.x > targetTransmuteCores ||
+          usedR + usedX + rem.r + rem.x > effectiveMaxTotal ||
+          usedC + rem.c > cHi ||
+          usedC + rem.C < cLo ||
+          (minTransmuteCores > 0 && usedX + rem.X < minTransmuteCores) ||
+          (hasLimitE && usedE > limitE) ||
+          (hasLimitV && usedV > limitV) ||
+          (hasLimitC && usedForge > limitC)
+        ) {
+          return doneBefore + branchShare;
+        }
+        if (hasBound) {
+          let ub = rem.value;
+          const dR = dpR?.[depth]?.[usedR];
+          if (dR !== undefined && dR < ub) ub = dR;
+          const dX = dpX?.[depth]?.[usedX];
+          if (dX !== undefined && dX < ub) ub = dX;
+          const dC = dpC?.[depth]?.[usedC];
+          if (dC !== undefined && dC < ub) ub = dC;
+          if (valAcc + ub < floorT) return doneBefore + branchShare;
+        }
+        const slotPos = order[depth];
+        const list = orderedLists[depth];
+        if (list.length === 0) return doneBefore + branchShare;
+        const nextMaxVal = suf[depth + 1].value;
+        const childShare = branchShare / list.length;
+        let curDone = doneBefore;
+        for (let i = 0; i < list.length; i++) {
+          const it = list[i];
+          if (hasBound && valAcc + it.value + nextMaxVal < floorT) {
+            curDone = doneBefore + branchShare;
+            reportBnbProgress('正在进行核心与神炼精确寻优', curDone);
+            break;
+          }
+          chosenLeaf[slotPos] = it.j;
+          curDone = yield* dfsBnbOuter(
+            depth + 1,
+            valAcc + it.value,
+            usedR + it.r,
+            usedX + it.x,
+            usedC + it.c,
+            usedE + it.e,
+            usedV + it.v,
+            usedForge + it.forge,
+            childShare,
+            curDone,
+          );
+        }
+        return doneBefore + branchShare;
       }
 
-      progressRatio += sub.share;
+      yield* dfsBnbOuter(0, initVal, 0, 0, 0, 0, 0, 0, sub.share, 0);
+
+      searchProgressRatio += sub.share;
       reportBnbProgress('正在进行核心与神炼精确寻优');
       if (!syncMode) yield;
     }
@@ -3209,7 +3325,7 @@ function* optimizeGearCoreGenerator(
   }
 
   if (req.onProgress) {
-    req.onProgress(100, '正在生成推荐配装');
+    req.onProgress(100, '正在生成推荐配装', processedCombos > 0 ? processedCombos : undefined);
   }
 
   return {

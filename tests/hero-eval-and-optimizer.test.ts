@@ -541,4 +541,71 @@ describe('Survivor Optimizer Constraints & Performance', () => {
     expect(fastRes!.topBuilds[0].awakeningCoresUsed).toBeLessThanOrEqual(134);
     expect(normalRes!.topBuilds[0].awakeningCoresUsed).toBeLessThanOrEqual(134);
   });
+
+  it('never resets unlocked S heroes below 1★ (even in Matrix mode)', async () => {
+    const loadout = createDefaultLoadout();
+    const sv = createDefaultSurvivorState();
+    // 已解锁全部 6 名 S 特工（至少 1★），且开启 Matrix 模式，确保优化后无人回退至 0★
+    sv.stars['Master Yang'] = 5;
+    sv.stars.Joey = 5;
+    sv.stars.Metalia = 5;
+    sv.stars.Taloxa = 7;
+    sv.stars.Elaine = 7;
+    sv.stars.Venato = 7;
+    sv.matrixCores = 175;
+    const techPresets = createDefaultTechPresets();
+    const baseContext = buildCombatContextWithTechs({
+      context: {
+        atkBase: 120000,
+        atkFinal: 10000,
+        baseCritRate: 0,
+        baseCritDamage: 200,
+        baseSkillDamage: 0,
+        baseShieldDamage: 0,
+        baseVulnerability: 0,
+        equipLevel: 230,
+        ultimateInfiniteSourceStars: 0,
+        gravitySingularityStars: 0,
+        redCollectibleSetsActive: false,
+        gameMode: 'lme',
+        calcMode: 'damage',
+      },
+      techPreset: 'A',
+      techPresets,
+      skills: createDefaultSkillsState(techPresets.A),
+      survivors: sv,
+    });
+
+    const res = await runSurvivorOptimizerAsync({
+      loadout,
+      baseContext,
+      currentStars: sv.stars,
+      currentSynergyEnabled: true,
+      currentSynergyLevel: 25,
+      currentMainId: 'Venato',
+      currentLeftSynergyId: 'Metalia',
+      currentRightSynergyId: 'Taloxa',
+      currentTeamworkIds: ['Taloxa', 'Elaine'],
+      currentMatrixCores: 175,
+      totalAwakeningCores: 80,
+      remainSShards: 0,
+      remainSpShards: 0,
+      minHarmonyLevel: 0,
+      maxHarmonyLevel: 50,
+      matrixCoresBudget: 0,
+      mainPool: ['Venato', 'Taloxa'],
+      synergyPool: ['Metalia', 'Taloxa', 'Elaine', 'Master Yang', 'Joey'],
+      teamworkPool: ['Taloxa', 'Elaine'],
+      topN: 3,
+      speedMode: 'fast',
+    });
+
+    expect(res).not.toBeNull();
+    expect(res!.topBuilds.length).toBeGreaterThan(0);
+    for (const b of res!.topBuilds) {
+      for (const sId of ['Master Yang', 'Joey', 'Metalia', 'Taloxa', 'Elaine', 'Venato'] as const) {
+        expect(b.stars[sId]).toBeGreaterThanOrEqual(1);
+      }
+    }
+  });
 });

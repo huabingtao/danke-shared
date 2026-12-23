@@ -64,6 +64,13 @@ function packStatsMap(stats: PartialHeroStats | undefined): PackedStats {
   };
 }
 
+function subPacked(buf: Float64Array, p: PackedStats): void {
+  const { idx, val } = p;
+  for (let i = 0; i < idx.length; i++) {
+    buf[idx[i]] -= val[i];
+  }
+}
+
 function addPacked(buf: Float64Array, p: PackedStats): void {
   const { idx, val } = p;
   for (let i = 0; i < idx.length; i++) {
@@ -198,7 +205,7 @@ export interface FastHeroEvaluator {
     vulStars: number,
     spCount: number,
     nezhaStars: number,
-    benchIdxList: readonly number[],
+    benchIdxList: ArrayLike<number>,
     benchLen: number,
     mainIsVenato: boolean,
     synergyLevel: number,
@@ -206,6 +213,7 @@ export interface FastHeroEvaluator {
     harmonyPackedL: PackedStats,
     harmonyPackedR: PackedStats,
     harmonyMilestones: PackedStats,
+    benchPrevStars?: ArrayLike<number>,
   ): number;
   /**
    * 仅填充除 Donatello/Vulcan/spBench/harmony/synergy/matrix 外的英雄基座属性到 outBuf
@@ -553,7 +561,7 @@ export function createFastHeroEvaluator(params: {
     vulStars: number,
     spCount: number,
     nezhaStars: number,
-    benchIdxList: readonly number[],
+    benchIdxList: ArrayLike<number>,
     benchLen: number,
     mainIsVenato: boolean,
     synergyLevel: number,
@@ -561,6 +569,7 @@ export function createFastHeroEvaluator(params: {
     harmonyPackedL: PackedStats,
     harmonyPackedR: PackedStats,
     harmonyMilestones: PackedStats,
+    benchPrevStars?: ArrayLike<number>,
   ): number => {
     heroBuf.set(hBaseBuf);
     let post = basePost;
@@ -570,7 +579,13 @@ export function createFastHeroEvaluator(params: {
       post |= dv.post;
     }
     for (let i = 0; i < benchLen; i++) {
-      const seg = getHeroSegment(benchIdxList[i], 5, 0);
+      const bIdx = benchIdxList[i];
+      const prevSt = benchPrevStars ? benchPrevStars[i] : 0;
+      if (prevSt > 0) {
+        const oldSeg = getHeroSegment(bIdx, prevSt, 0);
+        subPacked(heroBuf, oldSeg.packed);
+      }
+      const seg = getHeroSegment(bIdx, 5, 0);
       addPacked(heroBuf, seg.packed);
     }
     applyPostProcess(heroBuf, post, nezhaStars);

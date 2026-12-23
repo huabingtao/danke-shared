@@ -657,7 +657,7 @@ export function useTechOptimizeController({
     setRunning(true);
     setErrorText('');
     setSelectedIdx(0);
-    setProgress({ phase: 'fodder', percent: 0, phasePercent: 0 });
+    setProgress({ phase: 'fodder', percent: 2, phasePercent: 2, elapsedMs: 0 });
 
     // 先让出主线程一帧，确保 Taro/React 立即完成计算中界面的渲染，避免被后续同步计算阻塞
     await new Promise<void>((resolve) => setTimeout(resolve, 16));
@@ -701,17 +701,18 @@ export function useTechOptimizeController({
           chips: effective.chips,
           activeSkillLimit: effectiveSkillLimit,
           skillsMap: filteredSkillsMap,
-          speedMode: 'normal',
+          speedMode: platform.runtimeProfile === 'miniapp' ? 'fast' : 'normal',
           strategy: 'optimize',
           fodderStrategy: 'smart',
           topN: 5,
           runtimeProfile: platform.runtimeProfile,
           onProgress: (p) => {
             if (runIdRef.current !== runId) return;
-            const key = `${p.phase}|${p.stepText ?? ''}|${p.percent}`;
+            const evalBucket = Math.floor((p.evaluated ?? 0) / 512);
+            const key = `${p.phase}|${p.stepText ?? ''}|${p.percent}|${evalBucket}`;
             if (key === lastProgressKey) return;
             const now = Date.now();
-            if (p.percent < 100 && now - lastProgressEmitMs < 180) return;
+            if (p.percent < 100 && now - lastProgressEmitMs < 90) return;
             lastProgressEmitMs = now;
             lastProgressKey = key;
             setProgress(p);
