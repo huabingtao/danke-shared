@@ -1242,9 +1242,7 @@ export function createFastTechEvaluator(
   const lmeMultConst =
     baseRt.gameMode === 'lme1' || baseRt.gameMode === 'lme'
       ? equipBaseBuf[STAT_INDEX.lme1Damage] / 100 + 1
-      : baseRt.gameMode === 'lme2'
-        ? equipBaseBuf[STAT_INDEX.lme2Damage] / 100 + 1
-        : 1;
+      : 1;
 
   const constBaseMult =
     atkFactor *

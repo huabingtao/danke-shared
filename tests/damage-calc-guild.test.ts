@@ -105,7 +105,7 @@ describe('guild-database & damage-calc guild integration', () => {
     expect(
       evaluateDamageSnapshot(base.loadout, fullLme2Ctx).damage /
         evaluateDamageSnapshot(base.loadout, noLme2Ctx).damage,
-    ).toBeCloseTo(3.5, 6);
+    ).toBeCloseTo(1, 6);
 
     const noLme1Lme2Ctx = buildCombatContextWithTechs({
       ...base,

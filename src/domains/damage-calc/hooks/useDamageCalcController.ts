@@ -340,9 +340,14 @@ export function useDamageCalcController({
     ).stats;
     const svSyncRate = svStats.xenoSyncRate ?? 0;
     const hasJudgmentNeck = state.loadout.Necklace?.gearId === 'Judgment Necklace';
+    const lmeXenoResDmg =
+      evalContext.gameMode === 'lme2'
+        ? (evalContext.accountProfile?.lmeStatsOverrides?.xenoResDamage ?? 0)
+        : 0;
     const heroXenoResDamage =
       (svStats.xenoResDamage ?? 0) +
-      (svStats.elaineXenoResDamage ?? 0) * (hasJudgmentNeck ? 1.2 : 1);
+      (svStats.elaineXenoResDamage ?? 0) * (hasJudgmentNeck ? 1.2 : 1) +
+      lmeXenoResDmg;
     return calcXenoPetSkillPanelSummary(
       state.pets,
       (dreamsGold3 ? 10 : 0) + svSyncRate,

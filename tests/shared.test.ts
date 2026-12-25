@@ -71,6 +71,47 @@ describe('@danke/shared config resolution', () => {
   it('parses invalid domain maps safely to empty object', () => {
     expect(parseDomainOriginMap('{broken-json')).toEqual({});
   });
+
+  it('resolves assets origin using NEXT_PUBLIC_ASSETS_ORIGIN_MAP without hardcoding', () => {
+    const mapJson = JSON.stringify({
+      'example.top': 'https://assets.example.top',
+      'wiki.example.com': 'https://assets.wiki.example.com',
+    });
+    expect(
+      resolveAssetsBase({
+        isServer: false,
+        hostname: 'admin.wiki.example.com',
+        env: {
+          NEXT_PUBLIC_ASSETS_ORIGIN_MAP: mapJson,
+          NEXT_PUBLIC_ASSETS_BASE_URL: 'https://assets.example.top/',
+        },
+      }),
+    ).toBe('https://assets.wiki.example.com');
+
+    expect(
+      resolveAssetsBase({
+        isServer: false,
+        hostname: 'localhost',
+        env: {
+          NEXT_PUBLIC_ASSETS_ORIGIN_MAP: mapJson,
+          NEXT_PUBLIC_ASSETS_BASE_URL: 'https://assets.example.top/',
+        },
+      }),
+    ).toBe('https://assets.example.top');
+
+    expect(
+      resolveAssetsBase({
+        isServer: true,
+        hostname: 'admin.wiki.example.com',
+        env: {
+          NEXT_PUBLIC_ASSETS_ORIGIN_MAP: mapJson,
+          NEXT_PUBLIC_ASSETS_BASE_URL: 'https://assets.example.top/',
+        },
+      }),
+    ).toBe('https://assets.example.top');
+
+    expect(resolveAssetsBase({ isServer: false, hostname: 'unknown.test', env: {} })).toBe('');
+  });
 });
 
 describe('@danke/shared asset icon resolution', () => {

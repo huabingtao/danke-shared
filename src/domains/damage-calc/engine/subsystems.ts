@@ -324,8 +324,11 @@ export function resolveCombatRuntime(
   let xenoResMultDeltaEvolved = 0;
   if (profile?.xenoPets) {
     const elaineResDmg = survivorAgg.stats.elaineXenoResDamage ?? 0;
-    const heroResDmgBase = (survivorAgg.stats.xenoResDamage ?? 0) + elaineResDmg;
-    const heroResDmgEvolved = (survivorAgg.stats.xenoResDamage ?? 0) + elaineResDmg * 1.2;
+    const lmeXenoResDmg =
+      gameMode === 'lme2' ? (profile.lmeStatsOverrides?.xenoResDamage ?? 0) : 0;
+    const heroResDmgBase = (survivorAgg.stats.xenoResDamage ?? 0) + elaineResDmg + lmeXenoResDmg;
+    const heroResDmgEvolved =
+      (survivorAgg.stats.xenoResDamage ?? 0) + elaineResDmg * 1.2 + lmeXenoResDmg;
     const externalSyncRate =
       (survivorAgg.stats.xenoSyncRate ?? 0) +
       (collectibleAgg.stats.xenoSyncRate ?? 0);

@@ -102,11 +102,32 @@ export function resolveCoreApiBase(options: CoreApiResolveOptions = {}): string 
   return `${protocol}//${hostname || 'localhost'}:${corePort}`;
 }
 
-export function resolveAssetsBase(options: { env?: EnvMap; explicitBaseUrl?: string } = {}): string {
+export interface AssetsResolveOptions {
+  isServer?: boolean;
+  hostname?: string;
+  explicitBaseUrl?: string;
+  domainMap?: Record<string, string>;
+  env?: EnvMap;
+}
+
+export function resolveAssetsBase(options: AssetsResolveOptions = {}): string {
   if (options.explicitBaseUrl && options.explicitBaseUrl.trim()) {
     return options.explicitBaseUrl.trim().replace(/\/+$/, '');
   }
   const env = options.env ?? getDefaultEnv();
+  const isServer = options.isServer ?? typeof window === 'undefined';
+  if (!isServer) {
+    const hostname =
+      options.hostname ??
+      (typeof window !== 'undefined' ? window.location?.hostname || '' : '');
+    const domainMap =
+      options.domainMap ??
+      parseDomainOriginMap(env.NEXT_PUBLIC_ASSETS_ORIGIN_MAP);
+    const mappedOrigin = matchDomainOrigin(hostname, domainMap);
+    if (mappedOrigin) {
+      return mappedOrigin;
+    }
+  }
   return (env.NEXT_PUBLIC_ASSETS_BASE_URL || env.ASSETS_BASE_URL || '')
     .trim()
     .replace(/\/+$/, '');

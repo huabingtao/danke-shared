@@ -116,12 +116,12 @@ export const CORE_GEAR_SET_MEMBERS = {
   heirloom: COLLECTIBLE_SETS['Erudite Heirloom'].collectibles,
 } as const;
 
-// ==================== 自定义收藏组（4 组） ====================
+// ==================== 自定义收藏组（5 组，1:1 对齐 SIO） ====================
 export interface CustomSetDefinition {
-  index: 0 | 1 | 2 | 3;
+  index: 0 | 1 | 2 | 3 | 4;
   nameZh: string;
   size: number;
-  /** 当前游戏版本可升级的强化等级上限（第 4 组预计 2027-01 开放，目前为 0） */
+  /** 当前游戏版本可升级的强化等级上限（第 5 组目前无 advanced 强化槽，上限为 0） */
   maxLevel: number;
   /** 按组内传说红品数量（1..size）累计加成 */
   legend: Record<number, StatMap>;
@@ -133,7 +133,8 @@ export const CUSTOM_SET_DEFINITIONS: readonly CustomSetDefinition[] = [
   {"index":0,"nameZh":"自定义收藏组 1","size":4,"maxLevel":4,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600}},"advanced":{"5":{"critDamage":20,"atkFinal":3000},"12":{"skillDamage":20,"atkFinal":6500},"24":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":14500},"36":{"critDamage":40,"atkFinal":22000}}},
   {"index":1,"nameZh":"自定义收藏组 2","size":8,"maxLevel":8,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600},"5":{"skillDamage":30,"atkFinal":8000},"6":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":16000},"7":{"critDamage":30,"atkFinal":32000},"8":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":64000}},"advanced":{"5":{"critDamage":20,"atkFinal":3000},"12":{"skillDamage":20,"atkFinal":6500},"24":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":14500},"36":{"critDamage":40,"atkFinal":22000},"50":{"atkFinal":32000},"60":{"poisoned":15,"weakened":15,"chilled":15,"atkFinal":36000},"70":{"skillDamage":40,"atkFinal":39500},"80":{"poisoned":25,"weakened":25,"chilled":25,"damageBoss":20,"atkFinal":65000}}},
   {"index":2,"nameZh":"自定义收藏组 3","size":8,"maxLevel":8,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600},"5":{"skillDamage":30},"6":{"poisoned":10,"weakened":10,"chilled":10},"7":{"critDamage":30},"8":{"poisoned":10,"weakened":10,"chilled":10}},"advanced":{"5":{"critDamage":20,"atkFinal":3000},"12":{"skillDamage":20,"atkFinal":6500},"24":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":14500},"36":{"critDamage":40,"atkFinal":22000},"50":{"atkFinal":32000},"60":{"poisoned":15,"weakened":15,"chilled":15,"atkFinal":36000},"70":{"skillDamage":40,"atkFinal":39500},"80":{"poisoned":25,"weakened":25,"chilled":25,"damageBoss":20,"atkFinal":65000}}},
-  {"index":3,"nameZh":"自定义收藏组 4","size":8,"maxLevel":0,"legend":{"1":{"critDamage":10},"2":{"skillDamage":10},"3":{"critDamage":15},"4":{"poisoned":5,"weakened":5,"chilled":5},"5":{"skillDamage":30},"6":{"poisoned":10,"weakened":10,"chilled":10},"7":{"critDamage":30},"8":{"poisoned":10,"weakened":10,"chilled":10}},"advanced":{"5":{"critDamage":20},"12":{"skillDamage":20},"24":{"poisoned":10,"weakened":10,"chilled":10},"36":{"critDamage":40},"50":{},"60":{"poisoned":15,"weakened":15,"chilled":15},"70":{"skillDamage":40},"80":{"poisoned":25,"weakened":25,"chilled":25,"damageBoss":20}}},
+  {"index":3,"nameZh":"自定义收藏组 4","size":8,"maxLevel":8,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600},"5":{"skillDamage":30,"atkFinal":8000},"6":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":16000},"7":{"critDamage":30,"atkFinal":32000},"8":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":64000}},"advanced":{"5":{"critDamage":20,"atkFinal":3000},"12":{"skillDamage":20,"atkFinal":6500},"24":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":14500},"36":{"critDamage":40,"atkFinal":22000},"50":{"atkFinal":32000},"60":{"poisoned":15,"weakened":15,"chilled":15,"atkFinal":36000},"70":{"skillDamage":40,"atkFinal":39500},"80":{"poisoned":25,"weakened":25,"chilled":25,"damageBoss":20,"atkFinal":65000}}},
+  {"index":4,"nameZh":"自定义收藏组 5","size":8,"maxLevel":0,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600},"5":{"skillDamage":30,"atkFinal":8000},"6":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":16000},"7":{"critDamage":30,"atkFinal":32000},"8":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":64000}},"advanced":{}},
 ];
 
 // ==================== 装备专属收藏品与套装静态联动表 ====================

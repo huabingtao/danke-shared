@@ -302,8 +302,10 @@ function* petOptimizerGenerator(
     }
   }
   const elaineResDmg = baseBuf[STAT_INDEX.elaineXenoResDamage] ?? 0;
+  const lmeXenoResDmg =
+    req.context.gameMode === 'lme2' ? (profile?.lmeStatsOverrides?.xenoResDamage ?? 0) : 0;
   const heroResDmgForNeck =
-    (baseBuf[STAT_INDEX.xenoResDamage] ?? 0) + elaineResDmg * (isSSNeck ? 1.2 : 1);
+    (baseBuf[STAT_INDEX.xenoResDamage] ?? 0) + elaineResDmg * (isSSNeck ? 1.2 : 1) + lmeXenoResDmg;
 
   let aprilSplinterSync = 0;
   if (profile?.heroes) {

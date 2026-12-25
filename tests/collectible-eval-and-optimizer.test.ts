@@ -70,9 +70,10 @@ describe('Collectibles Database & Assets Integrity', () => {
     expect(EPIC_COLLECTIBLE_IDS).toHaveLength(40);
     expect(NORMAL_COLLECTIBLE_IDS).toHaveLength(78);
     expect(COLLECTIBLE_SET_IDS).toHaveLength(39);
-    expect(CUSTOM_SET_DEFINITIONS).toHaveLength(4);
+    expect(CUSTOM_SET_DEFINITIONS).toHaveLength(5);
     expect(CUSTOM_SET_DEFINITIONS.map((d) => [d.size, d.maxLevel])).toEqual([
       [4, 4],
+      [8, 8],
       [8, 8],
       [8, 8],
       [8, 0],
@@ -290,7 +291,7 @@ describe('Collectibles SIO 1:1 Evaluation Parity', () => {
     expect(loaded.context.atkBase).toBe(333333);
     expect(loaded.collapsed.survivors).toBe(true);
     expect(loaded.collectibles.stars['Ultimate Infinite Source']).toBe(0);
-    expect(loaded.collectibles.customSets).toHaveLength(4);
+    expect(loaded.collectibles.customSets).toHaveLength(5);
     expect(loaded.collectibles.customSets[0].collectibles).toHaveLength(4);
     expect(loaded.collectibles.customSets[1].collectibles).toHaveLength(8);
   });

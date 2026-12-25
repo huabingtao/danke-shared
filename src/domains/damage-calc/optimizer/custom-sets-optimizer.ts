@@ -43,7 +43,7 @@ export interface CustomSetSlotState {
 }
 
 export interface CustomSetDiffEntry {
-  setIndex: 0 | 1 | 2 | 3;
+  setIndex: 0 | 1 | 2 | 3 | 4;
   before: string[];
   after: string[];
   levelFrom: number;
@@ -353,20 +353,21 @@ function finalizeMinimalChurnPlacement(
   plan: readonly { depth: number; level: number; upgraders: string[] }[],
   pool: readonly CollectibleId[],
 ): CustomSetSlotState[] {
+  const setCount = CUSTOM_SET_DEFINITIONS.length;
   const used = new Set<string>();
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < setCount; i++) {
     for (const c of plan[i].upgraders) used.add(c);
   }
 
   const plainCap = (idx: number) => Math.max(0, plan[idx].depth - plan[idx].level);
-  const plains: string[][] = [[], [], [], []];
+  const plains: string[][] = Array.from({ length: setCount }, () => []);
 
   const remainingLegends = new Set<string>();
   for (const c of pool) {
     if (LEGEND_COLLECTIBLE_SET.has(c) && !used.has(c)) remainingLegends.add(c);
   }
   let totalPlainNeeded = 0;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < setCount; i++) {
     totalPlainNeeded += plainCap(i);
     for (const c of baselineSets[i]?.collectibles ?? []) {
       if (c && c !== COLLECTIBLE_NONE && LEGEND_COLLECTIBLE_SET.has(c) && !used.has(c)) {
@@ -377,7 +378,7 @@ function finalizeMinimalChurnPlacement(
 
   // 若红品不够填满全部普通槽，优先沿用原普通槽中的金品
   let nonLegendQuota = Math.max(0, totalPlainNeeded - remainingLegends.size);
-  for (let i = 0; i < 4 && nonLegendQuota > 0; i++) {
+  for (let i = 0; i < setCount && nonLegendQuota > 0; i++) {
     for (const c of baselineSets[i]?.collectibles ?? []) {
       if (nonLegendQuota <= 0 || plains[i].length >= plainCap(i)) break;
       if (
@@ -395,7 +396,7 @@ function finalizeMinimalChurnPlacement(
   }
 
   // 沿用原普通槽中的红品
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < setCount; i++) {
     for (const c of baselineSets[i]?.collectibles ?? []) {
       if (plains[i].length >= plainCap(i)) break;
       if (
@@ -414,7 +415,7 @@ function finalizeMinimalChurnPlacement(
   // 补齐剩余普通槽（红品优先）
   const leftover = pool.filter((c) => !used.has(c));
   let ptr = 0;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < setCount; i++) {
     const cap = plainCap(i);
     while (plains[i].length < cap && ptr < leftover.length) {
       const next = leftover[ptr++];
@@ -487,10 +488,11 @@ function optimizePlacementForStructure(
 
   const orderedPool = rng ? shuffleWithRng(pool, rng) : pool.slice().sort(cmpItem);
   const picked = new Set<string>();
-  const buckets: string[][] = [[], [], [], []];
+  const setCount = CUSTOM_SET_DEFINITIONS.length;
+  const buckets: string[][] = Array.from({ length: setCount }, () => []);
 
   if (!rng) {
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < setCount; i++) {
       const cols = baselineSets[i]?.collectibles ?? [];
       for (let j = 0; j < cols.length && buckets[i].length < structure[i].depth; j++) {
         const c = cols[j];
@@ -503,7 +505,7 @@ function optimizePlacementForStructure(
   }
 
   let ptr = 0;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < setCount; i++) {
     while (buckets[i].length < structure[i].depth && ptr < orderedPool.length) {
       const c = orderedPool[ptr++];
       if (!picked.has(c)) {
@@ -527,9 +529,9 @@ function optimizePlacementForStructure(
     return s;
   });
 
-  const upgraders: string[][] = [[], [], [], []];
-  const plains: string[][] = [[], [], [], []];
-  for (let i = 0; i < 4; i++) {
+  const upgraders: string[][] = Array.from({ length: setCount }, () => []);
+  const plains: string[][] = Array.from({ length: setCount }, () => []);
+  for (let i = 0; i < setCount; i++) {
     const sortedBucket = rng
       ? shuffleWithRng(buckets[i], rng)
       : buckets[i]
@@ -551,7 +553,7 @@ function optimizePlacementForStructure(
     let improved = false;
 
     // 邻域 1：强化槽 ↔ 未使用池
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < setCount; i++) {
       for (let j = 0; j < upgraders[i].length; j++) {
         for (let k = 0; k < unused.length; k++) {
           const prev = upgraders[i][j];
@@ -570,8 +572,8 @@ function optimizePlacementForStructure(
     }
 
     // 邻域 2：跨组强化槽互换
-    for (let i = 0; i < 4; i++) {
-      for (let j = i + 1; j < 4; j++) {
+    for (let i = 0; i < setCount; i++) {
+      for (let j = i + 1; j < setCount; j++) {
         for (let a = 0; a < upgraders[i].length; a++) {
           for (let b = 0; b < upgraders[j].length; b++) {
             const tmp = upgraders[i][a];
@@ -591,9 +593,9 @@ function optimizePlacementForStructure(
     }
 
     // 邻域 3：强化槽 ↔ 普通槽
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < setCount; i++) {
       for (let a = 0; a < upgraders[i].length; a++) {
-        for (let j = 0; j < 4; j++) {
+        for (let j = 0; j < setCount; j++) {
           for (let b = 0; b < plains[j].length; b++) {
             const uItem = upgraders[i][a];
             const pItem = plains[j][b];
@@ -659,13 +661,14 @@ export function diffCustomSets(
   const bStruct = getStructures(before);
   const aStruct = getStructures(after);
   const changes: CustomSetDiffEntry[] = [];
-  for (let i = 0; i < 4; i++) {
+  const setCount = CUSTOM_SET_DEFINITIONS.length;
+  for (let i = 0; i < setCount; i++) {
     const bCols = (before[i]?.collectibles ?? []).map((c) => c || COLLECTIBLE_NONE);
     const aCols = (after[i]?.collectibles ?? []).map((c) => c || COLLECTIBLE_NONE);
     const sameCols = bCols.length === aCols.length && bCols.every((c, idx) => c === aCols[idx]);
     if (!sameCols || bStruct[i].level !== aStruct[i].level) {
       changes.push({
-        setIndex: i as 0 | 1 | 2 | 3,
+        setIndex: i as 0 | 1 | 2 | 3 | 4,
         before: bCols,
         after: aCols,
         levelFrom: bStruct[i].level,
@@ -801,13 +804,14 @@ export async function runCustomSetsOptimizerAsync(
 
   const validStructures: EnumeratedStructure[] = [];
   const cur: SetStructure[] = [];
+  const setCount = CUSTOM_SET_DEFINITIONS.length;
   const dfs = (idx: number) => {
-    if (idx === 4) {
+    if (idx === setCount) {
       let shardsCost = 0;
       let heartsCost = 0;
       let totalDepth = 0;
       let totalLevel = 0;
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < setCount; i++) {
         shardsCost += Math.max(
           0,
           customSetsShardsForFilled(cur[i].depth) - customSetsShardsForFilled(baseStruct[i].depth),

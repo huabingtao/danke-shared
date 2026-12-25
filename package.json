@@ -20,6 +20,8 @@
     "./tidemyst/recognition": "./src/domains/tidemyst/recognition/index.ts",
     "./cores/catalog": "./src/domains/cores/catalog.ts",
     "./cores/recognition": "./src/domains/cores/recognition.ts",
+    "./ichiban": "./src/domains/ichiban/index.ts",
+    "./ichiban/recognition": "./src/domains/ichiban/recognition.ts",
     "./reminder": "./src/domains/reminder/index.ts",
     "./rank": "./src/domains/rank/index.ts",
     "./ranch": "./src/domains/ranch/index.ts",

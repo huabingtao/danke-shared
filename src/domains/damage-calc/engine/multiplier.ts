@@ -1394,8 +1394,6 @@ export function evaluateBufferExact(
 
   if (rt.gameMode === 'lme1' || rt.gameMode === 'lme') {
     result *= lme1Damage / 100 + 1;
-  } else if (rt.gameMode === 'lme2') {
-    result *= lme2Damage / 100 + 1;
   }
 
   // 双绝枪 ssMiscPath 技能权重、科技直伤与非线性被动池 (1:1 复刻 mod 923650 O() + P()：仅在 damage 模式下乘入)
@@ -2022,8 +2020,6 @@ export function evaluateBufferForBound(
   }
   if (rt.gameMode === 'lme1' || rt.gameMode === 'lme') {
     factors.push(lme1Damage / 100 + 1);
-  } else if (rt.gameMode === 'lme2') {
-    factors.push(lme2Damage / 100 + 1);
   }
 
   bound.factors = factors;

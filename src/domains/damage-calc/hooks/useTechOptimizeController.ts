@@ -739,19 +739,8 @@ export function useTechOptimizeController({
         return;
       }
 
-      if (
-        !isDowngradeOrSubset &&
-        currentBaselineScore > 0 &&
-        results[0].score <= currentBaselineScore * (1 + 1e-9)
-      ) {
-        setPreviewResults([]);
-        setStoredAppliedIdx(-1);
-        setAppliedFingerprint(null);
-        setErrorText('当前配置已是最优，未找到更好的方案');
-        return;
-      }
-
       const top5 = results.slice(0, 5);
+      setErrorText('');
       setBaselineTechSnapshot({ techs: curTechs, skills: { ...resolvedEffectiveSkills } });
       setBaselineTechPreset(state.techPreset);
       setBaselineScore(currentBaselineScore);

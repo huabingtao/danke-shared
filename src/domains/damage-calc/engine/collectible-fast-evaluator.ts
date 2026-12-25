@@ -441,8 +441,12 @@ export function createCollectibleFastEvaluator(
   const petSyncRateByMask = [0, 0, 0, 0];
   if (hasActiveXenoPet && profile?.xenoPets) {
     const survivorAgg = aggregateSurvivors(profile, skillsRecord, emptyRt.gameMode);
+    const lmeXenoResDmg =
+      emptyRt.gameMode === 'lme2' ? (profile.lmeStatsOverrides?.xenoResDamage ?? 0) : 0;
     const heroResDmg =
-      (survivorAgg.stats.xenoResDamage ?? 0) + (survivorAgg.stats.elaineXenoResDamage ?? 0);
+      (survivorAgg.stats.xenoResDamage ?? 0) +
+      (survivorAgg.stats.elaineXenoResDamage ?? 0) +
+      lmeXenoResDmg;
     const heroSyncRate = survivorAgg.stats.xenoSyncRate ?? 0;
     const twValues = profile.meta.teamwork ? Object.values(profile.meta.teamwork) : undefined;
     const petBase0 = aggregateXenoPetStats(profile.xenoPets, {

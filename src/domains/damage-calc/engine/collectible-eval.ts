@@ -147,12 +147,13 @@ function getOrderedCustomSets(
     | readonly CustomSetEntryLike[]
     | undefined,
 ): (CustomSetEntryLike | undefined)[] {
-  if (!customSets) return [undefined, undefined, undefined, undefined];
+  const count = CUSTOM_SET_DEFINITIONS.length;
+  if (!customSets) return Array<CustomSetEntryLike | undefined>(count).fill(undefined);
   if (Array.isArray(customSets)) {
-    return [customSets[0], customSets[1], customSets[2], customSets[3]];
+    return Array.from({ length: count }, (_, i) => customSets[i]);
   }
   const rec = customSets as Record<string, CustomSetEntryLike>;
-  return [rec['0'], rec['1'], rec['2'], rec['3']];
+  return Array.from({ length: count }, (_, i) => rec[String(i)]);
 }
 
 /**
