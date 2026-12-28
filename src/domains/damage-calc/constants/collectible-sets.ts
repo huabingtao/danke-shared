@@ -116,25 +116,166 @@ export const CORE_GEAR_SET_MEMBERS = {
   heirloom: COLLECTIBLE_SETS['Erudite Heirloom'].collectibles,
 } as const;
 
-// ==================== 自定义收藏组（5 组，1:1 对齐 SIO） ====================
+// ==================== 自定义收藏组（5 组，1:1 对齐游戏 5.5.0 CollectionCustomSetValue.csv / EquipFeature.csv） ====================
+export type CustomSetIndex = 0 | 1 | 2 | 3 | 4;
+
+/** 满槽后强化槽进阶词条（type=2）对应的 1~8 阶星级门槛（与 CollectionCustomSetValue.csv 一致） */
+export const CUSTOM_SET_ADVANCED_THRESHOLDS = [5, 12, 24, 36, 50, 60, 70, 80] as const;
+
 export interface CustomSetDefinition {
-  index: 0 | 1 | 2 | 3 | 4;
+  index: CustomSetIndex;
   nameZh: string;
   size: number;
-  /** 当前游戏版本可升级的强化等级上限（第 5 组目前无 advanced 强化槽，上限为 0） */
+  /** 当前游戏版本可升级的强化等级上限（第 5 组 5.5.0 暂未开放 advanced 强化槽，上限为 0） */
   maxLevel: number;
-  /** 按组内传说红品数量（1..size）累计加成 */
+  /** type=1 tier=3：按组内传说红品数量（1..size）各档加成（单档与 epic 互斥取高） */
   legend: Record<number, StatMap>;
-  /** 满槽后，按前 level 个强化槽内红品星级总和累计加成 */
+  /** type=1 tier=2：按组内史诗及以上数量（1..size）各档兜底加成（70% 终攻，用于 7 红 1 金等混搭场景） */
+  epic: Record<number, StatMap>;
+  /** type=2 tier=5：满槽后，按前 level 个强化槽内传奇红品星级总和（5/12/24/36/50/60/70/80）各档加成 */
   advanced: Record<number, StatMap>;
+  /** type=2 tier=4：满槽后，按前 level 个强化槽内史诗及以上星级总和各档兜底终攻 */
+  advancedEpic: Record<number, StatMap>;
+  /** type=2 tier=1：满槽后，按已解锁强化槽数量（1..maxLevel）各档基础终攻 */
+  advancedSlot: Record<number, StatMap>;
 }
 
+const CUSTOM_SET_8_LEGEND: Record<number, StatMap> = {
+  1: { critDamage: 10, atkFinal: 800 },
+  2: { skillDamage: 10, atkFinal: 1600 },
+  3: { critDamage: 15, atkFinal: 2400 },
+  4: { poisoned: 5, weakened: 5, chilled: 5, atkFinal: 3600 },
+  5: { skillDamage: 30, atkFinal: 8000 },
+  6: { poisoned: 10, weakened: 10, chilled: 10, atkFinal: 16000 },
+  7: { critDamage: 30, atkFinal: 32000 },
+  8: { poisoned: 10, weakened: 10, chilled: 10, atkFinal: 64000 },
+};
+
+const CUSTOM_SET_8_EPIC: Record<number, StatMap> = {
+  1: { atkFinal: 560 },
+  2: { atkFinal: 1120 },
+  3: { atkFinal: 1680 },
+  4: { atkFinal: 2520 },
+  5: { atkFinal: 5600 },
+  6: { atkFinal: 11200 },
+  7: { atkFinal: 22400 },
+  8: { atkFinal: 44800 },
+};
+
+const CUSTOM_SET_8_ADVANCED: Record<number, StatMap> = {
+  5: { critDamage: 20, atkFinal: 3000 },
+  12: { skillDamage: 20, atkFinal: 6500 },
+  24: { poisoned: 10, weakened: 10, chilled: 10, atkFinal: 14500 },
+  36: { critDamage: 40, atkFinal: 22000 },
+  50: { atkFinal: 32000 },
+  60: { poisoned: 15, weakened: 15, chilled: 15, atkFinal: 36000 },
+  70: { skillDamage: 40, atkFinal: 39500 },
+  80: { poisoned: 25, weakened: 25, chilled: 25, damageBoss: 20, atkFinal: 65000 },
+};
+
+const CUSTOM_SET_8_ADVANCED_EPIC: Record<number, StatMap> = {
+  5: { atkFinal: 2500 },
+  12: { atkFinal: 5500 },
+  24: { atkFinal: 11000 },
+  36: { atkFinal: 16500 },
+  50: { atkFinal: 24000 },
+  60: { atkFinal: 27000 },
+  70: { atkFinal: 30500 },
+  80: { atkFinal: 45800 },
+};
+
+const CUSTOM_SET_8_ADVANCED_SLOT: Record<number, StatMap> = {
+  1: { atkFinal: 1500 },
+  2: { atkFinal: 2500 },
+  3: { atkFinal: 3000 },
+  4: { atkFinal: 4000 },
+  5: { atkFinal: 6000 },
+  6: { atkFinal: 7000 },
+  7: { atkFinal: 12200 },
+  8: { atkFinal: 23400 },
+};
+
 export const CUSTOM_SET_DEFINITIONS: readonly CustomSetDefinition[] = [
-  {"index":0,"nameZh":"自定义收藏组 1","size":4,"maxLevel":4,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600}},"advanced":{"5":{"critDamage":20,"atkFinal":3000},"12":{"skillDamage":20,"atkFinal":6500},"24":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":14500},"36":{"critDamage":40,"atkFinal":22000}}},
-  {"index":1,"nameZh":"自定义收藏组 2","size":8,"maxLevel":8,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600},"5":{"skillDamage":30,"atkFinal":8000},"6":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":16000},"7":{"critDamage":30,"atkFinal":32000},"8":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":64000}},"advanced":{"5":{"critDamage":20,"atkFinal":3000},"12":{"skillDamage":20,"atkFinal":6500},"24":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":14500},"36":{"critDamage":40,"atkFinal":22000},"50":{"atkFinal":32000},"60":{"poisoned":15,"weakened":15,"chilled":15,"atkFinal":36000},"70":{"skillDamage":40,"atkFinal":39500},"80":{"poisoned":25,"weakened":25,"chilled":25,"damageBoss":20,"atkFinal":65000}}},
-  {"index":2,"nameZh":"自定义收藏组 3","size":8,"maxLevel":8,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600},"5":{"skillDamage":30},"6":{"poisoned":10,"weakened":10,"chilled":10},"7":{"critDamage":30},"8":{"poisoned":10,"weakened":10,"chilled":10}},"advanced":{"5":{"critDamage":20,"atkFinal":3000},"12":{"skillDamage":20,"atkFinal":6500},"24":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":14500},"36":{"critDamage":40,"atkFinal":22000},"50":{"atkFinal":32000},"60":{"poisoned":15,"weakened":15,"chilled":15,"atkFinal":36000},"70":{"skillDamage":40,"atkFinal":39500},"80":{"poisoned":25,"weakened":25,"chilled":25,"damageBoss":20,"atkFinal":65000}}},
-  {"index":3,"nameZh":"自定义收藏组 4","size":8,"maxLevel":8,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600},"5":{"skillDamage":30,"atkFinal":8000},"6":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":16000},"7":{"critDamage":30,"atkFinal":32000},"8":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":64000}},"advanced":{"5":{"critDamage":20,"atkFinal":3000},"12":{"skillDamage":20,"atkFinal":6500},"24":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":14500},"36":{"critDamage":40,"atkFinal":22000},"50":{"atkFinal":32000},"60":{"poisoned":15,"weakened":15,"chilled":15,"atkFinal":36000},"70":{"skillDamage":40,"atkFinal":39500},"80":{"poisoned":25,"weakened":25,"chilled":25,"damageBoss":20,"atkFinal":65000}}},
-  {"index":4,"nameZh":"自定义收藏组 5","size":8,"maxLevel":0,"legend":{"1":{"critDamage":10,"atkFinal":800},"2":{"skillDamage":10,"atkFinal":1600},"3":{"critDamage":15,"atkFinal":2400},"4":{"poisoned":5,"weakened":5,"chilled":5,"atkFinal":3600},"5":{"skillDamage":30,"atkFinal":8000},"6":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":16000},"7":{"critDamage":30,"atkFinal":32000},"8":{"poisoned":10,"weakened":10,"chilled":10,"atkFinal":64000}},"advanced":{}},
+  {
+    index: 0,
+    nameZh: '自定义典藏套装 1',
+    size: 4,
+    maxLevel: 4,
+    legend: {
+      1: { critDamage: 10, atkFinal: 800 },
+      2: { skillDamage: 10, atkFinal: 1600 },
+      3: { critDamage: 15, atkFinal: 2400 },
+      4: { poisoned: 5, weakened: 5, chilled: 5, atkFinal: 3600 },
+    },
+    epic: {
+      1: { atkFinal: 560 },
+      2: { atkFinal: 1120 },
+      3: { atkFinal: 1680 },
+      4: { atkFinal: 2520 },
+    },
+    advanced: {
+      5: { critDamage: 20, atkFinal: 3000 },
+      12: { skillDamage: 20, atkFinal: 6500 },
+      24: { poisoned: 10, weakened: 10, chilled: 10, atkFinal: 14500 },
+      36: { critDamage: 40, atkFinal: 22000 },
+    },
+    advancedEpic: {
+      5: { atkFinal: 2500 },
+      12: { atkFinal: 5500 },
+      24: { atkFinal: 11000 },
+      36: { atkFinal: 16500 },
+    },
+    advancedSlot: {
+      1: { atkFinal: 1500 },
+      2: { atkFinal: 2500 },
+      3: { atkFinal: 3000 },
+      4: { atkFinal: 4000 },
+    },
+  },
+  {
+    index: 1,
+    nameZh: '自定义典藏套装 2',
+    size: 8,
+    maxLevel: 8,
+    legend: CUSTOM_SET_8_LEGEND,
+    epic: CUSTOM_SET_8_EPIC,
+    advanced: CUSTOM_SET_8_ADVANCED,
+    advancedEpic: CUSTOM_SET_8_ADVANCED_EPIC,
+    advancedSlot: CUSTOM_SET_8_ADVANCED_SLOT,
+  },
+  {
+    index: 2,
+    nameZh: '自定义典藏套装 3',
+    size: 8,
+    maxLevel: 8,
+    legend: CUSTOM_SET_8_LEGEND,
+    epic: CUSTOM_SET_8_EPIC,
+    advanced: CUSTOM_SET_8_ADVANCED,
+    advancedEpic: CUSTOM_SET_8_ADVANCED_EPIC,
+    advancedSlot: CUSTOM_SET_8_ADVANCED_SLOT,
+  },
+  {
+    index: 3,
+    nameZh: '自定义典藏套装 4',
+    size: 8,
+    maxLevel: 8,
+    legend: CUSTOM_SET_8_LEGEND,
+    epic: CUSTOM_SET_8_EPIC,
+    advanced: CUSTOM_SET_8_ADVANCED,
+    advancedEpic: CUSTOM_SET_8_ADVANCED_EPIC,
+    advancedSlot: CUSTOM_SET_8_ADVANCED_SLOT,
+  },
+  {
+    index: 4,
+    nameZh: '自定义典藏套装 5',
+    size: 8,
+    maxLevel: 0,
+    legend: CUSTOM_SET_8_LEGEND,
+    epic: CUSTOM_SET_8_EPIC,
+    advanced: {},
+    advancedEpic: {},
+    advancedSlot: {},
+  },
 ];
 
 // ==================== 装备专属收藏品与套装静态联动表 ====================
@@ -1149,5 +1290,15 @@ export const ALL_OPTIMIZER_SET_MILESTONES: readonly OptimizerSetMilestone[] = [
     "setId": "Erudite Heirloom",
     "key": "redEach",
     "value": 3
+  },
+  {
+    "setId": "Seeking the Door of Dimensions",
+    "key": "gold",
+    "value": 15
+  },
+  {
+    "setId": "Seeking the Door of Dimensions",
+    "key": "red",
+    "value": 15
   }
 ];

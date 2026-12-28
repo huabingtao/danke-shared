@@ -15,7 +15,7 @@ import {
   CUSTOM_SET_ELIGIBLE_SET,
   type CollectibleId,
 } from '../constants/collectible-database';
-import { CUSTOM_SET_DEFINITIONS } from '../constants/collectible-sets';
+import { CUSTOM_SET_DEFINITIONS, type CustomSetIndex } from '../constants/collectible-sets';
 import { COLLECTIBLE_NONE } from '../engine/collectible-eval';
 import type { CustomSetSlotState } from '../optimizer/custom-sets-optimizer';
 import {
@@ -36,10 +36,10 @@ export interface RecognizedCustomSlot {
 }
 
 export interface RecognizedCustomGroupBlock {
-  /** 0..3 对应自定义典藏套装 1..4；null 表示标题栏已滚出顶部，待多图合并阶段对齐 */
-  setIndex: 0 | 1 | 2 | 3 | null;
+  /** 0..4 对应自定义典藏套装 1..5；null 表示标题栏已滚出顶部，待多图合并阶段对齐 */
+  setIndex: CustomSetIndex | null;
   /** 若当前组下方紧邻已识别组号，用于辅助回溯无标题顶组 */
-  hintSetIndex: 0 | 1 | 2 | 3 | null;
+  hintSetIndex: CustomSetIndex | null;
   slots: RecognizedCustomSlot[];
   detectedLevel: number;
   visibleRows: number;
@@ -53,7 +53,7 @@ export interface CustomSetsScreenshotResult {
 }
 
 export interface MergedCustomSetGroup {
-  setIndex: 0 | 1 | 2 | 3;
+  setIndex: CustomSetIndex;
   nameZh: string;
   size: number;
   maxLevel: number;
@@ -175,8 +175,8 @@ function getCustomEligibleTemplates(): DecodedCustomTemplate[] {
   return out;
 }
 
-/** 8×12 归一化游戏字体数字模板（1 / 2 / 3 / 4） */
-const DIGIT_TEMPLATES: Record<0 | 1 | 2 | 3, readonly string[]> = {
+/** 8×12 归一化游戏字体数字模板（1 / 2 / 3 / 4 / 5） */
+const DIGIT_TEMPLATES: Record<CustomSetIndex, readonly string[]> = {
   // '1'
   0: [
     '....###.',
@@ -236,6 +236,21 @@ const DIGIT_TEMPLATES: Record<0 | 1 | 2 | 3, readonly string[]> = {
     '.....##.',
     '.....##.',
     '.....##.',
+  ],
+  // '5'
+  4: [
+    '########',
+    '########',
+    '###.....',
+    '###.....',
+    '#######.',
+    '#######.',
+    '.....###',
+    '.....###',
+    '.....###',
+    '.....###',
+    '#######.',
+    '.#####..',
   ],
 };
 
@@ -298,7 +313,7 @@ function sampleBilinearCrop(
 interface HeaderBar {
   y0: number;
   y1: number;
-  setIndex: 0 | 1 | 2 | 3 | null;
+  setIndex: CustomSetIndex | null;
 }
 
 /**
@@ -358,9 +373,9 @@ function detectGroupHeaderBars(pixels: Pixels): HeaderBar[] {
 }
 
 /**
- * 识别标题横条最右侧的阿拉伯数字 1 / 2 / 3 / 4（返回 0-based setIndex）
+ * 识别标题横条最右侧的阿拉伯数字 1 / 2 / 3 / 4 / 5（返回 0-based setIndex）
  */
-function classifyHeaderDigit(pixels: Pixels, y0: number, y1: number): 0 | 1 | 2 | 3 | null {
+function classifyHeaderDigit(pixels: Pixels, y0: number, y1: number): CustomSetIndex | null {
   const { width: W, data } = pixels;
   const padY = Math.max(2, Math.round((y1 - y0) * 0.12));
   const sy0 = y0 + padY;
@@ -428,10 +443,10 @@ function classifyHeaderDigit(pixels: Pixels, y0: number, y1: number): 0 | 1 | 2 
 
   // 极窄字形（bw / bh < 0.42）强烈倾向数字 '1'
   const aspect = bw / bh;
-  let bestIdx: 0 | 1 | 2 | 3 = 0;
+  let bestIdx: CustomSetIndex = 0;
   let bestScore = -1;
 
-  for (const idx of [0, 1, 2, 3] as const) {
+  for (const idx of [0, 1, 2, 3, 4] as const) {
     const tpl = DIGIT_TEMPLATES[idx];
     let inter = 0;
     let union = 0;
@@ -706,12 +721,13 @@ export function recognizeCustomSetsScreenshot(pixels: Pixels): CustomSetsScreens
   }
 
   // 利用连续组号纠偏（如识别到 [0, null, 2] -> 自动补全中间为 1）
+  const maxSetIdx = CUSTOM_SET_DEFINITIONS.length - 1;
   for (let i = 0; i < headers.length; i++) {
     if (headers[i].setIndex === null) {
-      if (i > 0 && headers[i - 1].setIndex !== null && headers[i - 1].setIndex! < 3) {
-        headers[i].setIndex = (headers[i - 1].setIndex! + 1) as 0 | 1 | 2 | 3;
+      if (i > 0 && headers[i - 1].setIndex !== null && headers[i - 1].setIndex! < maxSetIdx) {
+        headers[i].setIndex = (headers[i - 1].setIndex! + 1) as CustomSetIndex;
       } else if (i + 1 < headers.length && headers[i + 1].setIndex !== null && headers[i + 1].setIndex! > 0) {
-        headers[i].setIndex = (headers[i + 1].setIndex! - 1) as 0 | 1 | 2 | 3;
+        headers[i].setIndex = (headers[i + 1].setIndex! - 1) as CustomSetIndex;
       }
     }
   }
@@ -719,15 +735,15 @@ export function recognizeCustomSetsScreenshot(pixels: Pixels): CustomSetsScreens
   // 构建待扫描组列表：若第一个标题栏距顶部很远（>= 0.30 * W），说明上方存在标题栏被滚出但槽位可见的组块
   const scanTargets: Array<{
     virtualY0: number;
-    setIndex: 0 | 1 | 2 | 3 | null;
-    hintSetIndex: 0 | 1 | 2 | 3 | null;
+    setIndex: CustomSetIndex | null;
+    hintSetIndex: CustomSetIndex | null;
   }> = [];
 
   const firstHdr = headers[0];
   if (firstHdr.y0 > H * 0.24) {
     const hint =
       firstHdr.setIndex !== null && firstHdr.setIndex > 0
-        ? ((firstHdr.setIndex - 1) as 0 | 1 | 2 | 3)
+        ? ((firstHdr.setIndex - 1) as CustomSetIndex)
         : null;
     scanTargets.push({
       virtualY0: firstHdr.y0 - groupPitch,
@@ -813,13 +829,11 @@ export function recognizeCustomSetsScreenshot(pixels: Pixels): CustomSetsScreens
 export function mergeCustomSetsRecognitions(
   results: readonly CustomSetsScreenshotResult[],
 ): MergedCustomSetsRecognitionResult {
-  const bestSlotsByGroup: Array<Map<number, RecognizedCustomSlot>> = [
-    new Map(),
-    new Map(),
-    new Map(),
-    new Map(),
-  ];
-  const detectedLevelsByGroup: number[][] = [[], [], [], []];
+  const setCount = CUSTOM_SET_DEFINITIONS.length;
+  const bestSlotsByGroup: Array<Map<number, RecognizedCustomSlot>> = CUSTOM_SET_DEFINITIONS.map(
+    () => new Map(),
+  );
+  const detectedLevelsByGroup: number[][] = CUSTOM_SET_DEFINITIONS.map(() => []);
 
   // 第一遍：先汇入所有明确识别出组号（setIndex !== null）的组块
   const pendingHeaderless: Array<{ block: RecognizedCustomGroupBlock; imgIdx: number }> = [];
@@ -833,6 +847,7 @@ export function mergeCustomSetsRecognitions(
         continue;
       }
       const gIdx = block.setIndex;
+      if (gIdx < 0 || gIdx >= setCount) continue;
       const gMap = bestSlotsByGroup[gIdx];
       for (const s of block.slots) {
         if (s.slotIndex >= CUSTOM_SET_DEFINITIONS[gIdx].size) continue;
@@ -847,10 +862,11 @@ export function mergeCustomSetsRecognitions(
 
   // 第二遍：将无标题顶组通过图标重叠度或顺序提示精准吸附至目标组
   for (const { block, imgIdx } of pendingHeaderless) {
-    let targetGroup: 0 | 1 | 2 | 3 | null = null;
+    let targetGroup: CustomSetIndex | null = null;
     let bestOverlap = 0;
 
-    for (const gIdx of [0, 1, 2, 3] as const) {
+    for (let i = 0; i < setCount; i++) {
+      const gIdx = i as CustomSetIndex;
       const gMap = bestSlotsByGroup[gIdx];
       let overlap = 0;
       for (const s of block.slots) {
@@ -875,7 +891,7 @@ export function mergeCustomSetsRecognitions(
     if (targetGroup === null || bestOverlap < 2) {
       targetGroup = block.hintSetIndex;
     }
-    if (targetGroup === null) continue;
+    if (targetGroup === null || targetGroup < 0 || targetGroup >= setCount) continue;
 
     const gMap = bestSlotsByGroup[targetGroup];
     for (const s of block.slots) {
@@ -890,7 +906,7 @@ export function mergeCustomSetsRecognitions(
 
   // 第三遍：全局唯一性校验（按置信度降序分配；若撞车则自动回退到未占用的次优备选匹配）
   const allEntries: Array<{ gIdx: number; slotIdx: number; slot: RecognizedCustomSlot }> = [];
-  for (let gIdx = 0; gIdx < 4; gIdx++) {
+  for (let gIdx = 0; gIdx < setCount; gIdx++) {
     for (const [slotIdx, slot] of bestSlotsByGroup[gIdx].entries()) {
       allEntries.push({ gIdx, slotIdx, slot });
     }
@@ -924,10 +940,10 @@ export function mergeCustomSetsRecognitions(
     }
   }
 
-  // 组装最终 4 组结果与 CustomSetSlotState[]
+  // 组装最终 5 组结果与 CustomSetSlotState[]
   let totalRecognizedSlots = 0;
   const groups: MergedCustomSetGroup[] = CUSTOM_SET_DEFINITIONS.map((def, idx) => {
-    const gMap = bestSlotsByGroup[idx];
+    const gMap = bestSlotsByGroup[idx] ?? new Map<number, RecognizedCustomSlot>();
     const slots: Array<RecognizedCustomSlot | null> = Array.from({ length: def.size }, (_, slotIdx) => {
       const s = gMap.get(slotIdx) ?? null;
       if (s) totalRecognizedSlots++;

@@ -18,6 +18,7 @@ import {
   COLLECTIBLE_SETS,
   COLLECTIBLE_SET_IDS,
   CORE_GEAR_SET_MEMBERS,
+  CUSTOM_SET_ADVANCED_THRESHOLDS,
   CUSTOM_SET_DEFINITIONS,
   ITEM_COLLECTIBLE_LINKS,
   type CollectibleSetStarsMap,
@@ -184,18 +185,33 @@ function applySetRule(
 
 // 预编译全量静态查表（模块加载时只做一次）
 const SELF_STAT_TABLE: Record<string, readonly CompiledStatVec[]> = {};
+interface CompiledSelfStatItem {
+  id: CollectibleId;
+  isSupreme: boolean;
+  minStar: number;
+  maxIdx: number;
+  table: readonly CompiledStatVec[];
+}
+const SELF_STAT_ITEMS: CompiledSelfStatItem[] = [];
 for (const id of ALL_COLLECTIBLE_IDS) {
   const def = COLLECTIBLE_DATABASE[id];
   const arr: CompiledStatVec[] = new Array(def.maxStars + 1);
   arr[0] = EMPTY_VEC;
-  let anyNonEmpty = false;
+  let minStar = def.maxStars + 1;
   for (let s = 1; s <= def.maxStars; s++) {
     const vec = compileStatMap(sumThresholdStats(def.stars, s));
     arr[s] = vec;
-    if (vec.idx.length > 0) anyNonEmpty = true;
+    if (vec.idx.length > 0 && s < minStar) minStar = s;
   }
-  if (anyNonEmpty) {
+  if (minStar <= def.maxStars) {
     SELF_STAT_TABLE[id] = arr;
+    SELF_STAT_ITEMS.push({
+      id,
+      isSupreme: def.rarity === 'Supreme',
+      minStar,
+      maxIdx: arr.length - 1,
+      table: arr,
+    });
   }
 }
 
@@ -204,27 +220,47 @@ const GLOBAL_SET_RULES: readonly CompiledSetRule[] = COLLECTIBLE_SET_IDS.map((si
   return compileSetRule(def.collectibles, def.stars);
 }).filter((r): r is CompiledSetRule => r !== null);
 
-const CUSTOM_SET_LEGEND_TABLES: readonly (readonly CompiledStatVec[])[] =
+const CUSTOM_SET_LEGEND_STEP_TABLES: readonly (readonly CompiledStatVec[])[] =
   CUSTOM_SET_DEFINITIONS.map((def) => {
     const arr: CompiledStatVec[] = new Array(def.size + 1);
     arr[0] = EMPTY_VEC;
     for (let k = 1; k <= def.size; k++) {
-      arr[k] = compileStatMap(sumThresholdStats(def.legend, k));
+      arr[k] = compileStatMap(def.legend[k]);
     }
     return arr;
   });
 
-const CUSTOM_SET_ADV_TABLES: readonly (readonly CompiledStatVec[])[] = CUSTOM_SET_DEFINITIONS.map(
-  (def) => {
-    const maxStars = def.size * 10;
-    const arr: CompiledStatVec[] = new Array(maxStars + 1);
+const CUSTOM_SET_EPIC_STEP_TABLES: readonly (readonly CompiledStatVec[])[] =
+  CUSTOM_SET_DEFINITIONS.map((def) => {
+    const arr: CompiledStatVec[] = new Array(def.size + 1);
     arr[0] = EMPTY_VEC;
-    for (let k = 1; k <= maxStars; k++) {
-      arr[k] = compileStatMap(sumThresholdStats(def.advanced, k));
+    for (let k = 1; k <= def.size; k++) {
+      arr[k] = compileStatMap(def.epic[k]);
     }
     return arr;
-  },
-);
+  });
+
+interface CompiledAdvancedMilestone {
+  req: number;
+  legendVec: CompiledStatVec;
+  epicVec: CompiledStatVec;
+  slotVec: CompiledStatVec;
+}
+
+const CUSTOM_SET_ADV_MILESTONE_TABLES: readonly (readonly CompiledAdvancedMilestone[])[] =
+  CUSTOM_SET_DEFINITIONS.map((def) => {
+    const arr: CompiledAdvancedMilestone[] = [];
+    for (let m = 1; m <= def.maxLevel; m++) {
+      const req = CUSTOM_SET_ADVANCED_THRESHOLDS[m - 1];
+      arr.push({
+        req,
+        legendVec: compileStatMap(def.advanced[req]),
+        epicVec: compileStatMap(def.advancedEpic[req]),
+        slotVec: compileStatMap(def.advancedSlot[m]),
+      });
+    }
+    return arr;
+  });
 
 interface CompiledGearColRule {
   colId: string;
@@ -259,6 +295,13 @@ export interface CollectibleFastEvaluator {
     collectibles: Record<string, CollectibleEntryConfig>,
     customSets: readonly CustomSetEntryLike[],
   ) => number;
+  /**
+   * 针对固定收藏品星级表预烘焙所有与自定义组摆放无关的面板项（全局 39 套装、异宠差分、装备套装、至宝），
+   * 返回仅按自定义组重算强化槽与档位词条的零分配闭包，单次评估提速 ~4x–6x。
+   */
+  bindFixedCollectibles: (
+    collectibles: Record<string, CollectibleEntryConfig>,
+  ) => (customSets: readonly CustomSetEntryLike[]) => number;
 }
 
 /**
@@ -573,11 +616,20 @@ export function createCollectibleFastEvaluator(
   const revNoSSFalse = computeReviveOffsets(false, false);
   const revNoSSTrue = computeReviveOffsets(false, true);
 
-  // 7. 复用热路径工作区与缓冲
+  // 7. 复用热路径工作区、可变运行时视图与缓冲（零对象展开分配）
   const scratchBuf = createStatBuffer();
   const ws = createFastEvalWorkspace();
   const upgradedSet = new Set<string>();
+  const workRt: ResolvedCombatRuntime = { ...emptyRt };
   const fallbackRedSets = baseContext.redCollectibleSetsActive;
+
+  const techBitById = new Map<string, number>();
+  const canUseTechBitMask = techLinkedColIds.length > 0 && techLinkedColIds.length <= 30;
+  if (canUseTechBitMask) {
+    for (let i = 0; i < techLinkedColIds.length; i++) {
+      techBitById.set(techLinkedColIds[i], 1 << i);
+    }
+  }
 
   const evalSetSummaryFlags = (
     collectibles: Record<string, CollectibleEntryConfig>,
@@ -631,7 +683,7 @@ export function createCollectibleFastEvaluator(
     scratchBuf.set(baseNonColBuf);
     upgradedSet.clear();
 
-    // A. 自定义收藏组 1.33× 强化集合 + 4 组自定义词条
+    // A. 自定义收藏组 1.33× 强化集合 + 5 组自定义词条（精确对齐 5.5.0 CollectionCustomSetValue.csv）
     for (let i = 0; i < CUSTOM_SET_DEFINITIONS.length; i++) {
       const def = CUSTOM_SET_DEFINITIONS[i];
       const entry = customSets[i];
@@ -639,54 +691,75 @@ export function createCollectibleFastEvaluator(
       const cols = entry.collectibles ?? [];
       let filled = 0;
       let legendCount = 0;
-      for (let j = 0; j < cols.length; j++) {
+      for (let j = 0; j < def.size && j < cols.length; j++) {
         const name = cols[j];
         if (name && name !== COLLECTIBLE_NONE) {
           filled++;
           if (LEGEND_COLLECTIBLE_SET.has(name)) legendCount++;
         }
       }
-      if (legendCount > 0) {
-        addVec(scratchBuf, CUSTOM_SET_LEGEND_TABLES[i][legendCount]);
+      const legSteps = CUSTOM_SET_LEGEND_STEP_TABLES[i];
+      const epicSteps = CUSTOM_SET_EPIC_STEP_TABLES[i];
+      for (let k = 1; k <= filled; k++) {
+        const vec = k <= legendCount ? legSteps[k] : epicSteps[k];
+        if (vec.idx.length > 0) addVec(scratchBuf, vec);
       }
       if (filled === def.size) {
         const lv = Math.max(0, Math.min(def.maxLevel, Math.floor(entry.level ?? 0)));
         if (lv > 0) {
           let upgradedLegendStars = 0;
+          let upgradedEpicPlusStars = 0;
           for (let j = 0; j < lv && j < cols.length; j++) {
             const name = cols[j];
             if (name && name !== COLLECTIBLE_NONE) {
               upgradedSet.add(name);
+              const st = collectibles[name]?.stars ?? 0;
+              upgradedEpicPlusStars += st;
               if (LEGEND_COLLECTIBLE_SET.has(name)) {
-                upgradedLegendStars += collectibles[name]?.stars ?? 0;
+                upgradedLegendStars += st;
               }
             }
           }
-          if (upgradedLegendStars > 0) {
-            const capped = Math.min(upgradedLegendStars, CUSTOM_SET_ADV_TABLES[i].length - 1);
-            addVec(scratchBuf, CUSTOM_SET_ADV_TABLES[i][capped]);
+          const advList = CUSTOM_SET_ADV_MILESTONE_TABLES[i];
+          for (let m = 0; m < lv && m < advList.length; m++) {
+            const ms = advList[m];
+            const vec =
+              upgradedLegendStars >= ms.req
+                ? ms.legendVec
+                : upgradedEpicPlusStars >= ms.req
+                  ? ms.epicVec
+                  : ms.slotVec;
+            if (vec.idx.length > 0) addVec(scratchBuf, vec);
           }
         }
       }
     }
 
-    // B. 单品自身属性（含 1.33× 强化）
+    // B. 单品自身属性（含 1.33× 强化，仅扫描含非空自身词条的条目 + 早停判定 hasExplicit）
     let hasExplicit = false;
     for (let i = 0; i < ALL_COLLECTIBLE_IDS.length; i++) {
-      const id = ALL_COLLECTIBLE_IDS[i];
-      const stars = collectibles[id]?.stars ?? 0;
-      if (stars <= 0) continue;
-      hasExplicit = true;
-      const table = SELF_STAT_TABLE[id];
-      if (!table) continue;
-      const capped = stars < table.length ? stars : table.length - 1;
-      const vec = table[capped];
-      if (vec.idx.length > 0) {
-        addVec(scratchBuf, vec, upgradedSet.has(id) ? CUSTOM_SET_UPGRADE_SCALE : 1);
+      if ((collectibles[ALL_COLLECTIBLE_IDS[i]]?.stars ?? 0) > 0) {
+        hasExplicit = true;
+        break;
+      }
+    }
+    if (hasExplicit) {
+      for (let i = 0; i < SELF_STAT_ITEMS.length; i++) {
+        const item = SELF_STAT_ITEMS[i];
+        const stars = collectibles[item.id]?.stars ?? 0;
+        if (stars < item.minStar) continue;
+        const vec = item.table[stars < item.maxIdx ? stars : item.maxIdx];
+        if (vec.idx.length > 0) {
+          addVec(
+            scratchBuf,
+            vec,
+            !item.isSupreme && upgradedSet.has(item.id) ? CUSTOM_SET_UPGRADE_SCALE : 1,
+          );
+        }
       }
     }
 
-    // C. 全局 38 套装静态属性
+    // C. 全局 39 套装静态属性
     if (hasExplicit) {
       for (let i = 0; i < GLOBAL_SET_RULES.length; i++) {
         applySetRule(scratchBuf, GLOBAL_SET_RULES[i], collectibles);
@@ -729,28 +802,204 @@ export function createCollectibleFastEvaluator(
       addVec(scratchBuf, techEntry.globalVec);
     }
 
-    // F. 组装轻量运行时视图并直接执行零分配 evaluateBufferExact
+    // F. 复用 workRt 视图并直接执行零分配 evaluateBufferExact
     const setFlags = evalSetSummaryFlags(collectibles, hasExplicit);
-    const rt: ResolvedCombatRuntime = {
-      ...emptyRt,
-      techEvalBase: techEntry.techEvalBase,
-      techEvalEvolved: techEntry.techEvalEvolved,
-      setFlags,
-      collectibles,
-      upgradedCollectibles: upgradedSet,
-      hasExplicitCollectibles: hasExplicit,
-      ultimateInfiniteSourceStars:
-        collectibles['Ultimate Infinite Source']?.stars ??
-        baseContext.ultimateInfiniteSourceStars ??
-        0,
-      gravitySingularityStars:
-        collectibles['Gravity Singularity']?.stars ?? baseContext.gravitySingularityStars ?? 0,
-      reviveOffsetsWithSSBelt: setFlags.luckyCharm3 ? revSSTrue : revSSFalse,
-      reviveOffsetsNoSSBelt: setFlags.luckyCharm3 ? revNoSSTrue : revNoSSFalse,
-    };
+    workRt.techEvalBase = techEntry.techEvalBase;
+    workRt.techEvalEvolved = techEntry.techEvalEvolved;
+    workRt.setFlags = setFlags;
+    workRt.collectibles = collectibles;
+    workRt.upgradedCollectibles = upgradedSet;
+    workRt.hasExplicitCollectibles = hasExplicit;
+    workRt.ultimateInfiniteSourceStars =
+      collectibles['Ultimate Infinite Source']?.stars ??
+      baseContext.ultimateInfiniteSourceStars ??
+      0;
+    workRt.gravitySingularityStars =
+      collectibles['Gravity Singularity']?.stars ?? baseContext.gravitySingularityStars ?? 0;
+    workRt.reviveOffsetsWithSSBelt = setFlags.luckyCharm3 ? revSSTrue : revSSFalse;
+    workRt.reviveOffsetsNoSSBelt = setFlags.luckyCharm3 ? revNoSSTrue : revNoSSFalse;
 
-    return evaluateBufferExact(scratchBuf, slots, totalChaosStars, rt, ws);
+    return evaluateBufferExact(scratchBuf, slots, totalChaosStars, workRt, ws);
   };
 
-  return { evaluate };
+  const bindFixedCollectibles = (
+    collectibles: Record<string, CollectibleEntryConfig>,
+  ): ((customSets: readonly CustomSetEntryLike[]) => number) => {
+    const fixedBuf = createStatBuffer();
+    fixedBuf.set(baseNonColBuf);
+
+    let hasExplicit = false;
+    for (let i = 0; i < ALL_COLLECTIBLE_IDS.length; i++) {
+      if ((collectibles[ALL_COLLECTIBLE_IDS[i]]?.stars ?? 0) > 0) {
+        hasExplicit = true;
+        break;
+      }
+    }
+
+    const dynamicVecs: Array<{ id: string; vec: CompiledStatVec }> = [];
+    if (hasExplicit) {
+      for (let i = 0; i < SELF_STAT_ITEMS.length; i++) {
+        const item = SELF_STAT_ITEMS[i];
+        const stars = collectibles[item.id]?.stars ?? 0;
+        if (stars < item.minStar) continue;
+        const vec = item.table[stars < item.maxIdx ? stars : item.maxIdx];
+        if (vec.idx.length === 0) continue;
+        if (item.isSupreme) {
+          addVec(fixedBuf, vec, 1);
+        } else {
+          dynamicVecs.push({ id: item.id, vec });
+        }
+      }
+
+      for (let i = 0; i < GLOBAL_SET_RULES.length; i++) {
+        applySetRule(fixedBuf, GLOBAL_SET_RULES[i], collectibles);
+      }
+      if (hasActiveXenoPet) {
+        let totalStars = 0;
+        let minStars = 99;
+        for (let i = 0; i < realizingDreamsMembers.length; i++) {
+          const st = collectibles[realizingDreamsMembers[i]]?.stars ?? 0;
+          totalStars += st;
+          if (st < minStars) minStars = st;
+        }
+        const mask = (minStars >= 3 ? 1 : 0) | (totalStars >= 25 ? 2 : 0);
+        fixedBuf[STAT_INDEX.xenoSyncRate] = petSyncRateByMask[mask];
+        if (mask !== 0 && petDeltaVecs[mask].idx.length > 0) {
+          addVec(fixedBuf, petDeltaVecs[mask]);
+        }
+      }
+    }
+
+    for (let i = 0; i < activeGearSetRules.length; i++) {
+      applySetRule(fixedBuf, activeGearSetRules[i], collectibles);
+    }
+    for (let i = 0; i < activeGearColRules.length; i++) {
+      const rule = activeGearColRules[i];
+      const stars = collectibles[rule.colId]?.stars ?? 0;
+      if (stars <= 0) continue;
+      const capped = stars < rule.byStar.length ? stars : rule.byStar.length - 1;
+      const vec = rule.byStar[capped];
+      if (vec.idx.length === 0) continue;
+      const def = COLLECTIBLE_DATABASE[rule.colId as CollectibleId];
+      if (def && !def.canEnterCustomSet) {
+        addVec(fixedBuf, vec, 1);
+      } else {
+        dynamicVecs.push({ id: rule.colId, vec });
+      }
+    }
+
+    const setFlags = evalSetSummaryFlags(collectibles, hasExplicit);
+    const ultStars =
+      collectibles['Ultimate Infinite Source']?.stars ??
+      baseContext.ultimateInfiniteSourceStars ??
+      0;
+    const gravStars =
+      collectibles['Gravity Singularity']?.stars ?? baseContext.gravitySingularityStars ?? 0;
+    const revSS = setFlags.luckyCharm3 ? revSSTrue : revSSFalse;
+    const revNoSS = setFlags.luckyCharm3 ? revNoSSTrue : revNoSSFalse;
+    const maskTechCache = new Map<number, CompiledTechSliceCacheEntry>();
+
+    return (customSets: readonly CustomSetEntryLike[]): number => {
+      scratchBuf.set(fixedBuf);
+      upgradedSet.clear();
+      let techMask = 0;
+
+      for (let i = 0; i < CUSTOM_SET_DEFINITIONS.length; i++) {
+        const def = CUSTOM_SET_DEFINITIONS[i];
+        const entry = customSets[i];
+        if (!entry) continue;
+        const cols = entry.collectibles ?? [];
+        let filled = 0;
+        let legendCount = 0;
+        for (let j = 0; j < def.size && j < cols.length; j++) {
+          const name = cols[j];
+          if (name && name !== COLLECTIBLE_NONE) {
+            filled++;
+            if (LEGEND_COLLECTIBLE_SET.has(name)) legendCount++;
+          }
+        }
+        const legSteps = CUSTOM_SET_LEGEND_STEP_TABLES[i];
+        const epicSteps = CUSTOM_SET_EPIC_STEP_TABLES[i];
+        for (let k = 1; k <= filled; k++) {
+          const vec = k <= legendCount ? legSteps[k] : epicSteps[k];
+          if (vec.idx.length > 0) addVec(scratchBuf, vec);
+        }
+        if (filled === def.size) {
+          const lv = Math.max(0, Math.min(def.maxLevel, Math.floor(entry.level ?? 0)));
+          if (lv > 0) {
+            let upgradedLegendStars = 0;
+            let upgradedEpicPlusStars = 0;
+            for (let j = 0; j < lv && j < cols.length; j++) {
+              const name = cols[j];
+              if (name && name !== COLLECTIBLE_NONE) {
+                upgradedSet.add(name);
+                if (canUseTechBitMask) {
+                  const bit = techBitById.get(name);
+                  if (bit !== undefined) techMask |= bit;
+                }
+                const st = collectibles[name]?.stars ?? 0;
+                upgradedEpicPlusStars += st;
+                if (LEGEND_COLLECTIBLE_SET.has(name)) {
+                  upgradedLegendStars += st;
+                }
+              }
+            }
+            const advList = CUSTOM_SET_ADV_MILESTONE_TABLES[i];
+            for (let m = 0; m < lv && m < advList.length; m++) {
+              const ms = advList[m];
+              const vec =
+                upgradedLegendStars >= ms.req
+                  ? ms.legendVec
+                  : upgradedEpicPlusStars >= ms.req
+                    ? ms.epicVec
+                    : ms.slotVec;
+              if (vec.idx.length > 0) addVec(scratchBuf, vec);
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < dynamicVecs.length; i++) {
+        const item = dynamicVecs[i];
+        addVec(
+          scratchBuf,
+          item.vec,
+          upgradedSet.has(item.id) ? CUSTOM_SET_UPGRADE_SCALE : 1,
+        );
+      }
+
+      let techEntry: CompiledTechSliceCacheEntry;
+      if (techLinkedColIds.length === 0) {
+        techEntry = emptyTechEntry;
+      } else if (canUseTechBitMask) {
+        const hit = maskTechCache.get(techMask);
+        if (hit) {
+          techEntry = hit;
+        } else {
+          techEntry = getTechEntry(collectibles, upgradedSet);
+          maskTechCache.set(techMask, techEntry);
+        }
+      } else {
+        techEntry = getTechEntry(collectibles, upgradedSet);
+      }
+      if (techEntry.globalVec.idx.length > 0) {
+        addVec(scratchBuf, techEntry.globalVec);
+      }
+
+      workRt.techEvalBase = techEntry.techEvalBase;
+      workRt.techEvalEvolved = techEntry.techEvalEvolved;
+      workRt.setFlags = setFlags;
+      workRt.collectibles = collectibles;
+      workRt.upgradedCollectibles = upgradedSet;
+      workRt.hasExplicitCollectibles = hasExplicit;
+      workRt.ultimateInfiniteSourceStars = ultStars;
+      workRt.gravitySingularityStars = gravStars;
+      workRt.reviveOffsetsWithSSBelt = revSS;
+      workRt.reviveOffsetsNoSSBelt = revNoSS;
+
+      return evaluateBufferExact(scratchBuf, slots, totalChaosStars, workRt, ws);
+    };
+  };
+
+  return { evaluate, bindFixedCollectibles };
 }

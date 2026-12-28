@@ -375,11 +375,16 @@ export const SUPREME_COLLECTIBLE_HEARTS_COUNT_CUMULATED: readonly number[] = [
   0, 0, 10, 20, 30, 50, 70, 90, 120, 150, 190,
 ];
 
-/** 自定义收藏组解锁第 1~8 槽所需增量收藏之心（7999，单位个；界面按 K 录入） */
+/** 自定义收藏组 1 解锁第 1~4 槽所需增量收藏之心（CollectionCustomSet.csv：首槽免费） */
+export const CUSTOM_SET_1_SHARDS_COUNT: readonly number[] = [0, 1000, 2000, 5000];
+/** 自定义收藏组 1 解锁至第 k 槽（1-based，下标 k-1）累计收藏之心 */
+export const CUSTOM_SET_1_SHARDS_COUNT_CUMULATED: readonly number[] = [0, 1000, 3000, 8000];
+
+/** 自定义收藏组 2~5 解锁第 1~8 槽所需增量收藏之心（7999，单位个；界面按 K 录入） */
 export const CUSTOM_SETS_SHARDS_COUNT: readonly number[] = [
   1000, 2000, 5000, 10000, 30000, 60000, 100000, 200000,
 ];
-/** 自定义收藏组解锁至第 k 槽（1-based，下标 k-1）累计收藏之心（7999） */
+/** 自定义收藏组 2~5 解锁至第 k 槽（1-based，下标 k-1）累计收藏之心（7999） */
 export const CUSTOM_SETS_SHARDS_COUNT_CUMULATED: readonly number[] = [
   1000, 3000, 8000, 18000, 48000, 108000, 208000, 408000,
 ];
@@ -404,9 +409,11 @@ export function collectibleResetRefund(star: number): number {
   return collectibleStarCost(1, s);
 }
 
-export function customSetsShardsForFilled(filledCount: number): number {
-  const k = Math.max(0, Math.min(CUSTOM_SETS_SHARDS_COUNT_CUMULATED.length, Math.floor(filledCount)));
-  return k > 0 ? CUSTOM_SETS_SHARDS_COUNT_CUMULATED[k - 1] : 0;
+export function customSetsShardsForFilled(filledCount: number, setIndex?: number): number {
+  const table =
+    setIndex === 0 ? CUSTOM_SET_1_SHARDS_COUNT_CUMULATED : CUSTOM_SETS_SHARDS_COUNT_CUMULATED;
+  const k = Math.max(0, Math.min(table.length, Math.floor(filledCount)));
+  return k > 0 ? table[k - 1] : 0;
 }
 
 export function customSetsHeartsForLevel(level: number): number {

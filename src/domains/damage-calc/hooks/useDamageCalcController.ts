@@ -73,6 +73,7 @@ import {
   getLockedPassives,
   resolveAvailableActiveSkills,
 } from '../engine/tech-eval';
+import type { runCollectibleJointOptimizerAsync } from '../optimizer/collectible-joint-optimizer';
 import type { runCollectibleStarsOptimizerAsync } from '../optimizer/collectible-stars-optimizer';
 import type {
   CustomSetSlotState,
@@ -189,6 +190,7 @@ export interface DamageCalcControllerOptions {
   runGearOptimizer?: typeof runGearCoreOptimizerAsync;
   runTechOptimizer?: typeof runTechResonanceOptimizerAsync;
   runSurvivorOptimizer?: typeof runSurvivorOptimizerAsync;
+  runCollectibleJointOptimizer?: typeof runCollectibleJointOptimizerAsync;
   runCollectibleStarsOptimizer?: typeof runCollectibleStarsOptimizerAsync;
   runCustomSetsOptimizer?: typeof runCustomSetsOptimizerAsync;
   runPetOptimizer?: typeof runPetOptimizerAsync;
@@ -206,6 +208,7 @@ export function useDamageCalcController({
   runGearOptimizer,
   runTechOptimizer,
   runSurvivorOptimizer,
+  runCollectibleJointOptimizer,
   runCollectibleStarsOptimizer,
   runCustomSetsOptimizer,
   runPetOptimizer,
@@ -233,7 +236,7 @@ export function useDamageCalcController({
     'Ultimate Infinite Source',
   ]);
   const [editingCustomSetSlot, setEditingCustomSetSlot] = useState<{
-    setIndex: 0 | 1 | 2 | 3;
+    setIndex: 0 | 1 | 2 | 3 | 4;
     slotIndex: number;
   }>({ setIndex: 0, slotIndex: 0 });
   const [editingPetSlot, setEditingPetSlot] = useState<PetSlotKey>('active');
@@ -643,6 +646,7 @@ export function useDamageCalcController({
     evalContext,
     persistState,
     closeSheet,
+    runJointOptimizer: runCollectibleJointOptimizer,
     runStarsOptimizer: runCollectibleStarsOptimizer,
     runCustomSetsOptimizer: runCustomSetsOptimizer,
     cache: optCache,
@@ -1107,7 +1111,7 @@ export function useDamageCalcController({
   );
 
   const setCustomSetSlot = useCallback(
-    (setIndex: 0 | 1 | 2 | 3, slotIndex: number, collectibleId: CollectibleId | null) => {
+    (setIndex: 0 | 1 | 2 | 3 | 4, slotIndex: number, collectibleId: CollectibleId | null) => {
       const def = CUSTOM_SET_DEFINITIONS[setIndex];
       if (!def || slotIndex < 0 || slotIndex >= def.size) return;
       if (collectibleId && !CUSTOM_SET_ELIGIBLE_SET.has(collectibleId)) return;
@@ -1133,12 +1137,17 @@ export function useDamageCalcController({
 
       nextSets[setIndex].collectibles[slotIndex] = collectibleId ?? COLLECTIBLE_NONE;
 
-      // 校验每组满槽状态，未满槽时 level 归零
+      // 校验每组满槽状态：未填满全部槽位的套装不可被强化，自动将 level 归零
       for (let i = 0; i < nextSets.length; i++) {
         const d = CUSTOM_SET_DEFINITIONS[i];
-        const filled = nextSets[i].collectibles.filter((c) => c && c !== COLLECTIBLE_NONE).length;
-        if (filled < d.size) nextSets[i].level = 0;
-        else nextSets[i].level = Math.min(d.maxLevel, nextSets[i].level);
+        const filled = nextSets[i].collectibles
+          .slice(0, d.size)
+          .filter((c) => c && c !== COLLECTIBLE_NONE).length;
+        if (filled < d.size) {
+          nextSets[i].level = 0;
+        } else {
+          nextSets[i].level = Math.max(0, Math.min(d.maxLevel, Math.floor(nextSets[i].level ?? 0)));
+        }
       }
 
       persistState({
@@ -1154,17 +1163,19 @@ export function useDamageCalcController({
   );
 
   const setCustomSetLevel = useCallback(
-    (setIndex: 0 | 1 | 2 | 3, nextLevel: number) => {
+    (setIndex: 0 | 1 | 2 | 3 | 4, nextLevel: number) => {
       const def = CUSTOM_SET_DEFINITIONS[setIndex];
       if (!def) return;
-      const curSet = state.collectibles.customSets[setIndex];
-      const filled = curSet.collectibles.filter((c) => c && c !== COLLECTIBLE_NONE).length;
-      if (filled < def.size) {
-        platform.feedback.toast('需先填满本组全部槽位才可升级强化');
+      if (def.maxLevel <= 0) {
+        platform.feedback.toast(`${def.nameZh} 槽位强化暂未开放`);
         return;
       }
-      if (def.maxLevel <= 0) {
-        platform.feedback.toast('第 4 组强化暂未开放');
+      const curSet = state.collectibles.customSets[setIndex];
+      const filled = (curSet?.collectibles ?? [])
+        .slice(0, def.size)
+        .filter((c) => c && c !== COLLECTIBLE_NONE).length;
+      if (filled < def.size) {
+        platform.feedback.toast('需先填满本组全部槽位才可强化');
         return;
       }
       const clamped = Math.max(0, Math.min(def.maxLevel, Math.floor(nextLevel)));
@@ -1203,7 +1214,7 @@ export function useDamageCalcController({
     [editingCollectibleId, editingCollectibleList],
   );
 
-  const openCustomSetSlotPicker = useCallback((setIndex: 0 | 1 | 2 | 3, slotIndex: number) => {
+  const openCustomSetSlotPicker = useCallback((setIndex: 0 | 1 | 2 | 3 | 4, slotIndex: number) => {
     setEditingCustomSetSlot({ setIndex, slotIndex });
     setActiveSheet('collectible-picker');
   }, []);
@@ -1249,7 +1260,7 @@ export function useDamageCalcController({
         },
       });
       setActiveSheet('closed');
-      platform.feedback.toast('已写入识别到的自定义收藏组', 'success');
+      platform.feedback.toast('已写入识别到的自定义典藏', 'success');
     },
     [state, persistState, platform],
   );

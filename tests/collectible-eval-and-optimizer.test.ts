@@ -41,6 +41,7 @@ import {
   reassignCustomSetsBest,
   recognizeCollectibleScreenshot,
   resolveUpgradedCollectibles,
+  runCollectibleJointOptimizerAsync,
   runCollectibleStarsOptimizerAsync,
   runCustomSetsOptimizerAsync,
   sanitizeCollectibleOptConfig,
@@ -465,8 +466,8 @@ describe('Collectibles Optimizers (Stars + Deconstructors & Custom Sets)', () =>
       collectibles: [sampleLimited, 'Human Genome Mapping', 'Book of Ancient Wisdom', 'Otherworld Key'],
     };
     const upAgg = aggregateCollectibles({ [sampleLimited]: { stars: 6 } }, upgradedSets);
-    // 500 * 1.33 = 665, 加上自定义组 1 的 3 红品 atkFinal = 800 + 1600 + 2400 = 4800
-    expect(upAgg.stats.atkFinal).toBeCloseTo(665 + 4800, 6);
+    // 500 * 1.33 = 665, 加上自定义组 1 的 3 红品 (800+1600+2400=4800) + 第 4 槽史诗兜底 (2520) + 强化槽 1 阶史诗 5★ 兜底 (2500)
+    expect(upAgg.stats.atkFinal).toBeCloseTo(665 + 4800 + 2520 + 2500, 6);
   });
 
   it('fast precompiled evaluator achieves <1e-9 parity with evaluateLoadout and runs heavy budgets fast', async () => {
@@ -728,5 +729,365 @@ describe('Collectibles Optimizers (Stars + Deconstructors & Custom Sets)', () =>
     expect(upFluid).toBeGreaterThan(fullScore);
     const upArmor = checkParity({ 'Spatial Rewinder': 10 });
     expect(upArmor).toBeGreaterThan(fullScore);
+  });
+
+  it('aligns all 5 Custom Sets with 5.5.0 CSV (Set 3 atkFinal, Epic/Slot fallback, Set 1 free slot 1, and exact fast-eval parity)', () => {
+    // 1. 套装 2/3/4/5 的传奇 1~8 档与史诗 1~8 档完全一致（修复 SIO 套装 3 漏 5~8 档 atkFinal 的 Bug）
+    for (const idx of [1, 2, 3, 4] as const) {
+      expect(CUSTOM_SET_DEFINITIONS[idx].legend[5].atkFinal).toBe(8000);
+      expect(CUSTOM_SET_DEFINITIONS[idx].legend[6].atkFinal).toBe(16000);
+      expect(CUSTOM_SET_DEFINITIONS[idx].legend[7].atkFinal).toBe(32000);
+      expect(CUSTOM_SET_DEFINITIONS[idx].legend[8].atkFinal).toBe(64000);
+      expect(CUSTOM_SET_DEFINITIONS[idx].epic[8].atkFinal).toBe(44800);
+    }
+    expect(CUSTOM_SET_DEFINITIONS[2].legend).toEqual(CUSTOM_SET_DEFINITIONS[1].legend);
+    expect(CUSTOM_SET_DEFINITIONS[2].advanced).toEqual(CUSTOM_SET_DEFINITIONS[1].advanced);
+
+    // 2. 套装 3 放入 7 红 + 1 金（幸运护身符）且 Lv.2：
+    //    - 第 8 槽回退至史诗档 44,800 终攻（较 8 红净损 19,200 终攻 + 毒/衰/冰各 10%）
+    //    - 强化槽 10★金 + 8★红：第 1 阶(5★)触发传奇档(3000+20%爆伤)，第 2 阶(12★)触发史诗档(5500终攻，较传奇档净损 1000终攻+20%技伤)
+    const legends8 = LEGEND_COLLECTIBLE_IDS.slice(0, 8);
+    const cols: Record<string, CollectibleEntryConfig> = { 'Lucky Charm': { stars: 10 } };
+    for (const id of legends8) cols[id] = { stars: 8 };
+
+    const full8Sets = createEmptyCustomSets();
+    full8Sets[2] = { level: 2, collectibles: legends8.slice() };
+    const mix7Sets = createEmptyCustomSets();
+    mix7Sets[2] = { level: 2, collectibles: ['Lucky Charm', ...legends8.slice(1)] };
+
+    const aggFull = aggregateCollectibles(cols, full8Sets);
+    const aggMix = aggregateCollectibles(cols, mix7Sets);
+
+    // 终攻净差 = (64000 - 44800) + (6500 - 5500) = 20200
+    expect((aggFull.stats.atkFinal ?? 0) - (aggMix.stats.atkFinal ?? 0)).toBeCloseTo(20200, 6);
+    // 异常增伤净差 = 10% (第 8 槽传奇词条)
+    expect((aggFull.stats.poisoned ?? 0) - (aggMix.stats.poisoned ?? 0)).toBeCloseTo(10, 6);
+    // 技能伤害净差 = 20% (强化槽 12★ 传奇进阶词条)
+    expect((aggFull.stats.skillDamage ?? 0) - (aggMix.stats.skillDamage ?? 0)).toBeCloseTo(20, 6);
+
+    // 3. 强化槽低星（2 件 1★ 红品，星和 2 < 5）：触发 advancedSlot 基础档（1500 + 2500 = 4000 终攻）
+    const lowCols: Record<string, CollectibleEntryConfig> = {};
+    for (const id of legends8) lowCols[id] = { stars: 1 };
+    const lowSets = createEmptyCustomSets();
+    lowSets[2] = { level: 2, collectibles: legends8.slice() };
+    const aggLow = aggregateCollectibles(lowCols, lowSets);
+    // 1~8 红终攻 = 800+1600+2400+3600+8000+16000+32000+64000 = 128400；advancedSlot(1+2) = 4000
+    expect(aggLow.stats.atkFinal).toBeCloseTo(128400 + 4000, 6);
+
+    // 4. 校验 fast evaluator 与 evaluateLoadout 在混搭/低星场景下 < 1e-9 精确一致
+    const init = createInitialDamageCalcState();
+    const loadout = makeZeroLoadout();
+    loadout.Necklace = { slot: 'Necklace', gearId: 'Voidwaker Emblem', e: 0, v: 0, c: 0, x: 0, baseAf: 0 };
+    const colState = createDefaultCollectibleState();
+    colState.stars['Lucky Charm'] = 10;
+    for (const id of legends8) colState.stars[id] = 8;
+
+    const baseCtx = buildCombatContextWithTechs({
+      context: init.context,
+      techPreset: init.techPreset,
+      techPresets: init.techPresets,
+      skills: init.skills,
+      survivors: init.survivors,
+      collectibles: colState,
+    });
+    const fastEval = createCollectibleFastEvaluator(loadout, baseCtx);
+    for (const sets of [full8Sets, mix7Sets, lowSets]) {
+      const testColState = { ...colState, customSets: sets };
+      if (sets === lowSets) {
+        testColState.stars = { ...colState.stars };
+        for (const id of legends8) testColState.stars[id] = 1;
+      }
+      const ctx = buildCombatContextWithTechs({
+        context: init.context,
+        techPreset: init.techPreset,
+        techPresets: init.techPresets,
+        skills: init.skills,
+        survivors: init.survivors,
+        collectibles: testColState,
+      });
+      const exact = evaluateLoadout(loadout, ctx).multiplier;
+      const fast = fastEval.evaluate(ctx.accountProfile?.collectibles ?? {}, sets);
+      expect(Math.abs(fast - exact) / Math.max(1, Math.abs(exact))).toBeLessThan(1e-9);
+    }
+
+    // 5. 套装 1 首槽免费（4 槽累计 8000 收藏之心），套装 2~5 前 4 槽累计 18000
+    const resSet1 = calcCollectibleResourceSummary(cols, [
+      { level: 0, collectibles: legends8.slice(0, 4) },
+      ...createEmptyCustomSets().slice(1),
+    ]);
+    expect(resSet1.customSetShards).toBe(8000);
+
+    // 6. 校验 bindFixedCollectibles 预烘焙求值与 evaluate / evaluateLoadout 精确一致
+    const boundEval = fastEval.bindFixedCollectibles( baseCtx.accountProfile?.collectibles ?? {} );
+    for (const sets of [full8Sets, mix7Sets]) {
+      const a = fastEval.evaluate(baseCtx.accountProfile?.collectibles ?? {}, sets);
+      const b = boundEval(sets);
+      expect(Math.abs(a - b) / Math.max(1, Math.abs(a))).toBeLessThan(1e-12);
+    }
+  });
+
+  it('handles Legend-shortage players: fills 8/8 with common Epics to unlock Lv.1+ and consolidates 6+6 Legends into 8+4', async () => {
+    const init = createInitialDamageCalcState();
+    const colState = createDefaultCollectibleState();
+
+    // 玩家仅有 12 件传奇收藏品（均 3★）+ 8 件普通史诗（无幸运护身符/藏身之所地图）
+    const owned12Legends = LEGEND_COLLECTIBLE_IDS.slice(0, 12);
+    const owned8CommonEpics = [
+      'Golden Cutlery',
+      'Old Medical Book',
+      'Tablet of Epics',
+      'Primordial War Drum',
+      'Astral Dewdrop',
+      'Golden Horn',
+      'Elemental Ring',
+      'Anti-Gravity Device',
+    ] as const;
+    for (const id of owned12Legends) colState.stars[id] = 3;
+    for (const id of owned8CommonEpics) colState.stars[id] = 5;
+
+    // 场景 A：两套 8 槽原本平均摆成 6红2金 + 6红2金（Lv.0）：
+    // - 在高底攻账号下，自动聚拢为 7红1金 + 5红3金（既吃满第 7 档 +30%爆伤，又保住另一套第 5 档 +30%技伤，严格优于 6+6 与 8+4）；
+    // - 在中前期低底攻账号（atkBase=60,000）下，第 8 槽 +19,200 终攻占比更高，自动聚拢为 8红 + 4红4金。
+    const scatteredSets = createEmptyCustomSets();
+    scatteredSets[1] = {
+      level: 0,
+      collectibles: [...owned12Legends.slice(0, 6), owned8CommonEpics[0], owned8CommonEpics[1]],
+    };
+    scatteredSets[2] = {
+      level: 0,
+      collectibles: [...owned12Legends.slice(6, 12), owned8CommonEpics[2], owned8CommonEpics[3]],
+    };
+    colState.customSets = scatteredSets;
+
+    const ctx = buildCombatContextWithTechs({
+      context: init.context,
+      techPreset: init.techPreset,
+      techPresets: init.techPresets,
+      skills: init.skills,
+      survivors: init.survivors,
+      collectibles: colState,
+    });
+
+    const freeRe = reassignCustomSetsBest({
+      loadout: init.loadout,
+      baseContext: ctx,
+      collectibles: ctx.accountProfile?.collectibles ?? {},
+      currentCustomSets: scatteredSets,
+    });
+    expect(freeRe.improved).toBe(true);
+    expect(freeRe.multiplier).toBeGreaterThan(freeRe.baselineMultiplier);
+    const manual84Sets = createEmptyCustomSets();
+    manual84Sets[1] = { level: 0, collectibles: owned12Legends.slice(0, 8) };
+    manual84Sets[2] = {
+      level: 0,
+      collectibles: [...owned12Legends.slice(8, 12), ...owned8CommonEpics.slice(0, 4)],
+    };
+    const fastCheck = createCollectibleFastEvaluator(init.loadout, ctx);
+    const score84 = fastCheck.evaluate(ctx.accountProfile?.collectibles ?? {}, manual84Sets);
+    expect(freeRe.multiplier).toBeGreaterThanOrEqual(score84 * (1 - 1e-9));
+
+    const lowAtkCtx = buildCombatContextWithTechs({
+      context: { ...init.context, atkBase: 60000 },
+      techPreset: init.techPreset,
+      techPresets: init.techPresets,
+      skills: init.skills,
+      survivors: init.survivors,
+      collectibles: colState,
+    });
+    const lowAtkRe = reassignCustomSetsBest({
+      loadout: init.loadout,
+      baseContext: lowAtkCtx,
+      collectibles: lowAtkCtx.accountProfile?.collectibles ?? {},
+      currentCustomSets: scatteredSets,
+    });
+    const lowAtkFast = createCollectibleFastEvaluator(init.loadout, lowAtkCtx);
+    const lowAtkScore84 = lowAtkFast.evaluate(lowAtkCtx.accountProfile?.collectibles ?? {}, manual84Sets);
+    const lowAtkScore75 = lowAtkRe.multiplier;
+    const manual75Sets = createEmptyCustomSets();
+    manual75Sets[1] = { level: 0, collectibles: [...owned12Legends.slice(0, 7), owned8CommonEpics[0]] };
+    manual75Sets[2] = {
+      level: 0,
+      collectibles: [...owned12Legends.slice(7, 12), ...owned8CommonEpics.slice(1, 4)],
+    };
+    const exactLow75 = lowAtkFast.evaluate(lowAtkCtx.accountProfile?.collectibles ?? {}, manual75Sets);
+    expect(lowAtkRe.multiplier).toBeGreaterThanOrEqual(Math.max(lowAtkScore84, exactLow75) * (1 - 1e-9));
+    expect(lowAtkScore75).toBeGreaterThan(lowAtkRe.baselineMultiplier);
+    const lowAtkLegCounts = [1, 2].map(
+      (si) =>
+        lowAtkRe.customSets[si].collectibles.filter((c) =>
+          (LEGEND_COLLECTIBLE_IDS as readonly string[]).includes(c),
+        ).length,
+    );
+    expect(lowAtkLegCounts.sort((a, b) => b - a)).toEqual(
+      lowAtkScore84 > exactLow75 ? [8, 4] : [7, 5],
+    );
+
+    // 场景 B：从全空自定义组出发，有 824K 收藏之心 + 80 高级心，即使只有 12 红 + 8 普通金（共 20 件），也能用普通史诗凑满 4+8+8=20 槽并激活强化
+    const emptySets = createEmptyCustomSets();
+    const budgetRes = await runCustomSetsOptimizerAsync({
+      loadout: init.loadout,
+      baseContext: ctx,
+      collectibles: ctx.accountProfile?.collectibles ?? {},
+      currentCustomSets: emptySets,
+      shardsBudget: 824000,
+      heartsBudget: 80,
+      topN: 4,
+    });
+    expect(budgetRes).not.toBeNull();
+    expect(budgetRes!.candidates.length).toBeGreaterThan(0);
+    const bestCs = budgetRes!.candidates[0];
+    const totalFilled = bestCs.customSets.reduce(
+      (acc, s) => acc + s.collectibles.filter((c) => c !== 'None').length,
+      0,
+    );
+    expect(totalFilled).toBe(20);
+    expect(bestCs.customSets.some((s) => s.level > 0)).toBe(true);
+  });
+
+  it('evaluates 30-shard 0* -> 1* Legend unlocks to replace Epic fillers in high-tier Custom Set slots', async () => {
+    const init = createInitialDamageCalcState();
+    const colState = createDefaultCollectibleState();
+
+    // 玩家已开套装 1(4/4) + 套装 2(8/8) + 套装 3(8/8) 共 20 槽，但只有 18 件传奇(3★) + 2 件普通史诗凑数（套装 3 为 6红2金）
+    const owned18Legends = LEGEND_COLLECTIBLE_IDS.slice(0, 18);
+    for (const id of owned18Legends) colState.stars[id] = 3;
+    colState.stars['Golden Cutlery'] = 3;
+    colState.stars['Old Medical Book'] = 3;
+
+    const customSets = createEmptyCustomSets();
+    customSets[0] = { level: 1, collectibles: owned18Legends.slice(0, 4) };
+    customSets[1] = { level: 1, collectibles: owned18Legends.slice(4, 12) };
+    customSets[2] = {
+      level: 1,
+      collectibles: [...owned18Legends.slice(12, 18), 'Golden Cutlery', 'Old Medical Book'],
+    };
+    colState.customSets = customSets;
+
+    const ctx = buildCombatContextWithTechs({
+      context: init.context,
+      techPreset: init.techPreset,
+      techPresets: init.techPresets,
+      skills: init.skills,
+      survivors: init.survivors,
+      collectibles: colState,
+    });
+
+    // 仅给 60 碎片（2 箱）：不够任何 3★->5★（需 90 片），但恰好够开 2 件 0★->1★ 新传奇把套装 3 从 6红2金 升满 8红！
+    const res = await runCollectibleJointOptimizerAsync({
+      loadout: init.loadout,
+      baseContext: ctx,
+      collectibles: ctx.accountProfile?.collectibles ?? {},
+      currentCustomSets: customSets,
+      totalStarShards: 60,
+      deconstructors: 0,
+      reassignCustomSets: true,
+      customSetShards: 0,
+      customSetHearts: 0,
+      topN: 5,
+    });
+
+    expect(res).not.toBeNull();
+    expect(res!.candidates.length).toBeGreaterThan(0);
+    const best = res!.candidates[0];
+    expect(best.netStarShards).toBeLessThanOrEqual(60);
+    const unlocked1Star = best.starChanges.filter((ch) => ch.from === 0 && ch.to === 1);
+    expect(unlocked1Star).toHaveLength(2);
+    expect(best.nextCustomSets).toBeDefined();
+    // 套装 1/2/3 的 20 槽现在应全部由 20 件传奇红品填满（无史诗凑数）
+    for (const si of [0, 1, 2]) {
+      const cols = best.nextCustomSets![si].collectibles;
+      expect(
+        cols.every((c) => (LEGEND_COLLECTIBLE_IDS as readonly string[]).includes(c)),
+      ).toBe(true);
+    }
+  });
+
+  it('jointly optimizes all 4 material budgets (shards + deconstructors + collector hearts + advanced hearts) with exact parity & fast runtime', async () => {
+    const init = createInitialDamageCalcState();
+    const colState = createDefaultCollectibleState();
+
+    // 中后期真实账号画像：21 件红品（其中 1 件冷门红品误升到 8★ 可拆解回收 360 片）+ 10 件史诗
+    const owned21Legends = LEGEND_COLLECTIBLE_IDS.slice(0, 21);
+    for (const id of owned21Legends) colState.stars[id] = 3;
+    colState.stars['Temporal Rewinder'] = 8; // 拆解回 1★ 可返还 360 碎片
+    colState.stars['Human Genome Mapping'] = 7;
+    colState.stars['Book of Ancient Wisdom'] = 7;
+    colState.stars['Otherworld Key'] = 7;
+    colState.stars['Starcore Diamond'] = 7;
+    for (const eid of EPIC_COLLECTIBLE_IDS.slice(0, 10)) {
+      colState.stars[eid] = 5;
+    }
+
+    const customSets = createEmptyCustomSets();
+    customSets[0] = { level: 2, collectibles: owned21Legends.slice(0, 4) };
+    customSets[1] = { level: 1, collectibles: owned21Legends.slice(4, 12) };
+    customSets[2] = { level: 0, collectibles: owned21Legends.slice(12, 20) };
+    // 第 4 组目前仅开 4 槽（累计已花 18K，再花 390K 可开满 8/8，再花 110 高级心可把组3+组4升强化等级）
+    customSets[3] = {
+      level: 0,
+      collectibles: [
+        owned21Legends[20],
+        EPIC_COLLECTIBLE_IDS[0],
+        EPIC_COLLECTIBLE_IDS[1],
+        EPIC_COLLECTIBLE_IDS[2],
+        'None',
+        'None',
+        'None',
+        'None',
+      ],
+    };
+    colState.customSets = customSets;
+
+    const ctx = buildCombatContextWithTechs({
+      context: init.context,
+      techPreset: init.techPreset,
+      techPresets: init.techPresets,
+      skills: init.skills,
+      survivors: init.survivors,
+      collectibles: colState,
+    });
+
+    const t0 = Date.now();
+    const jointRes = await runCollectibleJointOptimizerAsync({
+      loadout: init.loadout,
+      baseContext: ctx,
+      collectibles: ctx.accountProfile?.collectibles ?? {},
+      currentCustomSets: customSets,
+      totalStarShards: 180,
+      deconstructors: 1,
+      reassignCustomSets: true,
+      customSetShards: 390000,
+      customSetHearts: 110,
+      topN: 5,
+    });
+    const elapsed = Date.now() - t0;
+
+    expect(jointRes).not.toBeNull();
+    expect(jointRes!.candidates.length).toBeGreaterThan(0);
+    // 小程序性能红线：全量四材料三阶段联合优化在单线程下应保持高速响应（远低于 1200ms）
+    expect(elapsed).toBeLessThan(1200);
+
+    const best = jointRes!.candidates[0];
+    expect(best.starPeak).toBeLessThanOrEqual(180);
+    expect(best.deconstructorsUsed).toBeLessThanOrEqual(1);
+    expect(best.customSetShardsUsed).toBeLessThanOrEqual(390000);
+    expect(best.customSetHeartsUsed).toBeLessThanOrEqual(110);
+    expect(best.multiplier).toBeGreaterThan(jointRes!.baselineMultiplier * 1.05);
+
+    // 验证优化结果的倍率与真实 evaluateLoadout 完全一致（< 1e-9）
+    const appliedColState = {
+      stars: { ...colState.stars, ...(best.nextLegendStars ?? {}) },
+      customSets: best.nextCustomSets ?? customSets,
+    };
+    const verifyCtx = buildCombatContextWithTechs({
+      context: init.context,
+      techPreset: init.techPreset,
+      techPresets: init.techPresets,
+      skills: init.skills,
+      survivors: init.survivors,
+      collectibles: appliedColState,
+    });
+    const exactAfter = evaluateLoadout(init.loadout, verifyCtx).multiplier;
+    expect(Math.abs(best.multiplier - exactAfter) / Math.max(1, exactAfter)).toBeLessThan(1e-9);
   });
 });

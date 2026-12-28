@@ -1,12 +1,17 @@
-import { CORE_DIGIT_TEMPLATES } from "../cores/coreDigitTemplates";
 import { matchGameDigit, normalizeMask } from "../tidemyst/recognition/glyph";
 import type { Pixels } from "../tidemyst/recognition/pixels";
+import { ICHIBAN_DIGIT_TEMPLATES } from "./ichibanDigitTemplates";
 import {
   ICHIBAN_BOXES,
   ICHIBAN_TEMPLATES,
   getIchibanBoxById,
 } from "./catalog";
 import { clampTierCount } from "./calculator";
+import {
+  getIchibanIconFingerprintKey,
+  ICHIBAN_ICON_FP_SIZE,
+  ICHIBAN_ICON_FINGERPRINTS,
+} from "./iconFingerprints";
 import {
   ICHIBAN_TIER_KEYS,
   type IchibanRecognitionResult,
@@ -40,6 +45,98 @@ const TIER_ROIS: Record<IchibanTierKey, [number, number, number, number]> = {
   G: [0.71, 0.97, 0.928, 0.98],
 };
 
+const ICON_ROIS: Record<"A" | "LAST" | "B" | "C", [number, number, number, number]> = {
+  A: [0.092, 0.312, 0.205, 0.395],
+  LAST: [0.092, 0.312, 0.67, 0.86],
+  B: [0.48, 0.62, 0.16, 0.28],
+  C: [0.77, 0.91, 0.16, 0.28],
+};
+
+const B64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const decodedFpCache = new Map<string, Uint8Array>();
+
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const cached = decodedFpCache.get(b64);
+  if (cached) return cached;
+  const clean = b64.replace(/=+$/, "");
+  const out = new Uint8Array(Math.floor((clean.length * 3) / 4));
+  let p = 0;
+  for (let i = 0; i < clean.length; i += 4) {
+    const a = B64_CHARS.indexOf(clean[i]);
+    const b = B64_CHARS.indexOf(clean[i + 1]);
+    const c = i + 2 < clean.length ? B64_CHARS.indexOf(clean[i + 2]) : -1;
+    const d = i + 3 < clean.length ? B64_CHARS.indexOf(clean[i + 3]) : -1;
+    out[p++] = (a << 2) | (b >> 4);
+    if (c >= 0) out[p++] = ((b & 15) << 4) | (c >> 2);
+    if (d >= 0) out[p++] = ((c & 3) << 6) | d;
+  }
+  decodedFpCache.set(b64, out);
+  return out;
+}
+
+function sampleRegionFingerprint(pixels: Pixels, roi: Rect): Uint8Array {
+  const n = ICHIBAN_ICON_FP_SIZE;
+  const out = new Uint8Array(n * n * 3);
+  const w = Math.max(1, roi.x1 - roi.x0 + 1);
+  const h = Math.max(1, roi.y1 - roi.y0 + 1);
+  for (let gy = 0; gy < n; gy++) {
+    const sy0 = Math.floor(roi.y0 + (gy * h) / n);
+    const sy1 = Math.max(sy0 + 1, Math.floor(roi.y0 + ((gy + 1) * h) / n));
+    for (let gx = 0; gx < n; gx++) {
+      const sx0 = Math.floor(roi.x0 + (gx * w) / n);
+      const sx1 = Math.max(sx0 + 1, Math.floor(roi.x0 + ((gx + 1) * w) / n));
+      let sr = 0;
+      let sg = 0;
+      let sb = 0;
+      let count = 0;
+      for (let y = sy0; y < sy1; y++) {
+        for (let x = sx0; x < sx1; x++) {
+          const [r, g, b] = getRgb(pixels, x, y);
+          sr += r;
+          sg += g;
+          sb += b;
+          count++;
+        }
+      }
+      const idx = (gy * n + gx) * 3;
+      out[idx] = Math.round(sr / count);
+      out[idx + 1] = Math.round(sg / count);
+      out[idx + 2] = Math.round(sb / count);
+    }
+  }
+  return out;
+}
+
+function fingerprintDistance(a: Uint8Array, b: Uint8Array): number {
+  const n = ICHIBAN_ICON_FP_SIZE;
+  let sum = 0;
+  let count = 0;
+  for (let gy = 0; gy < n; gy++) {
+    for (let gx = 0; gx < n; gx++) {
+      // Skip bottom-right corner where x1/x30 quantity text sits
+      if (gx >= 4 && gy >= 5) continue;
+      const idx = (gy * n + gx) * 3;
+      sum +=
+        Math.abs(a[idx] - b[idx]) +
+        Math.abs(a[idx + 1] - b[idx + 1]) +
+        Math.abs(a[idx + 2] - b[idx + 2]);
+      count++;
+    }
+  }
+  return count > 0 ? sum / count : 999;
+}
+
+function iconTierDistance(
+  sample: Uint8Array,
+  icon: string,
+  quality: number,
+): number | null {
+  const key = getIchibanIconFingerprintKey(icon, quality);
+  const b64 = ICHIBAN_ICON_FINGERPRINTS[key];
+  if (!b64) return null;
+  return fingerprintDistance(sample, decodeBase64Bytes(b64));
+}
+
 function getRgb(pixels: Pixels, x: number, y: number): [number, number, number] {
   const cx = Math.max(0, Math.min(pixels.width - 1, Math.round(x)));
   const cy = Math.max(0, Math.min(pixels.height - 1, Math.round(y)));
@@ -69,7 +166,7 @@ function isNeutral(r: number, g: number, b: number): boolean {
 }
 
 function isOrangeDigit(r: number, g: number, b: number): boolean {
-  return r > 195 && g > 75 && g < 165 && b < 75;
+  return r >= 175 && g >= 65 && g <= 180 && r - b >= 75 && r > g + 25;
 }
 
 function detectDarkInnerRect(pixels: Pixels): Rect {
@@ -297,7 +394,7 @@ function matchSpanDigits(
   for (const span of spans) {
     const patch = cropSpanToBinary(bin, bw, span);
     const mask = normalizeMask(patch.data, patch.width, patch.height);
-    const res = matchGameDigit(mask, CORE_DIGIT_TEMPLATES);
+    const res = matchGameDigit(mask, ICHIBAN_DIGIT_TEMPLATES);
     if (res.score < 0.4) return { value: null, minConf: res.score };
     str += String(res.digit);
     minConf = Math.min(minConf, res.score);
@@ -359,35 +456,42 @@ function readFractionRoi(
     return { tier, remain: dimmed ? 0 : null, total: null, dimmed, confidence: dimmed ? 0.85 : 0 };
   }
 
-  // Keep only the vertical cluster around the text row; drop bright horizontal card borders
+  // Keep only the vertical text band; drop thin 1-2px horizontal card border highlights
   const maxBorderRow = Math.floor(bw * 0.42);
   for (let y = 0; y < bh; y++) {
-    if (rowCounts[y] > maxBorderRow && (y < bh * 0.25 || y > bh * 0.75)) {
+    if (rowCounts[y] > maxBorderRow && (y < bh * 0.22 || y > bh * 0.78)) {
       rowCounts[y] = 0;
       for (let x = 0; x < bw; x++) bin[y * bw + x] = 0;
     }
   }
-  peakRowCount = 0;
-  for (let y = 0; y < bh; y++) {
-    if (rowCounts[y] > peakRowCount) peakRowCount = rowCounts[y];
-  }
-  if (peakRowCount === 0) {
-    return { tier, remain: dimmed ? 0 : null, total: null, dimmed, confidence: dimmed ? 0.85 : 0 };
-  }
-  const minRow = Math.max(1, Math.floor(bh * 0.08));
-  let textCenterY = 0;
-  for (let y = 0; y < bh; y++) {
-    if (rowCounts[y] === peakRowCount) {
-      textCenterY = y;
-      break;
+  const minRow = Math.max(1, Math.floor(bh * 0.06));
+  const minBandH = Math.max(4, Math.floor(bh * 0.24));
+  let bestBandY0 = -1;
+  let bestBandY1 = -1;
+  let bestBandMass = 0;
+  let curBandY0 = -1;
+  for (let y = 0; y <= bh; y++) {
+    if (y < bh && rowCounts[y] >= minRow) {
+      if (curBandY0 < 0) curBandY0 = y;
+    } else if (curBandY0 >= 0) {
+      const curBandY1 = y - 1;
+      if (curBandY1 - curBandY0 + 1 >= minBandH) {
+        let mass = 0;
+        for (let yy = curBandY0; yy <= curBandY1; yy++) mass += rowCounts[yy];
+        if (mass > bestBandMass) {
+          bestBandMass = mass;
+          bestBandY0 = curBandY0;
+          bestBandY1 = curBandY1;
+        }
+      }
+      curBandY0 = -1;
     }
   }
-  let ty0 = textCenterY;
-  let ty1 = textCenterY;
-  while (ty0 > 0 && rowCounts[ty0 - 1] >= minRow) ty0--;
-  while (ty1 < bh - 1 && rowCounts[ty1 + 1] >= minRow) ty1++;
+  if (bestBandY0 < 0) {
+    return { tier, remain: dimmed ? 0 : null, total: null, dimmed, confidence: dimmed ? 0.85 : 0 };
+  }
   for (let y = 0; y < bh; y++) {
-    if (y < ty0 - 2 || y > ty1 + 2) {
+    if (y < bestBandY0 - 1 || y > bestBandY1 + 1) {
       for (let x = 0; x < bw; x++) bin[y * bw + x] = 0;
     }
   }
@@ -499,7 +603,7 @@ function readTicketCost(pixels: Pixels, inner: Rect): 2 | 3 | null {
   const last = spans[spans.length - 1];
   const patch = cropSpanToBinary(bin, bw, last);
   const mask = normalizeMask(patch.data, patch.width, patch.height);
-  const res = matchGameDigit(mask, CORE_DIGIT_TEMPLATES);
+  const res = matchGameDigit(mask, ICHIBAN_DIGIT_TEMPLATES);
   if (res.score >= 0.48 && (res.digit === 2 || res.digit === 3)) {
     return res.digit;
   }
@@ -509,38 +613,67 @@ function readTicketCost(pixels: Pixels, inner: Rect): 2 | 3 | null {
 function readTopTotalRemaining(
   pixels: Pixels,
   inner: Rect,
-): { topRemaining: number | null; topTotal: number | null } {
-  const roi = relToRect(inner, [0.54, 0.74, 0.004, 0.045]);
+): { topRemaining: number | null; topRemainingConf: number; topTotal: number | null } {
+  const iw = inner.x1 - inner.x0;
+  const roi = relToRect(inner, [0.46, 0.77, 0.004, 0.048]);
   const x0 = Math.max(0, roi.x0);
   const y0 = Math.max(0, roi.y0);
   const x1 = Math.min(pixels.width - 1, roi.x1);
   const y1 = Math.min(pixels.height - 1, roi.y1);
   const bw = x1 - x0 + 1;
   const bh = y1 - y0 + 1;
-  if (bw < 12 || bh < 6) return { topRemaining: null, topTotal: null };
+  if (bw < 12 || bh < 6) {
+    return { topRemaining: null, topRemainingConf: 0, topTotal: null };
+  }
 
   const orangeBin = new Uint8Array(bw * bh);
-  const whiteBin = new Uint8Array(bw * bh);
+  let orangeMaxX = -1;
   for (let y = 0; y < bh; y++) {
     for (let x = 0; x < bw; x++) {
       const [r, g, b] = getRgb(pixels, x0 + x, y0 + y);
-      if (isOrangeDigit(r, g, b)) orangeBin[y * bw + x] = 1;
-      else if (isNeutral(r, g, b) && r >= 200 && g >= 200 && b >= 200) whiteBin[y * bw + x] = 1;
+      if (isOrangeDigit(r, g, b)) {
+        orangeBin[y * bw + x] = 1;
+        if (x > orangeMaxX) orangeMaxX = x;
+      }
     }
   }
 
-  const orangeSpans = extractSpans(orangeBin, bw, bh, 4);
-  const whiteSpans = extractSpans(whiteBin, bw, bh, 4);
+  const minOrangePx = Math.max(3, Math.floor(bh * 0.16));
+  const orangeSpans = extractSpans(orangeBin, bw, bh, minOrangePx);
+  if (orangeSpans.length > 0) {
+    orangeMaxX = orangeSpans[orangeSpans.length - 1].endX;
+  }
 
+  // Only scan white "/total" strictly to the right of the orange remaining digits,
+  // avoiding "第X/10箱 剩余奖励" Chinese text on the left and "下一箱" button on the far right.
+  const whiteBin = new Uint8Array(bw * bh);
+  if (orangeMaxX >= 0) {
+    const wx0 = orangeMaxX + 1;
+    const wx1 = Math.min(bw - 1, orangeMaxX + Math.max(16, Math.round(iw * 0.14)));
+    for (let y = 0; y < bh; y++) {
+      for (let x = wx0; x <= wx1; x++) {
+        const [r, g, b] = getRgb(pixels, x0 + x, y0 + y);
+        if (isNeutral(r, g, b) && r >= 185 && g >= 185 && b >= 185) {
+          whiteBin[y * bw + x] = 1;
+        }
+      }
+    }
+  }
+
+  const whiteSpans = extractSpans(whiteBin, bw, bh, minOrangePx);
   const left = matchSpanDigits(orangeBin, bw, orangeSpans);
   let totalSpans = whiteSpans;
   if (totalSpans.length >= 2 && isSlashSpan(whiteBin, bw, totalSpans[0])) {
+    totalSpans = totalSpans.slice(1);
+  } else if (totalSpans.length === 4) {
+    // Leading '/' + 3-digit total (160/240) or 3 spans ('/' + 2-digit 80)
     totalSpans = totalSpans.slice(1);
   }
   const right = matchSpanDigits(whiteBin, bw, totalSpans);
 
   return {
     topRemaining: left.value,
+    topRemainingConf: left.minConf,
     topTotal: right.value,
   };
 }
@@ -579,34 +712,58 @@ function pickBoxIdForTemplate(
   pixels: Pixels,
   inner: Rect,
   templateKey: IchibanTemplateKey,
+  tiers: Record<IchibanTierKey, IchibanTierRecognition>,
 ): string {
-  if (templateKey === "3p_160_core") {
-    // Sample final prize frame color: red/crimson = 206 (幽焰逐影), gold/yellow = 205 (神炼核心)
-    const roi = relToRect(inner, [0.08, 0.32, 0.60, 0.85]);
-    let redCount = 0;
-    let goldCount = 0;
-    for (let y = roi.y0; y <= roi.y1; y += 2) {
-      for (let x = roi.x0; x <= roi.x1; x += 2) {
-        const [r, g, b] = getRgb(pixels, x, y);
-        if (r > 200 && g < 95 && b < 95) redCount++;
-        else if (r > 210 && g > 175 && b < 90) goldCount++;
-      }
+  const candidates = ICHIBAN_BOXES.filter((b) => b.templateKey === templateKey);
+  if (candidates.length === 1) return candidates[0].id;
+  if (candidates.length === 0) return "206";
+
+  const fpA = sampleRegionFingerprint(pixels, relToRect(inner, ICON_ROIS.A));
+  const fpL = sampleRegionFingerprint(pixels, relToRect(inner, ICON_ROIS.LAST));
+  const fpB = sampleRegionFingerprint(pixels, relToRect(inner, ICON_ROIS.B));
+  const fpC = sampleRegionFingerprint(pixels, relToRect(inner, ICON_ROIS.C));
+
+  const wA = tiers.A.dimmed ? 0.25 : 1.2;
+  const wL = 1.4;
+  const wB = 0.7;
+  const wC = 0.6;
+
+  let bestId = candidates[0].id;
+  let bestScore = Number.POSITIVE_INFINITY;
+
+  for (const box of candidates) {
+    let weightedSum = 0;
+    let totalWeight = 0;
+
+    const dA = iconTierDistance(fpA, box.tiers.A.icon, box.tiers.A.quality);
+    if (dA !== null) {
+      weightedSum += dA * wA;
+      totalWeight += wA;
     }
-    return goldCount > redCount * 1.4 ? "205" : "206";
+    const dL = iconTierDistance(fpL, box.lastTier.icon, box.lastTier.quality);
+    if (dL !== null) {
+      weightedSum += dL * wL;
+      totalWeight += wL;
+    }
+    const dB = iconTierDistance(fpB, box.tiers.B.icon, box.tiers.B.quality);
+    if (dB !== null) {
+      weightedSum += dB * wB;
+      totalWeight += wB;
+    }
+    const dC = iconTierDistance(fpC, box.tiers.C.icon, box.tiers.C.quality);
+    if (dC !== null) {
+      weightedSum += dC * wC;
+      totalWeight += wC;
+    }
+
+    const avg = totalWeight > 0 ? weightedSum / totalWeight : Number.POSITIVE_INFINITY;
+    if (avg < bestScore) {
+      bestScore = avg;
+      bestId = box.id;
+    }
   }
 
-  const featuredByTemplate: Record<IchibanTemplateKey, string> = {
-    "3p_160_core": "206",
-    "3p_160_dual": "207",
-    "2p_240_core": "208",
-    "2p_120_epic": "216",
-    "3p_80_epic": "217",
-    "2p_80_suit": "212",
-  };
-  const candidateId = featuredByTemplate[templateKey];
-  return ICHIBAN_BOXES.some((b) => b.id === candidateId)
-    ? candidateId
-    : ICHIBAN_BOXES.find((b) => b.templateKey === templateKey)?.id ?? "206";
+  return bestId;
 }
 
 export function recognizeIchibanFromPixels(
@@ -620,9 +777,9 @@ export function recognizeIchibanFromPixels(
   }
 
   const detectedTicket = readTicketCost(pixels, inner);
-  const { topRemaining, topTotal } = readTopTotalRemaining(pixels, inner);
+  const { topRemaining, topRemainingConf, topTotal } = readTopTotalRemaining(pixels, inner);
   const templateKey = detectTemplateKey(detectedTicket, topTotal, tiers);
-  const boxId = pickBoxIdForTemplate(pixels, inner, templateKey);
+  const boxId = pickBoxIdForTemplate(pixels, inner, templateKey, tiers);
   const box = getIchibanBoxById(boxId);
 
   const counts = {} as Record<IchibanTierKey, number>;
@@ -650,7 +807,13 @@ export function recognizeIchibanFromPixels(
 
   const sumRemain = ICHIBAN_TIER_KEYS.reduce((acc, k) => acc + counts[k], 0);
   const warnings: string[] = [];
-  if (topRemaining !== null && Math.abs(sumRemain - topRemaining) > 0) {
+  if (
+    topRemaining !== null &&
+    topRemainingConf >= 0.82 &&
+    topRemaining <= box.totalDraws &&
+    Math.abs(sumRemain - topRemaining) > 0 &&
+    (lowConfidenceTiers.length > 0 || minConfidence < 0.78)
+  ) {
     warnings.push(`识别总余量(${sumRemain})与顶部显示(${topRemaining})存在偏差，请核对高亮档位`);
   }
   if (lowConfidenceTiers.length > 0) {

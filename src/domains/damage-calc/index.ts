@@ -39,6 +39,7 @@ export * from './optimizer/gear-core-optimizer';
 export * from './optimizer/survivor-optimizer';
 export * from './optimizer/custom-sets-optimizer';
 export * from './optimizer/collectible-stars-optimizer';
+export * from './optimizer/collectible-joint-optimizer';
 export * from './optimizer/pet-optimizer';
 export * from './optimizer/vehicle-packer';
 export * from './optimizer/vehicle-optimizer';

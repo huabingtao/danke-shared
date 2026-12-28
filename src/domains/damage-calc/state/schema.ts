@@ -306,7 +306,7 @@ export function createDefaultCollectibleOptConfig(): CollectibleOptConfigState {
     starsShards: 300,
     legendChests: 0,
     deconstructors: 0,
-    reassignCustomSets: true,
+    reassignCustomSets: false,
     customSetShards: 0,
     customSetHearts: 0,
   };

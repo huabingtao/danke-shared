@@ -27,6 +27,7 @@ import {
   COLLECTIBLE_SETS,
   COLLECTIBLE_SET_IDS,
   CORE_GEAR_SET_MEMBERS,
+  CUSTOM_SET_ADVANCED_THRESHOLDS,
   CUSTOM_SET_DEFINITIONS,
   ITEM_COLLECTIBLE_LINKS,
   type CollectibleSetId,
@@ -175,7 +176,7 @@ export function resolveUpgradedCollectibles(
     if (!entry) continue;
     const cols = entry.collectibles ?? [];
     let filled = 0;
-    for (let j = 0; j < cols.length; j++) {
+    for (let j = 0; j < def.size && j < cols.length; j++) {
       const name = cols[j];
       if (name && name !== COLLECTIBLE_NONE) filled++;
     }
@@ -247,7 +248,8 @@ export function evaluateSetStarsBonus(
 }
 
 /**
- * 1:1 复刻 SIO mod 662874.f：累加 4 组自定义收藏组的红品数量词条 + 满槽进阶星数词条
+ * 精确对齐游戏 5.5.0 CollectionCustomSetValue.csv / EquipFeature.csv：
+ * 累加 5 组自定义收藏组的各槽位最高档位词条（传奇 > 史诗及以上兜底）+ 满槽强化槽进阶词条（传奇星数 > 史诗及以上星数 > 槽位等级基础）
  */
 export function evaluateCustomSetsStats(
   collectibles: Record<string, CollectibleEntryConfig> | undefined,
@@ -267,7 +269,7 @@ export function evaluateCustomSetsStats(
     const cols = entry.collectibles ?? [];
     let filled = 0;
     let legendCount = 0;
-    for (let j = 0; j < cols.length; j++) {
+    for (let j = 0; j < def.size && j < cols.length; j++) {
       const name = cols[j];
       if (name && name !== COLLECTIBLE_NONE) {
         filled++;
@@ -276,22 +278,40 @@ export function evaluateCustomSetsStats(
     }
 
     if (tracer) tracer.enter('customSet', { index: i });
-    if (legendCount > 0) {
-      addStats(out, sumThresholdStats(def.legend, legendCount), 1, tracer);
+    // type=1：第 1..filled 槽逐档取最高达成品质（传奇优先，未达传奇时由史诗及以上兜底）
+    for (let k = 1; k <= filled; k++) {
+      if (k <= legendCount) {
+        addStats(out, def.legend[k], 1, tracer);
+      } else {
+        addStats(out, def.epic[k], 1, tracer);
+      }
     }
 
+    // type=2：满槽且强化等级 > 0 时，对第 1..level 阶逐档取最高达成档位（传奇星数 > 史诗及以上星数 > 基础强化槽）
     if (filled === def.size) {
       const level = Math.max(0, Math.min(def.maxLevel, Math.floor(entry.level ?? 0)));
       if (level > 0) {
         let upgradedLegendStars = 0;
+        let upgradedEpicPlusStars = 0;
         for (let j = 0; j < level && j < cols.length; j++) {
           const name = cols[j];
-          if (name && name !== COLLECTIBLE_NONE && LEGEND_COLLECTIBLE_SET.has(name)) {
-            upgradedLegendStars += collectibles?.[name]?.stars ?? 0;
+          if (name && name !== COLLECTIBLE_NONE) {
+            const st = collectibles?.[name]?.stars ?? 0;
+            upgradedEpicPlusStars += st;
+            if (LEGEND_COLLECTIBLE_SET.has(name)) {
+              upgradedLegendStars += st;
+            }
           }
         }
-        if (upgradedLegendStars > 0) {
-          addStats(out, sumThresholdStats(def.advanced, upgradedLegendStars), 1, tracer);
+        for (let m = 1; m <= level; m++) {
+          const req = CUSTOM_SET_ADVANCED_THRESHOLDS[m - 1];
+          if (upgradedLegendStars >= req) {
+            addStats(out, def.advanced[req], 1, tracer);
+          } else if (upgradedEpicPlusStars >= req) {
+            addStats(out, def.advancedEpic[req], 1, tracer);
+          } else {
+            addStats(out, def.advancedSlot[m], 1, tracer);
+          }
         }
       }
     }
@@ -512,7 +532,7 @@ export function calcCollectibleResourceSummary(
       const name = cols[j];
       if (name && name !== COLLECTIBLE_NONE) filled++;
     }
-    customSetShards += customSetsShardsForFilled(filled);
+    customSetShards += customSetsShardsForFilled(filled, i);
     if (filled === def.size) {
       const lv = Math.max(0, Math.min(def.maxLevel, Math.floor(entry.level ?? 0)));
       customSetHearts += customSetsHeartsForLevel(lv);

@@ -339,7 +339,7 @@ function traceToCollector(
           map.set(idx, {
             key: `col_cset_${idx}`,
             icon: DAMAGE_CALC_ICONS.collectibleSupremeChoiceChest,
-            label: `自定义收藏组 ${idx + 1}`,
+            label: `自定义典藏套装 ${idx + 1}`,
             value: entry.value,
             valueText: formatSignedPct(entry.value),
           });
@@ -1005,7 +1005,7 @@ function traceToCollector(
     collector.addPrebuiltGroup(statKey, {
       key: 'collectible_custom_sets',
       icon: DAMAGE_CALC_ICONS.collectibleSupremeChoiceChest,
-      label: '自定义收藏组',
+      label: '自定义典藏',
       value: sum,
       valueText: formatSignedPct(sum),
       children: items,

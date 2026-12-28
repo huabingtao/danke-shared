@@ -387,4 +387,32 @@ describe('plan-share codec', () => {
       expect(s2.length).toBeLessThanOrEqual(24);
     }
   });
+
+  it('formats collectible share titles for medals, damage gain, and fallback', () => {
+    expect(
+      buildPlanShareTitle({
+        module: 'collectible',
+        gameMode: 'lme1',
+        deltaMedals: 3,
+        gainPercent: 4.2,
+      }),
+    ).toBe('收藏品这样用，远征多3个牌子');
+
+    expect(
+      buildPlanShareTitle({
+        module: 'collectible',
+        gameMode: 'ee',
+        gainPercent: 2.6,
+      }),
+    ).toBe('收藏品这样搭配，伤害高了2.6%');
+
+    expect(
+      buildPlanShareTitle({
+        module: 'collectible',
+        gameMode: 'lme1',
+        deltaMedals: 0,
+        gainPercent: 0,
+      }),
+    ).toBe('自定义收藏品怎么升，试试这套搭配');
+  });
 });

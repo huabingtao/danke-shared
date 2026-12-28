@@ -695,5 +695,16 @@ export function buildPlanShareTitle(
     );
   }
 
+  if (ctx.module === 'collectible') {
+    if (ctx.gameMode === 'lme1' && deltaMedals >= 1) {
+      return clampShareTitle(`收藏品这样用，远征多${deltaMedals}个牌子`);
+    }
+    if (gainPct >= 0.1) {
+      const pctText = gainPct.toFixed(1);
+      return clampShareTitle(`收藏品这样搭配，伤害高了${pctText}%`);
+    }
+    return clampShareTitle('自定义典藏怎么升，试试这套搭配');
+  }
+
   return '弹壳百宝箱 · 伤害计算器与配装优化';
 }

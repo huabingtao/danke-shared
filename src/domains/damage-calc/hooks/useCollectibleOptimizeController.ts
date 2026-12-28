@@ -1,21 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DankePlatformAdapter } from '../../../platform';
-import {
-  LEGEND_COLLECTIBLE_IDS,
-  SHARDS_PER_COLLECTIBLE_CHEST,
-  type LegendCollectibleId,
-} from '../constants/collectible-database';
+import { SHARDS_PER_COLLECTIBLE_CHEST } from '../constants/collectible-database';
 import type { CombatContext } from '../engine/multiplier';
 import {
-  runCollectibleStarsOptimizerAsync,
-  type CollectibleStarChange,
-  type CollectibleStarsOptimizeCandidate,
-} from '../optimizer/collectible-stars-optimizer';
-import {
-  runCustomSetsOptimizerAsync,
-  type CustomSetDiffEntry,
-  type CustomSetSlotState,
-} from '../optimizer/custom-sets-optimizer';
+  runCollectibleJointOptimizerAsync,
+  type CollectibleOptimizeCandidate,
+  type CollectibleOptimizeProgress,
+  type CollectibleOptimizeResult,
+} from '../optimizer/collectible-joint-optimizer';
+import { runCollectibleStarsOptimizerAsync } from '../optimizer/collectible-stars-optimizer';
+import { runCustomSetsOptimizerAsync } from '../optimizer/custom-sets-optimizer';
 import type {
   CollectibleOptConfigState,
   PersistedDamageCalcState,
@@ -26,36 +20,13 @@ import {
   writeOptimizeCache,
   type OptimizeCacheConfig,
 } from '../state/optimize-result-cache';
-import type { CollectibleEntryConfig } from '../types/account-profile';
 import { nowMs } from '../utils/now';
 
-export interface CollectibleOptimizeProgress {
-  phase: 'beam' | 'polish' | 'reassign' | 'customSets';
-  percent: number;
-  evaluated: number;
-  elapsedMs: number;
-}
-
-export interface CollectibleOptimizeCandidate {
-  starChanges: CollectibleStarChange[];
-  netStarShards: number;
-  starPeak: number;
-  deconstructorsUsed: number;
-  nextLegendStars?: Record<LegendCollectibleId, number>;
-  customSetChanges: CustomSetDiffEntry[];
-  customSetShardsUsed: number;
-  customSetHeartsUsed: number;
-  nextCustomSets?: CustomSetSlotState[];
-  multiplier: number;
-  gainPercent: number;
-}
-
-export interface CollectibleOptimizeResult {
-  baselineMultiplier: number;
-  candidates: CollectibleOptimizeCandidate[];
-  elapsedMs: number;
-  evaluated: number;
-}
+export type {
+  CollectibleOptimizeCandidate,
+  CollectibleOptimizeProgress,
+  CollectibleOptimizeResult,
+};
 
 export interface UseCollectibleOptimizeControllerParams {
   platform: DankePlatformAdapter;
@@ -63,6 +34,7 @@ export interface UseCollectibleOptimizeControllerParams {
   evalContext: CombatContext;
   persistState: (next: PersistedDamageCalcState) => void;
   closeSheet: () => void;
+  runJointOptimizer?: typeof runCollectibleJointOptimizerAsync;
   runStarsOptimizer?: typeof runCollectibleStarsOptimizerAsync;
   runCustomSetsOptimizer?: typeof runCustomSetsOptimizerAsync;
   cache?: OptimizeCacheConfig;
@@ -91,24 +63,15 @@ const INIT_PROGRESS: CollectibleOptimizeProgress = {
   elapsedMs: 0,
 };
 
-function candidateDedupKey(c: CollectibleOptimizeCandidate): string {
-  const starPart = c.nextLegendStars
-    ? LEGEND_COLLECTIBLE_IDS.map((id) => c.nextLegendStars![id]).join(',')
-    : 'base';
-  const setPart = c.nextCustomSets
-    ? c.nextCustomSets.map((s) => `${s.level}:${s.collectibles.join('/')}`).join('|')
-    : 'base';
-  return `${starPart}#${setPart}`;
-}
-
 export function useCollectibleOptimizeController({
   platform,
   state,
   evalContext,
   persistState,
   closeSheet,
-  runStarsOptimizer = runCollectibleStarsOptimizerAsync,
-  runCustomSetsOptimizer = runCustomSetsOptimizerAsync,
+  runJointOptimizer,
+  runStarsOptimizer,
+  runCustomSetsOptimizer,
   cache,
 }: UseCollectibleOptimizeControllerParams) {
   const [initialCache] = useState(() =>
@@ -216,11 +179,15 @@ export function useCollectibleOptimizeController({
       Math.max(0, Math.floor(opt.starsShards)) +
       Math.max(0, Math.floor(opt.legendChests)) * SHARDS_PER_COLLECTIBLE_CHEST;
     const hasStarBudget = totalStarShards > 0 || opt.deconstructors > 0;
-    const hasCustomSetBudget = opt.customSetShards > 0 || opt.customSetHearts > 0;
-    const wantCustomSets = hasCustomSetBudget || opt.reassignCustomSets;
+    const optimizeCustomSets = Boolean(opt.reassignCustomSets);
+    const effectiveCustomSetShards = optimizeCustomSets ? opt.customSetShards : 0;
+    const effectiveCustomSetHearts = optimizeCustomSets ? opt.customSetHearts : 0;
+    const hasCustomSetBudget =
+      optimizeCustomSets && (effectiveCustomSetShards > 0 || effectiveCustomSetHearts > 0);
+    const wantCustomSets = optimizeCustomSets;
 
     if (!hasStarBudget && !wantCustomSets) {
-      platform.feedback.toast('请输入优化预算或开启自定义收藏品重新排列');
+      platform.feedback.toast('请输入优化预算或开启自定义典藏优化');
       return;
     }
 
@@ -238,322 +205,91 @@ export function useCollectibleOptimizeController({
     setBaselineCollectibles(state.collectibles);
     setProgress({
       ...INIT_PROGRESS,
-      phase: hasStarBudget ? 'beam' : 'customSets',
+      phase: hasStarBudget && !hasCustomSetBudget ? 'beam' : 'customSets',
     });
 
     const isCancelled = () => cancelledRef.current || runSeqRef.current !== seq;
     const isPaused = () => pausedRef.current;
     const baseCollectibles = evalContext.accountProfile?.collectibles ?? {};
 
+    const jointInput = {
+      loadout: state.loadout,
+      baseContext: evalContext,
+      collectibles: baseCollectibles,
+      currentCustomSets: state.collectibles.customSets,
+      totalStarShards,
+      deconstructors: opt.deconstructors,
+      reassignCustomSets: optimizeCustomSets,
+      customSetShards: effectiveCustomSetShards,
+      customSetHearts: effectiveCustomSetHearts,
+      topN: 5,
+    };
+
     try {
-      // 场景 1：仅优化自定义收藏品（未填红碎片/宝箱/拆解器）
-      if (!hasStarBudget) {
-        const csRes = await runCustomSetsOptimizer(
-          {
-            loadout: state.loadout,
-            baseContext: evalContext,
-            collectibles: baseCollectibles,
-            currentCustomSets: state.collectibles.customSets,
-            shardsBudget: opt.customSetShards,
-            heartsBudget: opt.customSetHearts,
-            topN: 6,
-          },
-          {
+      const hasCustomSubRunners =
+        !runJointOptimizer && Boolean(runStarsOptimizer || runCustomSetsOptimizer);
+
+      const jointRes = hasCustomSubRunners
+        ? await runCollectibleJointOptimizerAsync(jointInput, {
             chunkMs: 12,
             isCancelled,
             isPaused,
+            runners: {
+              runStarsOptimizer,
+              runCustomSetsOptimizer,
+            },
             onProgress: (p) => {
               if (runSeqRef.current === seq) {
                 setProgress({
-                  phase: 'customSets',
+                  phase: p.phase,
                   percent: p.percent,
                   evaluated: p.evaluated,
                   elapsedMs: nowMs() - startedAt,
                 });
               }
             },
-          },
-        );
-
-        if (runSeqRef.current !== seq) return;
-        setRunning(false);
-        setPaused(false);
-        if (!csRes) return;
-        if (csRes.candidates.length === 0) {
-          setErrorText('当前预算下自定义收藏品已是最优配置，或尚未解锁足够的可入组收藏品。');
-          return;
-        }
-        setResult({
-          baselineMultiplier: csRes.baselineMultiplier,
-          candidates: csRes.candidates.map((c) => ({
-            starChanges: [],
-            netStarShards: 0,
-            starPeak: 0,
-            deconstructorsUsed: 0,
-            customSetChanges: c.changes,
-            customSetShardsUsed: c.shards,
-            customSetHeartsUsed: c.hearts,
-            nextCustomSets: c.customSets,
-            multiplier: c.multiplier,
-            gainPercent: c.gainPercent,
-          })),
-          elapsedMs: nowMs() - startedAt,
-          evaluated: csRes.evaluated,
-        });
-        setSelectedIdx(0);
-        return;
-      }
-
-      // 场景 2：含红品升星/拆解（按需联动免费重排或收藏之心/高级收藏之心预算优化）
-      const starProgressScale = hasCustomSetBudget ? 0.65 : 1;
-      const starsRes = await runStarsOptimizer(
-        {
-          loadout: state.loadout,
-          baseContext: evalContext,
-          collectibles: baseCollectibles,
-          currentCustomSets: state.collectibles.customSets,
-          shards: totalStarShards,
-          deconstructors: opt.deconstructors,
-          reassignCustomSets: !hasCustomSetBudget && opt.reassignCustomSets,
-          topN: 6,
-        },
-        {
-          chunkMs: 12,
-          isCancelled,
-          isPaused,
-          onProgress: (p) => {
-            if (runSeqRef.current === seq) {
-              setProgress({
-                phase: p.phase,
-                percent: Math.round(p.percent * starProgressScale),
-                evaluated: p.evaluated,
-                elapsedMs: nowMs() - startedAt,
-              });
-            }
-          },
-        },
-      );
-
-      if (runSeqRef.current !== seq) return;
-      if (!starsRes) {
-        setRunning(false);
-        setPaused(false);
-        return;
-      }
-
-      const baselineMultiplier = starsRes.baselineMultiplier;
-      let totalEvaluated = starsRes.evaluated;
-
-      const mapStarCand = (c: CollectibleStarsOptimizeCandidate): CollectibleOptimizeCandidate => ({
-        starChanges: c.changes,
-        netStarShards: c.netShards,
-        starPeak: c.peak,
-        deconstructorsUsed: c.deconstructorsUsed,
-        nextLegendStars: c.nextLegendStars,
-        customSetChanges: c.customSetChanges ?? [],
-        customSetShardsUsed: 0,
-        customSetHeartsUsed: 0,
-        nextCustomSets: c.nextCustomSets,
-        multiplier: c.multiplier,
-        gainPercent: c.gainPercent,
-      });
-
-      // 场景 2a：未填写收藏之心/高级收藏之心预算
-      if (!hasCustomSetBudget) {
-        if (starsRes.candidates.length > 0) {
-          setRunning(false);
-          setPaused(false);
-          setResult({
-            baselineMultiplier,
-            candidates: starsRes.candidates.map(mapStarCand),
-            elapsedMs: nowMs() - startedAt,
-            evaluated: totalEvaluated,
-          });
-          setSelectedIdx(0);
-          return;
-        }
-
-        // 若红品预算不足以升星但开启了自定义收藏品重排，兜底尝试免费重排
-        if (opt.reassignCustomSets) {
-          const csRes = await runCustomSetsOptimizer(
-            {
-              loadout: state.loadout,
-              baseContext: evalContext,
-              collectibles: baseCollectibles,
-              currentCustomSets: state.collectibles.customSets,
-              shardsBudget: 0,
-              heartsBudget: 0,
-              topN: 6,
-            },
-            {
-              chunkMs: 12,
-              isCancelled,
-              isPaused,
-              onProgress: (p) => {
-                if (runSeqRef.current === seq) {
-                  setProgress({
-                    phase: 'reassign',
-                    percent: Math.max(90, p.percent),
-                    evaluated: totalEvaluated + p.evaluated,
-                    elapsedMs: nowMs() - startedAt,
-                  });
-                }
-              },
-            },
-          );
-          if (runSeqRef.current !== seq) return;
-          setRunning(false);
-          setPaused(false);
-          if (csRes && csRes.candidates.length > 0) {
-            setResult({
-              baselineMultiplier,
-              candidates: csRes.candidates.map((c) => ({
-                starChanges: [],
-                netStarShards: 0,
-                starPeak: 0,
-                deconstructorsUsed: 0,
-                customSetChanges: c.changes,
-                customSetShardsUsed: c.shards,
-                customSetHeartsUsed: c.hearts,
-                nextCustomSets: c.customSets,
-                multiplier: c.multiplier,
-                gainPercent:
-                  baselineMultiplier > 0
-                    ? ((c.multiplier - baselineMultiplier) / baselineMultiplier) * 100
-                    : 0,
-              })),
-              elapsedMs: nowMs() - startedAt,
-              evaluated: totalEvaluated + csRes.evaluated,
-            });
-            setSelectedIdx(0);
-            return;
-          }
-        } else {
-          setRunning(false);
-          setPaused(false);
-        }
-
-        setErrorText('当前预算下暂无更优的收藏品配置方案，可尝试增加碎片、宝箱或拆解器数量。');
-        return;
-      }
-
-      // 场景 2b：同时存在红品升星预算与自定义收藏品预算（两阶段联合优化）
-      const combinedPool: CollectibleOptimizeCandidate[] = starsRes.candidates.map(mapStarCand);
-      const bases: Array<{
-        starCand: CollectibleStarsOptimizeCandidate | null;
-        cols: Record<string, CollectibleEntryConfig>;
-      }> = [];
-
-      const topStarSeeds = starsRes.candidates.slice(0, 3);
-      for (const sc of topStarSeeds) {
-        const cols: Record<string, CollectibleEntryConfig> = { ...baseCollectibles };
-        for (const id of LEGEND_COLLECTIBLE_IDS) {
-          cols[id] = { stars: sc.nextLegendStars[id] };
-        }
-        bases.push({ starCand: sc, cols });
-      }
-      if (bases.length === 0) {
-        bases.push({ starCand: null, cols: baseCollectibles });
-      }
-
-      for (let bi = 0; bi < bases.length; bi++) {
-        if (isCancelled()) return;
-        const seed = bases[bi];
-        const csRes = await runCustomSetsOptimizer(
-          {
-            loadout: state.loadout,
-            baseContext: evalContext,
-            collectibles: seed.cols,
-            currentCustomSets: state.collectibles.customSets,
-            shardsBudget: opt.customSetShards,
-            heartsBudget: opt.customSetHearts,
-            topN: 3,
-          },
-          {
-            chunkMs: 12,
+          })
+        : await (runJointOptimizer ?? runCollectibleJointOptimizerAsync)(jointInput, {
+            chunkMs: 16,
             isCancelled,
             isPaused,
             onProgress: (p) => {
               if (runSeqRef.current === seq) {
-                const stagePct = 65 + Math.round(((bi + p.percent / 100) / bases.length) * 35);
                 setProgress({
-                  phase: 'customSets',
-                  percent: Math.min(100, stagePct),
-                  evaluated: totalEvaluated + p.evaluated,
+                  phase: p.phase,
+                  percent: p.percent,
+                  evaluated: p.evaluated,
                   elapsedMs: nowMs() - startedAt,
                 });
               }
             },
-          },
-        );
-        if (runSeqRef.current !== seq) return;
-        if (!csRes) {
-          setRunning(false);
-          setPaused(false);
-          return;
-        }
-        totalEvaluated += csRes.evaluated;
-
-        for (const csCand of csRes.candidates) {
-          if (csCand.multiplier <= baselineMultiplier * (1 + 1e-9)) continue;
-          const sc = seed.starCand;
-          combinedPool.push({
-            starChanges: sc ? sc.changes : [],
-            netStarShards: sc ? sc.netShards : 0,
-            starPeak: sc ? sc.peak : 0,
-            deconstructorsUsed: sc ? sc.deconstructorsUsed : 0,
-            nextLegendStars: sc ? sc.nextLegendStars : undefined,
-            customSetChanges: csCand.changes,
-            customSetShardsUsed: csCand.shards,
-            customSetHeartsUsed: csCand.hearts,
-            nextCustomSets: csCand.customSets,
-            multiplier: csCand.multiplier,
-            gainPercent:
-              baselineMultiplier > 0
-                ? ((csCand.multiplier - baselineMultiplier) / baselineMultiplier) * 100
-                : 0,
           });
-        }
-      }
 
       if (runSeqRef.current !== seq) return;
       setRunning(false);
       setPaused(false);
+      if (!jointRes) return;
 
-      combinedPool.sort(
-        (a, b) =>
-          b.multiplier - a.multiplier ||
-          a.netStarShards - b.netStarShards ||
-          a.customSetHeartsUsed - b.customSetHeartsUsed ||
-          a.customSetShardsUsed - b.customSetShardsUsed,
-      );
-
-      const uniqueCandidates: CollectibleOptimizeCandidate[] = [];
-      const seenKeys = new Set<string>();
-      for (const c of combinedPool) {
-        const key = candidateDedupKey(c);
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
-        uniqueCandidates.push(c);
-        if (uniqueCandidates.length >= 5) break;
-      }
-
-      if (uniqueCandidates.length === 0) {
-        setErrorText('当前预算下暂无更优的收藏品配置方案，可尝试增加预算。');
+      if (jointRes.candidates.length === 0) {
+        setErrorText(
+          !hasStarBudget
+            ? '当前预算下自定义典藏已是最优配置，或尚未解锁足够的可入组收藏品。'
+            : '当前预算下暂无更优的收藏品配置方案，可尝试增加碎片、宝箱、拆解器或收藏之心数量。',
+        );
         return;
       }
 
       setProgress({
-        phase: 'customSets',
+        phase: hasCustomSetBudget || !hasStarBudget ? 'customSets' : 'polish',
         percent: 100,
-        evaluated: totalEvaluated,
+        evaluated: jointRes.evaluated,
         elapsedMs: nowMs() - startedAt,
       });
       setResult({
-        baselineMultiplier,
-        candidates: uniqueCandidates,
+        baselineMultiplier: jointRes.baselineMultiplier,
+        candidates: jointRes.candidates,
         elapsedMs: nowMs() - startedAt,
-        evaluated: totalEvaluated,
+        evaluated: jointRes.evaluated,
       });
       setSelectedIdx(0);
     } catch (err) {
@@ -562,7 +298,14 @@ export function useCollectibleOptimizeController({
       setPaused(false);
       setErrorText(err instanceof Error ? err.message : '收藏品优化异常，请重试');
     }
-  }, [state, evalContext, platform, runStarsOptimizer, runCustomSetsOptimizer]);
+  }, [
+    state,
+    evalContext,
+    platform,
+    runJointOptimizer,
+    runStarsOptimizer,
+    runCustomSetsOptimizer,
+  ]);
 
   const applyResult = useCallback(
     (idx = selectedIdx) => {
